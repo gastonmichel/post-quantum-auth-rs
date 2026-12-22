@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_passkeys::store::{
-    MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey,
+    DEFAULT_MAX_PASSKEYS, MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, PasskeyCreated, PasskeyStore,
+    PasskeyUse, StoredPasskey,
 };
 use pqauth_types::{PasskeyId, UserId};
 
@@ -20,6 +21,9 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "sto_13_a_counter_of_32_bits_reads_back_exactly",
     "pky_4_a_credential_that_exists_gives_its_own_result_and_writes_nothing",
     "pky_4_concurrent_creations_of_one_credential_write_one_passkey",
+    "pky_4_create_passkey_stops_at_the_maximum_count_of_the_user",
+    "pky_4_a_credential_that_exists_gives_credential_taken_also_at_the_maximum",
+    "pky_4_concurrent_creations_do_not_pass_the_maximum_count",
     "sto_3_a_passkey_that_breaks_a_constraint_writes_nothing",
     "sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user",
     "pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first",
@@ -62,7 +66,7 @@ fn passkey(n: u8, user: UserId) -> StoredPasskey {
 /// Writes `passkey`.
 async fn given_passkey<S: PasskeyStore>(store: &S, passkey: &StoredPasskey) {
     assert_eq!(
-        store.create_passkey(passkey).await,
+        store.create_passkey(passkey, DEFAULT_MAX_PASSKEYS).await,
         Ok(PasskeyCreated::Created)
     );
 }
@@ -145,7 +149,7 @@ pub async fn pky_4_a_credential_that_exists_gives_its_own_result_and_writes_noth
             credential_id: first.credential_id.clone(),
             ..passkey(2, user)
         };
-        let created = store.create_passkey(&second).await;
+        let created = store.create_passkey(&second, DEFAULT_MAX_PASSKEYS).await;
         assert_eq!(created, Ok(PasskeyCreated::CredentialTaken));
     }
     assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
@@ -168,7 +172,9 @@ pub async fn pky_4_concurrent_creations_of_one_credential_write_one_passkey<S: C
             ..passkey(n, ada.id)
         })
         .collect();
-    let calls = passkeys.iter().map(|passkey| store.create_passkey(passkey));
+    let calls = passkeys
+        .iter()
+        .map(|passkey| store.create_passkey(passkey, DEFAULT_MAX_PASSKEYS));
     let results = join_all(calls.collect()).await;
     let created = results
         .iter()
@@ -179,6 +185,84 @@ pub async fn pky_4_concurrent_creations_of_one_credential_write_one_passkey<S: C
         .filter(|r| **r == Ok(PasskeyCreated::CredentialTaken));
     assert_eq!(taken.count(), 5, "{results:?}");
     assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 1);
+}
+
+/// PKY-4: a user can have a maximum count of passkeys. At the maximum, the store writes nothing.
+/// Each user has its own count, and a deletion makes a place free.
+pub async fn pky_4_create_passkey_stops_at_the_maximum_count_of_the_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let create = async |n, user| store.create_passkey(&passkey(n, user), 2).await;
+    assert_eq!(create(1, ada.id).await, Ok(PasskeyCreated::Created));
+    assert_eq!(create(2, ada.id).await, Ok(PasskeyCreated::Created));
+    assert_eq!(create(3, ada.id).await, Ok(PasskeyCreated::LimitReached));
+    assert_eq!(store.find_passkey(&[3; 32]).await, Ok(None));
+    assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 2);
+    // The user bob has its own count.
+    assert_eq!(create(4, bob.id).await, Ok(PasskeyCreated::Created));
+    assert_eq!(create(5, bob.id).await, Ok(PasskeyCreated::Created));
+    let deleted = store.delete_passkey(ada.id, passkey_id(1)).await;
+    assert_eq!(deleted, Ok(true));
+    // The identifier, the credential and the transports of the refused passkey are free.
+    assert_eq!(create(3, ada.id).await, Ok(PasskeyCreated::Created));
+    assert_eq!(create(6, ada.id).await, Ok(PasskeyCreated::LimitReached));
+}
+
+/// PKY-4: a credential that exists gives its own result, also when the user is at the maximum.
+/// Thus a repeated registration does not look like a full account.
+pub async fn pky_4_a_credential_that_exists_gives_credential_taken_also_at_the_maximum<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let first = passkey(1, ada.id);
+    assert_eq!(
+        store.create_passkey(&first, 1).await,
+        Ok(PasskeyCreated::Created)
+    );
+    for (user, max) in [(ada.id, 1), (bob.id, 0)] {
+        let again = StoredPasskey {
+            credential_id: first.credential_id.clone(),
+            ..passkey(2, user)
+        };
+        let created = store.create_passkey(&again, max).await;
+        assert_eq!(created, Ok(PasskeyCreated::CredentialTaken), "{max}");
+    }
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
+    assert_eq!(store.list_passkeys(bob.id).await, Ok(Vec::new()));
+}
+
+/// PKY-4, STO-3: creations at the same time do not pass the maximum count.
+pub async fn pky_4_concurrent_creations_do_not_pass_the_maximum_count<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let passkeys: Vec<StoredPasskey> = (1..=8).map(|n| passkey(n, ada.id)).collect();
+    let calls = passkeys
+        .iter()
+        .map(|passkey| store.create_passkey(passkey, 3));
+    let results = join_all(calls.collect()).await;
+    let created = results
+        .iter()
+        .filter(|r| **r == Ok(PasskeyCreated::Created));
+    assert_eq!(created.count(), 3, "{results:?}");
+    let refused = results
+        .iter()
+        .filter(|r| **r == Ok(PasskeyCreated::LimitReached));
+    assert_eq!(refused.count(), 5, "{results:?}");
+    assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 3);
 }
 
 /// STO-3: a passkey with a duplicate identifier, or with a value that does not fit its
@@ -216,7 +300,7 @@ where
         long_transport,
     ];
     for passkey in &refused {
-        let created = store.create_passkey(passkey).await;
+        let created = store.create_passkey(passkey, DEFAULT_MAX_PASSKEYS).await;
         assert_eq!(created, Err(StoreError::Constraint), "{passkey:?}");
     }
     assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
@@ -233,9 +317,13 @@ pub async fn sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user<S: Conf
     let store = case.store();
     let ada = given_user(store, 1).await;
     case.mark_user_deleted(ada.id, at(1)).await;
-    let of_deleted = store.create_passkey(&passkey(1, ada.id)).await;
+    let of_deleted = store
+        .create_passkey(&passkey(1, ada.id), DEFAULT_MAX_PASSKEYS)
+        .await;
     assert_eq!(of_deleted, Err(StoreError::Deleted));
-    let of_unknown = store.create_passkey(&passkey(2, user_id(9))).await;
+    let of_unknown = store
+        .create_passkey(&passkey(2, user_id(9)), DEFAULT_MAX_PASSKEYS)
+        .await;
     assert_eq!(of_unknown, Err(StoreError::Deleted));
     assert_eq!(store.restore_user(ada.id).await, Ok(true));
     assert_eq!(store.list_passkeys(ada.id).await, Ok(Vec::new()));
@@ -441,7 +529,7 @@ pub async fn sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user<S: 
         ..passkey(2, user_id(2))
     };
     given_user(store, 2).await;
-    let created = store.create_passkey(&again).await;
+    let created = store.create_passkey(&again, DEFAULT_MAX_PASSKEYS).await;
     assert_eq!(created, Ok(PasskeyCreated::CredentialTaken));
 
     assert_eq!(store.restore_user(ada.id).await, Ok(true));

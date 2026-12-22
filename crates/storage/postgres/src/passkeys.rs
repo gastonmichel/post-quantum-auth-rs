@@ -62,9 +62,11 @@ impl PasskeyStore for PgStore {
     fn create_passkey<'a>(
         &'a self,
         passkey: &'a StoredPasskey,
+        max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         Box::pin(async move {
-            // One batch: the lock of the user, the passkey, then its transports (PKY-4, STO-3).
+            // One batch: the lock of the user, the credential, the count, the passkey, then its
+            // transports (PKY-4, STO-3).
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             let locked =
                 sqlx::query_file_scalar!("sql/passkeys/user_lock.sql", uuid(passkey.user_id)?)
@@ -73,6 +75,25 @@ impl PasskeyStore for PgStore {
                     .map_err(|e| store_error(&e))?;
             if locked.is_none() {
                 return Err(StoreError::Deleted);
+            }
+            let free =
+                sqlx::query_file_scalar!("sql/passkeys/credential_free.sql", passkey.credential_id)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            if free.is_none() {
+                return Ok(PasskeyCreated::CredentialTaken);
+            }
+            let below = sqlx::query_file_scalar!(
+                "sql/passkeys/passkeys_below_max.sql",
+                uuid(passkey.user_id)?,
+                i64::from(max),
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if below.is_none() {
+                return Ok(PasskeyCreated::LimitReached);
             }
             // A value outside i16 is also outside the CHECK of the column (STO-13).
             let algorithm = i16::try_from(passkey.algorithm).map_err(|_| StoreError::Constraint)?;

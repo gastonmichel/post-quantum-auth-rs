@@ -75,13 +75,29 @@ async fn read_passkeys(
 pub async fn create_passkey(
     store: &impl ListStore,
     passkey: &StoredPasskey,
+    max: u32,
 ) -> Result<PasskeyCreated, StoreError> {
-    // Find the user, write the passkey, then write the transports (PKY-4, STO-19). The second
-    // guard is false for a credential that exists.
+    // Find the user, examine the credential and the count, write the passkey, then write the
+    // transports (PKY-4, STO-19). The last guard is false for a credential that exists.
     let mut list = List::default();
     list.must_exist(
         statement!("sql/passkeys/user_find.sql" => exists, text(passkey.user_id)),
         Err(StoreError::Deleted),
+    );
+    list.must_exist(
+        statement!(
+            "sql/passkeys/credential_free.sql" => exists,
+            passkey.credential_id.as_slice()
+        ),
+        Ok(PasskeyCreated::CredentialTaken),
+    );
+    list.must_exist(
+        statement!(
+            "sql/passkeys/passkeys_below_max.sql" => exists,
+            text(passkey.user_id),
+            i64::from(max),
+        ),
+        Ok(PasskeyCreated::LimitReached),
     );
     list.write_one(
         statement!(
@@ -198,8 +214,9 @@ macro_rules! passkey_store {
                 fn create_passkey<'a>(
                     &'a self,
                     passkey: &'a StoredPasskey,
+                    max: u32,
                 ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
-                    Box::pin(lists::create_passkey(self, passkey))
+                    Box::pin(lists::create_passkey(self, passkey, max))
                 }
 
                 fn find_passkey<'a>(

@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use pqauth_core::store::StoreError;
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey};
+use pqauth_passkeys::store::{
+    DEFAULT_MAX_PASSKEYS, PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey,
+};
 use pqauth_store_d1::D1Store;
 use pqauth_types::PasskeyId;
 use worker::D1Database;
@@ -28,6 +30,9 @@ cases! { qa_3_d1_runs_each_case_of_the_passkeys_suite, PASSKEYS_CASES;
     sto_13_a_counter_of_32_bits_reads_back_exactly,
     pky_4_a_credential_that_exists_gives_its_own_result_and_writes_nothing,
     pky_4_concurrent_creations_of_one_credential_write_one_passkey,
+    pky_4_create_passkey_stops_at_the_maximum_count_of_the_user,
+    pky_4_a_credential_that_exists_gives_credential_taken_also_at_the_maximum,
+    pky_4_concurrent_creations_do_not_pass_the_maximum_count,
     sto_3_a_passkey_that_breaks_a_constraint_writes_nothing,
     sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user,
     pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first,
@@ -72,7 +77,11 @@ pub(crate) async fn call(db: D1Database, operation: &str, number: &str) -> Check
     let store = D1Store::new(db);
     let n: u8 = number.parse().map_err(text)?;
     let found = match operation.trim_start_matches(PREFIX) {
-        "create" => text(store.create_passkey(&passkey(n)?).await),
+        "create" => text(
+            store
+                .create_passkey(&passkey(n)?, DEFAULT_MAX_PASSKEYS)
+                .await,
+        ),
         "use" => {
             let used = store.record_passkey_use(passkey_id(50)?, 8, true, at(i64::from(n))?);
             text(used.await)
@@ -105,7 +114,7 @@ pub(crate) async fn pky_4_one_of_the_uses_with_one_counter_at_the_same_time_is_a
 ) -> Check {
     let store = given(&context).await?;
     let written = passkey(50)?;
-    let created = store.create_passkey(&written).await;
+    let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
     equal(&created, &Ok(PasskeyCreated::Created))?;
     let found = race_of(&context, "passkeys_use", REQUESTS).await?;
     let accepted = text(Ok::<_, StoreError>(PasskeyUse::Accepted));

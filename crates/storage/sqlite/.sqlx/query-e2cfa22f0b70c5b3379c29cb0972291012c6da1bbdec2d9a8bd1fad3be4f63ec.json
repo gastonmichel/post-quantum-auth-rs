@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Gives a row if no passkey has the credential identifier (PKY-1, PKY-4). The batch of\n-- create_passkey runs it before the count. Thus a credential that exists gives its own result,\n-- also when the user has the maximum count of passkeys.\n-- Parameters: ? the credential identifier.\nSELECT 1 AS \"free!: i64\"\nWHERE NOT EXISTS (SELECT 1 FROM pqauth_passkeys WHERE credential_id = ?)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "free!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e2cfa22f0b70c5b3379c29cb0972291012c6da1bbdec2d9a8bd1fad3be4f63ec"
+}

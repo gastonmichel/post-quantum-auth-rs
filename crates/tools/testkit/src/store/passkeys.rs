@@ -29,6 +29,7 @@ impl PasskeyStore for MemoryStore {
     fn create_passkey<'a>(
         &'a self,
         passkey: &'a StoredPasskey,
+        max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         let mut state = self.lock();
         if state.live_user(passkey.user_id).is_none() {
@@ -40,6 +41,10 @@ impl PasskeyStore for MemoryStore {
         let mut rows = state.passkeys.values();
         if rows.any(|row| row.credential_id == passkey.credential_id) {
             return ready(Ok(PasskeyCreated::CredentialTaken));
+        }
+        let (count, _) = state.passkey_counts(passkey.user_id);
+        if u32::try_from(count).is_ok_and(|count| count >= max) {
+            return ready(Ok(PasskeyCreated::LimitReached));
         }
         if state.passkeys.contains_key(&passkey.id) {
             return ready(Err(StoreError::Constraint));

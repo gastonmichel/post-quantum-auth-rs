@@ -107,6 +107,8 @@ pub enum PasskeyCreated {
     Created,
     /// A passkey with the same credential identifier exists. The store wrote nothing.
     CredentialTaken,
+    /// The user has the maximum count of passkeys (PKY-4). The store wrote nothing.
+    LimitReached,
 }
 
 /// The result of [`PasskeyStore::record_passkey_use`] (PKY-4).
@@ -126,16 +128,21 @@ pub enum PasskeyUse {
 /// A passkey of a deleted user does not operate (STO-19). No function gives it, and no function
 /// changes it. A purge of the user deletes the passkeys and their transports (STO-14).
 pub trait PasskeyStore: MaybeSend + MaybeSync {
-    /// Writes the passkey `passkey` and its transports (PKY-4). One batch (STO-3).
+    /// Writes the passkey `passkey` and its transports if the user has fewer than `max`
+    /// passkeys (PKY-4). One batch (STO-3).
     ///
-    /// Gives [`PasskeyCreated::CredentialTaken`], and writes nothing, when a passkey with the
-    /// same credential identifier exists. Gives [`StoreError::Deleted`], and writes nothing,
+    /// The batch examines the count of the passkeys of the user. Thus two calls at the same time
+    /// do not pass the maximum. Gives [`PasskeyCreated::CredentialTaken`], and writes nothing,
+    /// when a passkey with the same credential identifier exists, also at the maximum. Gives
+    /// [`PasskeyCreated::LimitReached`], and writes nothing, if the user has `max` passkeys.
+    /// Gives [`StoreError::Deleted`], and writes nothing,
     /// for an unknown user and for a deleted user (STO-19). Gives [`StoreError::Constraint`],
     /// and writes nothing, for a duplicate identifier and for a value that does not fit its
     /// column ([`StoredPasskey::fits_the_columns`]).
     fn create_passkey<'a>(
         &'a self,
         passkey: &'a StoredPasskey,
+        max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>>;
 
     /// Finds the passkey with the credential identifier `credential_id`, with its transports.

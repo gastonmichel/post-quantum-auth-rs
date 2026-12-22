@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Gives a row if no passkey has the credential identifier (PKY-1, PKY-4). The batch of\n-- create_passkey runs it before the count. Thus a credential that exists gives its own result,\n-- also when the user has the maximum count of passkeys.\n-- Parameters: $1 the credential identifier.\nSELECT 1 AS \"free!\"\nWHERE NOT EXISTS (SELECT 1 FROM pqauth_passkeys WHERE credential_id = $1)\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "free!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8cb36cb988a619692cf0e24bcc1de5a37624a446cbe493450b77dc3cc242d037"
+}

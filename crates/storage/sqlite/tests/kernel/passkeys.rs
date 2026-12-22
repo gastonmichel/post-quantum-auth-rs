@@ -5,10 +5,13 @@ use std::collections::BTreeSet;
 
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey};
+use pqauth_passkeys::store::{
+    DEFAULT_MAX_PASSKEYS, PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey,
+};
 use pqauth_store_sqlite::SqliteStore;
 use pqauth_types::{PasskeyId, Timestamp, UserId};
 
+use crate::races::{CALLS, given, race, user_id};
 use crate::support::{TestFile, run};
 
 const CREATE_PASSKEY: &str = include_str!("../../sql/passkeys/passkey_create.sql");
@@ -61,7 +64,11 @@ fn pky_4_one_of_two_creations_of_one_credential_at_the_same_time_writes_it() {
         let lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
         let tasks = [1, 2].map(|n| {
             let store = store.clone();
-            tokio::task::spawn(async move { store.create_passkey(&passkey(n, user)).await })
+            tokio::task::spawn(async move {
+                store
+                    .create_passkey(&passkey(n, user), DEFAULT_MAX_PASSKEYS)
+                    .await
+            })
         });
         tokio::task::yield_now().await;
         lock.commit().await.unwrap();
@@ -81,12 +88,36 @@ fn pky_4_one_of_two_creations_of_one_credential_at_the_same_time_writes_it() {
 }
 
 #[test]
+fn pky_4_creations_at_the_same_time_stop_at_the_maximum_count() {
+    given("pky_4_maximum", |store| async move {
+        let mut found = race(&store, |store, n| async move {
+            let passkey = StoredPasskey {
+                credential_id: vec![n; 32],
+                ..passkey(n, user_id(1))
+            };
+            store.create_passkey(&passkey, 3).await
+        })
+        .await;
+        found.sort_by_key(|result| format!("{result:?}"));
+        let (created, full) = (
+            Ok(PasskeyCreated::Created),
+            Ok(PasskeyCreated::LimitReached),
+        );
+        let mut expected = vec![full; usize::from(CALLS) - 3];
+        expected.extend([created; 3]);
+        expected.sort_by_key(|result| format!("{result:?}"));
+        assert_eq!(found, expected);
+        assert_eq!(store.list_passkeys(user_id(1)).await.unwrap().len(), 3);
+    });
+}
+
+#[test]
 fn pky_4_one_of_two_uses_with_one_counter_at_the_same_time_is_accepted() {
     let file = TestFile::new("pky_4_use");
     run(async {
         let (store, pool, user) = given_store(&file).await;
         let written = passkey(1, user);
-        let created = store.create_passkey(&written).await;
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
         assert_eq!(created, Ok(PasskeyCreated::Created));
         let lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
         let tasks = [1, 2].map(|n| {

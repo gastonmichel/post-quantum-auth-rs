@@ -5,15 +5,20 @@ use std::collections::BTreeSet;
 
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{User, UserStore as _};
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey};
+use pqauth_passkeys::store::{
+    DEFAULT_MAX_PASSKEYS, PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey,
+};
 use pqauth_store_postgres::PgStore;
 use pqauth_types::{PasskeyId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use sqlx::types::time::OffsetDateTime;
 
-use crate::support::{TestDatabase, commit_when_connections_wait, run};
+use crate::support::{
+    TestDatabase, commit_when_a_connection_waits, commit_when_connections_wait, run,
+};
 
 const CREATE_PASSKEY: &str = include_str!("../../sql/passkeys/passkey_create.sql");
+const LOCK_USER: &str = include_str!("../../sql/passkeys/user_lock.sql");
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -75,7 +80,11 @@ fn pky_4_one_of_two_creations_of_one_credential_at_the_same_time_writes_it() {
             .unwrap();
         let tasks = [1, 2].map(|n| {
             let store = store.clone();
-            tokio::spawn(async move { store.create_passkey(&passkey(n, user)).await })
+            tokio::spawn(async move {
+                store
+                    .create_passkey(&passkey(n, user), DEFAULT_MAX_PASSKEYS)
+                    .await
+            })
         });
         commit_when_connections_wait(&pool, lock, 2, &tasks).await;
         let mut found = Vec::new();
@@ -93,12 +102,47 @@ fn pky_4_one_of_two_creations_of_one_credential_at_the_same_time_writes_it() {
 }
 
 #[test]
+fn pky_4_a_creation_that_waits_for_a_creation_counts_its_passkey() {
+    let database = TestDatabase::migrated("pky_4_count");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        // The first batch wrote its passkey, and it did not commit.
+        let mut first = pool.begin().await.unwrap();
+        let lock = sqlx::query(LOCK_USER).bind(uuid(user));
+        lock.execute(&mut *first).await.unwrap();
+        let written = sqlx::query(CREATE_PASSKEY)
+            .bind(uuid(passkey(1, user).id))
+            .bind(uuid(user))
+            .bind(vec![5_u8; 32])
+            .bind(vec![2_u8; 1952])
+            .bind(-49_i16)
+            .bind(0_i64)
+            .bind(true)
+            .bind(false)
+            .bind(false)
+            .bind(vec![3_u8; 16])
+            .bind("First")
+            .bind(time(at(0)))
+            .bind(None::<OffsetDateTime>)
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        assert_eq!(written.rows_affected(), 1);
+        let other = store.clone();
+        let batch = tokio::spawn(async move { other.create_passkey(&passkey(2, user), 1).await });
+        commit_when_a_connection_waits(&pool, first, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyCreated::LimitReached));
+        assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
+    });
+}
+
+#[test]
 fn pky_4_one_of_two_uses_with_one_counter_at_the_same_time_is_accepted() {
     let database = TestDatabase::migrated("pky_4_use");
     run(async {
         let (store, pool, user) = given_store(&database).await;
         let written = passkey(1, user);
-        let created = store.create_passkey(&written).await;
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
         assert_eq!(created, Ok(PasskeyCreated::Created));
         let mut lock = pool.begin().await.unwrap();
         sqlx::query(include_str!("../sql/passkey_row_lock.sql"))
