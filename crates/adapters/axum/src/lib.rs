@@ -197,7 +197,7 @@ pub struct Rejection(axum::http::Response<AuthBody>);
 
 impl Rejection {
     fn new(service: &AuthService, parts: &Parts, error: &AuthError) -> Self {
-        Self(service.problem(parts, error))
+        Self(service.application_problem(parts, error))
     }
 }
 

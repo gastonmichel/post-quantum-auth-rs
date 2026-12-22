@@ -1549,3 +1549,31 @@ fn adp_1_adp_4_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_the_404_p
     }
     assert!(incorrect.is_empty(), "{incorrect:#?}");
 }
+
+#[test]
+fn adp_4_oap_12_an_application_route_with_the_end_of_an_oauth_route_gives_the_problem() {
+    async fn session(_: pqauth_actix::Session) -> &'static str {
+        ""
+    }
+    let service = token_service();
+    let app = || {
+        App::new()
+            .app_data(web::Data::new(service.clone()))
+            .service(pqauth_actix::scope("/auth", service.clone()))
+            .route("/api/token", web::post().to(session))
+            .service(web::scope("/nested").route("/token", web::post().to(session)))
+            .route("/token", web::post().to(session))
+    };
+    for path in ["/api/token", "/nested/token", "/token"] {
+        let post = request(path).method(actix_web::http::Method::POST);
+        let (status, headers, body) = send!(app(), post);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (status, &body["code"]),
+            (401, &"unauthenticated".into()),
+            "{path}: {body}"
+        );
+        let form = ("content-type".into(), "application/problem+json".into());
+        assert!(headers.contains(&form), "{path}: {headers:?}");
+    }
+}

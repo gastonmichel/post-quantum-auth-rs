@@ -72,6 +72,7 @@ where
 <p>Decided on 2026-12-14: the CORS layer uses the trust rule of the service (<a href="06-http-api.html#API-5">API-5</a>). Thus, if the application trusts the subdomains of a domain, the CORS layer also permits these subdomains. The layer always sends the origin of the request, and it does not send <code>*</code>.</p>
 <p>The layer exposes only the response header <code>Retry-After</code>. Thus a page on a trusted origin can read it (<a href="06-http-api.html#API-3">API-3</a>, 2026-12-16). This is a detail of the implementation that you did not decide.</p>
   <p>Decided on 2026-12-14: the outer body limit gives the same response as the service. A request body that is larger than the limit gets status <code>413</code> with the problem document of the service. This rule also applies to a body that has no <code>Content-Length</code> header. The sensitive headers layer also marks the <code>X-Pqauth-Challenge</code> header.</p>
+  <p>Decided on 2026-12-21: the outer body limit has one limit that stays. The layer cannot know the mount point. Thus it uses the OAuth error form (<a href="features/oauth-provider.html#OAP-12">OAP-12</a>) when the end of the path is an OAuth route. An application route with such a path, for example <code>POST /api/token</code>, also gets <code>413</code> in the OAuth error form. The status is correct, and only the form of the body is different. The rejection of an extractor does not have this limit: it always has the problem form (<a href="#ADP-3">ADP-3</a>).</p>
   </article>
 
 <h2>Framework adapters</h2>

@@ -75,8 +75,8 @@ impl AuthService {
     /// Makes the problem response of `error` for the request `parts` (ADP-3).
     ///
     /// The document is the same as the document of a route: the same `type`
-    /// base, the same request identifier and the same headers. An adapter
-    /// uses it for the rejection of an extractor.
+    /// base, the same request identifier and the same headers. For the
+    /// rejection of an extractor, use [`AuthService::application_problem`].
     pub fn problem(&self, parts: &Parts, error: &AuthError) -> Response<AuthBody> {
         let request_id = request_id(&self.settings, parts);
         let reply = ReplyContext {
@@ -87,6 +87,25 @@ impl AuthService {
             refresh_until: None,
             clear_stale: false,
             oauth: self.oauth_form(parts),
+        };
+        reply.problem(error)
+    }
+
+    /// Makes the problem response of `error` for a request to a route of the application (ADP-3, ADP-4).
+    ///
+    /// An extractor of an adapter uses it. The auth service does not handle such a request. Thus
+    /// the response never has the OAuth error form, also if the path ends as an OAuth route does
+    /// (OAP-12).
+    pub fn application_problem(&self, parts: &Parts, error: &AuthError) -> Response<AuthBody> {
+        let request_id = request_id(&self.settings, parts);
+        let reply = ReplyContext {
+            settings: &self.settings,
+            request_id: &request_id,
+            transport: Transport::Cookie,
+            cookie_credential: None,
+            refresh_until: None,
+            clear_stale: false,
+            oauth: None,
         };
         reply.problem(error)
     }
