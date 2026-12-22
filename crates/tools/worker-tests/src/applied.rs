@@ -56,7 +56,7 @@ async fn examine(db: &D1Database) -> Check {
         AND name <> 'pqauth_migrations' AND sql LIKE '%) STRICT'";
     let found = count(db, strict).await?;
     equal(&usize::try_from(found).ok(), &Some(expected))?;
-    equal(&count(db, "pqauth_migrations").await?, &11)
+    equal(&count(db, "pqauth_migrations").await?, &12)
 }
 
 pub(crate) async fn sto_17_d1_applies_each_migration_of_the_sqlite_store(
