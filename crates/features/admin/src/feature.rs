@@ -320,6 +320,7 @@ static ROUTES: [Route; 19] = [
                         ErrorCode::Conflict,
                     ],
                 )
+                .runs_hooks()
             },
         )
     },
@@ -416,6 +417,7 @@ static ROUTES: [Route; 19] = [
                     ErrorCode::HookUnavailable,
                 ],
             )
+            .runs_hooks()
         },
     ),
     route(
@@ -472,6 +474,7 @@ static ROUTES: [Route; 19] = [
                     ErrorCode::HookUnavailable,
                 ],
             )
+            .runs_hooks()
         },
     ),
     route(

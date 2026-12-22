@@ -93,6 +93,18 @@ impl From<Refusal> for AuthError {
     }
 }
 
+/// The codes that each route that runs a hook declares (ARC-8, API-10).
+///
+/// The four codes of a [`Refusal`], and `hook_unavailable` for a hook that fails.
+/// Declare them with [`OperationDoc::runs_hooks`](crate::route::OperationDoc::runs_hooks).
+pub const HOOK_ERRORS: [ErrorCode; 5] = [
+    ErrorCode::PermissionDenied,
+    ErrorCode::ValidationFailed,
+    ErrorCode::SignUpNotPermitted,
+    ErrorCode::AccountDisabled,
+    ErrorCode::HookUnavailable,
+];
+
 /// The hook failed. The operation stops with `hook_unavailable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookError;

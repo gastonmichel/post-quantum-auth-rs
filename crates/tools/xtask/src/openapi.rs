@@ -94,6 +94,70 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
     use super::*;
+    use pqauth_core::route::Route;
+
+    /// The operations that run a hook (ARC-8) and answer with a problem document.
+    ///
+    /// `oauth_client.callback` and `oauth_client.form_callback` also run hooks, but each
+    /// answer of a callback is a redirect (OAC-1). Thus they are not in this list.
+    const HOOK_OPERATIONS: [&str; 9] = [
+        "kernel.verify_challenge",
+        "credentials.sign_in",
+        "credentials.verify_email",
+        "passwordless.complete_email_sign_in",
+        "passwordless.exchange_handoff",
+        "two_factor.confirm_enrollment",
+        "admin.create_user",
+        "admin.delete_user",
+        "admin.purge_user",
+    ];
+
+    /// Gives the text of the error responses of the operation `id` in `document`.
+    fn error_responses(document: &serde_json::Value, id: &str) -> String {
+        let operation = document["paths"]
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|path| path.as_object().unwrap().values())
+            .find(|operation| operation["operationId"] == id)
+            .unwrap();
+        let mut text = String::new();
+        for response in operation["responses"].as_object().unwrap().values() {
+            let response = match response["$ref"].as_str() {
+                Some(reference) => {
+                    let name = reference.rsplit('/').next().unwrap();
+                    &document["components"]["responses"][name]
+                }
+                None => response,
+            };
+            text.push_str(&response.to_string());
+        }
+        text
+    }
+
+    #[test]
+    fn api_10_arc_8_each_route_that_runs_a_hook_declares_the_codes_of_a_refusal() {
+        let auth = auth().unwrap();
+        let kernel: Vec<&Route> = auth.kernel_routes().collect();
+        let mut marked: Vec<&str> = kernel
+            .into_iter()
+            .chain(auth.routes())
+            .filter(|route| (route.describe)().runs_hooks)
+            .map(|route| route.operation.as_str())
+            .collect();
+        marked.sort_unstable();
+        let mut expected = HOOK_OPERATIONS;
+        expected.sort_unstable();
+        assert_eq!(marked, expected);
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        for id in HOOK_OPERATIONS {
+            let responses = error_responses(&document, id);
+            for code in pqauth_core::hooks::HOOK_ERRORS {
+                let quoted = format!("\"{}\"", code.as_str());
+                assert!(responses.contains(&quoted), "{id} does not declare {code}");
+            }
+        }
+    }
 
     #[test]
     fn api_9_the_capabilities_document_has_the_settings_of_each_feature() {

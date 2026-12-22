@@ -858,7 +858,7 @@ export type AdminCreateUserInput = {
 
 export type AdminCreateUserOutput = CreatedUser;
 
-export type AdminCreateUserCode = "account_disabled" | "already_exists" | "conflict" | "hook_unavailable" | "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+export type AdminCreateUserCode = "account_disabled" | "already_exists" | "conflict" | "hook_unavailable" | "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "sign_up_not_permitted" | "unauthenticated" | "unavailable" | "validation_failed";
 
 const adminCreateUser: Operation<AdminCreateUserCode> = {
   id: "admin.create_user",
@@ -867,7 +867,7 @@ const adminCreateUser: Operation<AdminCreateUserCode> = {
   query: [],
   body: ["email", "name", "roles", "send_link"],
   answer: "json",
-  codes: ["account_disabled", "already_exists", "conflict", "hook_unavailable", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "already_exists", "conflict", "hook_unavailable", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "sign_up_not_permitted", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };
@@ -878,7 +878,7 @@ export type AdminDeleteUserInput = {
 
 export type AdminDeleteUserOutput = undefined;
 
-export type AdminDeleteUserCode = "account_disabled" | "conflict" | "hook_unavailable" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+export type AdminDeleteUserCode = "account_disabled" | "conflict" | "hook_unavailable" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "sign_up_not_permitted" | "unauthenticated" | "unavailable" | "validation_failed";
 
 const adminDeleteUser: Operation<AdminDeleteUserCode> = {
   id: "admin.delete_user",
@@ -887,7 +887,7 @@ const adminDeleteUser: Operation<AdminDeleteUserCode> = {
   query: [],
   body: null,
   answer: "none",
-  codes: ["account_disabled", "conflict", "hook_unavailable", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "conflict", "hook_unavailable", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "sign_up_not_permitted", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };
@@ -1027,7 +1027,7 @@ export type AdminPurgeUserInput = {
 
 export type AdminPurgeUserOutput = undefined;
 
-export type AdminPurgeUserCode = "account_disabled" | "conflict" | "hook_unavailable" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+export type AdminPurgeUserCode = "account_disabled" | "conflict" | "hook_unavailable" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "sign_up_not_permitted" | "unauthenticated" | "unavailable" | "validation_failed";
 
 const adminPurgeUser: Operation<AdminPurgeUserCode> = {
   id: "admin.purge_user",
@@ -1036,7 +1036,7 @@ const adminPurgeUser: Operation<AdminPurgeUserCode> = {
   query: [],
   body: ["made_at", "rows"],
   answer: "none",
-  codes: ["account_disabled", "conflict", "hook_unavailable", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "conflict", "hook_unavailable", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "sign_up_not_permitted", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };
@@ -1604,7 +1604,7 @@ export type CredentialsSignInOutput = SignInOutput & {
   session_token?: string;
 };
 
-export type CredentialsSignInCode = "account_disabled" | "email_not_verified" | "handoff_required" | "internal" | "invalid_credentials" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+export type CredentialsSignInCode = "account_disabled" | "email_not_verified" | "handoff_required" | "hook_unavailable" | "internal" | "invalid_credentials" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
 
 const credentialsSignIn: Operation<CredentialsSignInCode> = {
   id: "credentials.sign_in",
@@ -1613,7 +1613,7 @@ const credentialsSignIn: Operation<CredentialsSignInCode> = {
   query: [],
   body: ["email", "password", "remember_me"],
   answer: "json",
-  codes: ["account_disabled", "email_not_verified", "handoff_required", "internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "email_not_verified", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
   issuesSession: true,
   changesSession: true,
 };
@@ -1647,7 +1647,7 @@ export type CredentialsVerifyEmailInput = {
 
 export type CredentialsVerifyEmailOutput = VerifyEmailOutput;
 
-export type CredentialsVerifyEmailCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
+export type CredentialsVerifyEmailCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "hook_unavailable" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
 
 const credentialsVerifyEmail: Operation<CredentialsVerifyEmailCode> = {
   id: "credentials.verify_email",
@@ -1656,7 +1656,7 @@ const credentialsVerifyEmail: Operation<CredentialsVerifyEmailCode> = {
   query: [],
   body: ["password", "token"],
   answer: "json",
-  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: true,
 };
@@ -1943,7 +1943,7 @@ export type KernelVerifyChallengeOutput = SignInOutput & {
   session_token?: string;
 };
 
-export type KernelVerifyChallengeCode = "account_disabled" | "challenge_consumed" | "challenge_expired" | "handoff_required" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed" | "wrong_browser";
+export type KernelVerifyChallengeCode = "account_disabled" | "challenge_consumed" | "challenge_expired" | "handoff_required" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
 
 const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
   id: "kernel.verify_challenge",
@@ -1952,7 +1952,7 @@ const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
   query: [],
   body: ["code", "method", "token", "trust_device"],
   answer: "json",
-  codes: ["account_disabled", "challenge_consumed", "challenge_expired", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed", "wrong_browser"],
+  codes: ["account_disabled", "challenge_consumed", "challenge_expired", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
   changesSession: true,
 };
@@ -2925,7 +2925,7 @@ export type PasswordlessCompleteEmailSignInOutput = SignInOutput & {
   session_token?: string;
 };
 
-export type PasswordlessCompleteEmailSignInCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
+export type PasswordlessCompleteEmailSignInCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
 
 const passwordlessCompleteEmailSignIn: Operation<PasswordlessCompleteEmailSignInCode> = {
   id: "passwordless.complete_email_sign_in",
@@ -2934,7 +2934,7 @@ const passwordlessCompleteEmailSignIn: Operation<PasswordlessCompleteEmailSignIn
   query: [],
   body: ["challenge_id", "code", "token"],
   answer: "json",
-  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
   changesSession: true,
 };
@@ -2970,7 +2970,7 @@ export type PasswordlessExchangeHandoffOutput = SignInOutput & {
   session_token?: string;
 };
 
-export type PasswordlessExchangeHandoffCode = "account_disabled" | "hook_unavailable" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unavailable" | "validation_failed";
+export type PasswordlessExchangeHandoffCode = "account_disabled" | "hook_unavailable" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
 
 const passwordlessExchangeHandoff: Operation<PasswordlessExchangeHandoffCode> = {
   id: "passwordless.exchange_handoff",
@@ -2979,7 +2979,7 @@ const passwordlessExchangeHandoff: Operation<PasswordlessExchangeHandoffCode> = 
   query: [],
   body: ["code", "code_verifier"],
   answer: "json",
-  codes: ["account_disabled", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
   issuesSession: true,
   changesSession: true,
 };
@@ -3143,7 +3143,7 @@ export type TwoFactorConfirmEnrollmentOutput = EnrollmentOutput & {
   session_token?: string;
 };
 
-export type TwoFactorConfirmEnrollmentCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "internal" | "invalid_credentials" | "malformed_request" | "not_found" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+export type TwoFactorConfirmEnrollmentCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "hook_unavailable" | "internal" | "invalid_credentials" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
 
 const twoFactorConfirmEnrollment: Operation<TwoFactorConfirmEnrollmentCode> = {
   id: "two_factor.confirm_enrollment",
@@ -3152,7 +3152,7 @@ const twoFactorConfirmEnrollment: Operation<TwoFactorConfirmEnrollmentCode> = {
   query: [],
   body: ["code"],
   answer: "json",
-  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "internal", "invalid_credentials", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_credentials", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
   issuesSession: true,
   changesSession: true,
 };

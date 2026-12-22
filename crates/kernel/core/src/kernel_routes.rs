@@ -201,6 +201,7 @@ pub static KERNEL_ROUTES: [Route; 16] = [
                 "Answers a pending challenge with a factor.",
                 VERIFY_ERRORS,
             )
+            .runs_hooks()
             // SES-5, API-7: the verifier of the factor reads the code from the complete body.
             .optional_input_field("code", Schema::String)
             .issues_session()
