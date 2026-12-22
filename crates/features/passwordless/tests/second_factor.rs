@@ -1527,7 +1527,7 @@ fn failures(sink: &MemoryEventSink) -> Vec<pqauth_core::events::AuditEvent> {
 }
 
 #[test]
-fn plt_2_tfa_6_a_wrong_step_up_code_records_challenge_failed() {
+fn plt_2_tfa_6_a_wrong_step_up_code_records_no_challenge_failed() {
     let sink = MemoryEventSink::new();
     let events = sink.clone();
     let world = world_with(enabled, |builder| builder.event_sink(events));
@@ -1536,20 +1536,55 @@ fn plt_2_tfa_6_a_wrong_step_up_code_records_challenge_failed() {
     let sent = step_up_code(&world, &mut browser);
     let refused = reauthenticate(&world, &mut browser, &other_than(&sent));
     assert_eq!(problem(&refused), code(401, "invalid_credentials"));
-    let id = world.ports.store.challenges().pop().unwrap().id;
-    let found: Vec<_> = failures(&sink)
+    assert_eq!(failures(&sink), []);
+}
+
+/// An event sink that, while it is silent, never answers for a `challenge_failed` event. It
+/// keeps each other event (PLT-2).
+#[derive(Clone, Default)]
+struct SilentForChallengeFailed(MemoryEventSink, Arc<std::sync::atomic::AtomicBool>);
+
+impl pqauth_core::events::EventSink for SilentForChallengeFailed {
+    fn record<'a>(
+        &'a self,
+        event: &'a pqauth_core::events::AuditEvent,
+    ) -> pqauth_core::ports::BoxFuture<'a, Result<(), pqauth_core::events::SinkError>> {
+        if matches!(event.kind, EventKind::ChallengeFailed(_)) && self.1.load(Ordering::SeqCst) {
+            return Box::pin(core::future::pending());
+        }
+        self.0.record(event)
+    }
+}
+
+#[test]
+fn plt_2_tfa_7_ten_wrong_step_up_codes_with_a_silent_sink_start_the_lock() {
+    let sink = SilentForChallengeFailed::default();
+    let events = sink.clone();
+    let world = world_with(enabled, |builder| {
+        without_limits(builder).event_sink(events)
+    });
+    let (user, _) = password_user(&world);
+    let mut browser = session_with(&world, user, 1, AuthMethod::Password);
+    sink.1.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        let sent = step_up_code(&world, &mut browser);
+        let body = json!({ "method": "email_code", "code": other_than(&sent) }).to_string();
+        for _ in 0..5 {
+            // The test drops each request that waits for the sink.
+            let mut request = browser.request("/v1/reauthenticate", &body);
+            let peer = pqauth_http::PeerAddress(world::CLIENT.parse().unwrap());
+            request.extensions_mut().insert(peer);
+            drop(now_or_never(world.service.handle(request)));
+        }
+    }
+    let locked: Vec<_> = sink
+        .0
+        .events()
         .into_iter()
-        .map(|event| (event.kind, event.outcome, event.subject, event.method))
+        .filter(|event| event.kind == EventKind::SecondFactorLocked)
+        .map(|event| event.subject)
         .collect();
-    assert_eq!(
-        found,
-        [(
-            EventKind::ChallengeFailed(id),
-            Outcome::Failure,
-            Some(user.into()),
-            Some(AuthMethod::EmailCode)
-        )]
-    );
+    assert_eq!(locked, [Some(user.into())]);
 }
 
 #[test]

@@ -32,7 +32,7 @@ use pqauth_types::{ChallengeId, Email, MessageId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::config::PasswordlessConfig;
-use crate::email::{MAX_CODE_ATTEMPTS, RequestStatus, check_open, failed};
+use crate::email::{MAX_CODE_ATTEMPTS, RequestStatus, check_open};
 use crate::store::{PasswordlessStore, StoredCode};
 use crate::support::{
     CodeUse, SecretText, after, digest_matches, internal, is_code, new_code, new_id, now,
@@ -167,7 +167,6 @@ impl CodeVerifier {
             // TFA-7: an error of the server is not a wrong answer.
             if error.category() != ErrorCategory::Internal {
                 store.count_failure(challenge.id, at).await?;
-                record(cx, failed(&challenge, AuthMethod::EmailCode)).await;
             }
             return Err(error);
         }
