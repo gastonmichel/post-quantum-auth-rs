@@ -28,6 +28,9 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// The maximum length of a transport, in characters. The minimum is 1.
 pub const MAX_TRANSPORT_CHARS: usize = 32;
 
+/// The default maximum count of passkeys of one user (PKY-4). The application can change it.
+pub const DEFAULT_MAX_PASSKEYS: u32 = 50;
+
 /// A passkey of a user (the tables `pqauth_passkeys` and `pqauth_passkey_transports`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPasskey {
@@ -189,6 +192,11 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pky_4_a_user_has_a_maximum_of_50_passkeys_by_default() {
+        assert_eq!(DEFAULT_MAX_PASSKEYS, 50);
+    }
 
     #[test]
     fn pky_4_two_counters_at_zero_are_accepted() {
