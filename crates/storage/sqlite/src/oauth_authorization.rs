@@ -16,7 +16,7 @@ use pqauth_types::{
 };
 
 use crate::challenges::{claim, insert_challenge};
-use crate::convert::{count, digest, flag, id, optional_timestamp, text, timestamp};
+use crate::convert::{count, deny_mark, digest, id, optional_timestamp, text, timestamp};
 use crate::list::{List, ListStore, Rows, Statement, row, statement};
 
 row! { RequestRow {
@@ -105,7 +105,7 @@ macro_rules! challenge_from_row {
             created_at: timestamp($row.created_at)?,
             expires_at: timestamp($row.expires_at)?,
             consumed_at: optional_timestamp($row.consumed_at)?,
-            denied_after_sign_in: $row.denied_after_sign_in.map(flag).transpose()?,
+            denied_after_sign_in: $row.denied_after_sign_in.map(deny_mark),
         }
     };
 }

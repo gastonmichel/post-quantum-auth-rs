@@ -1754,3 +1754,47 @@ fn ses_11_sto_3_a_deny_of_a_challenge_with_a_corrupt_mark_does_the_full_deny() {
         assert!(world.audit().contains(&EventKind::SignInDenied));
     });
 }
+
+/// SES-11: a different program wrote the mark 2 before the confirmation. The claim of the
+/// challenge gives no session, because the kernel reads such a mark as a deny.
+#[test]
+fn ses_11_sto_3_a_claim_of_a_challenge_with_a_corrupt_mark_gives_no_session() {
+    given(|world| async move {
+        world.write_password().await;
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let features: Vec<_> = world.auth.features().collect();
+        let feature = features.iter().find(|f| f.id() == FeatureId::Credentials);
+        let body = format!(r#"{{"email":"ada@example.com","password":"{PASSWORD}"}}"#);
+        let body = body.as_bytes();
+        let reply = feature
+            .unwrap()
+            .call(&anonymous, SignIn::ID, RawInput { body });
+        let state = reply.await.unwrap().effects.client_state;
+        let binding = state.iter().find(|state| state.name == CHALLENGE_COOKIE);
+        let messages = world.messages().await;
+        let [OutboundEmail::DeviceConfirmation(message)] = messages.as_slice() else {
+            panic!("the sign-in sends one link");
+        };
+        let id: ChallengeId = query(&message.link, "challenge").parse().unwrap();
+        let token = query(&message.link, "token");
+        world.write_mark_of(id, 2).await;
+        let sessions = world.session_ids().await;
+
+        let input = VerifyChallengeInput {
+            method: FactorKind::DeviceConfirmation,
+            token: Some(token.clone()),
+            trust_device: false,
+        };
+        let answer = format!(r#"{{"method":"device_confirmation","token":"{token}"}}"#);
+        let body = answer.as_bytes();
+        let caller = Caller {
+            challenge_binding: binding.unwrap().value.clone().map(Secret::new),
+            ..Caller::default()
+        };
+        let confirming = Cx::resolve(&world.auth, caller).await.unwrap();
+        let confirmed = verify_challenge(&confirming, id, &input, RawInput { body }).await;
+        let error = confirmed.map(|_| ()).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+        assert_eq!(world.session_ids().await, sessions);
+    });
+}
