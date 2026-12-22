@@ -183,7 +183,7 @@ pub fn tree(value: cbor::Value<'_>) -> Tree {
 
 /// Encodes a [`Tree`] in the canonical form of CTAP2. This encoder is separate from the decoder.
 ///
-/// It sorts the entries of each map by the major type, the length and the bytes of the encoded key.
+/// It sorts the entries of each map by the bytes of the encoded key. See [`canonical_order`].
 pub fn encode(tree: &Tree) -> Vec<u8> {
     let mut out = Vec::new();
     match tree {
@@ -209,7 +209,7 @@ pub fn encode(tree: &Tree) -> Vec<u8> {
                 .iter()
                 .map(|(key, value)| (encode(key), encode(value)))
                 .collect();
-            encoded.sort_by(|(a, _), (b, _)| (a[0] >> 5, a.len(), a).cmp(&(b[0] >> 5, b.len(), b)));
+            encoded.sort_by(|(a, _), (b, _)| canonical_order(a, b));
             for (key, value) in encoded {
                 out.extend(key);
                 out.extend(value);
@@ -217,6 +217,39 @@ pub fn encode(tree: &Tree) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Compares two keys in their canonical encoding in the order of CTAP2.
+///
+/// This comparison is independent of the decoder. The first bytes of a canonical key contain the major
+/// type and the shortest length. Thus the order of CTAP2 is the plain order of the encoded bytes.
+pub fn canonical_order(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+    a.cmp(b)
+}
+
+/// Makes sure that the keys of each map in `tree`, also a nested map, strictly increase.
+///
+/// Thus a map with a duplicate key fails, because [`encode`] keeps the two entries.
+pub fn assert_keys_increase(tree: &Tree) {
+    match tree {
+        Tree::Array(items) => items.iter().for_each(assert_keys_increase),
+        Tree::Map(entries) => {
+            let keys: Vec<Vec<u8>> = entries.iter().map(|(key, _)| encode(key)).collect();
+            for pair in keys.windows(2) {
+                assert!(
+                    canonical_order(&pair[0], &pair[1]).is_lt(),
+                    "{:02x?} is not before {:02x?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            for (key, value) in entries {
+                assert_keys_increase(key);
+                assert_keys_increase(value);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Writes the head of an item in its shortest form.
@@ -247,10 +280,12 @@ fn head(out: &mut Vec<u8>, major: u8, argument: u64) {
 pub fn cbor(data: &[u8]) {
     if let Ok(item) = cbor::decode(data) {
         assert_eq!(item.bytes(), data);
+        assert_keys_increase(&tree(item.value()));
         assert_eq!(encode(&tree(item.value())), data, "{data:02x?}");
     }
     if let Ok((item, rest)) = cbor::decode_prefix(data) {
         assert_eq!([item.bytes(), rest].concat(), data);
+        assert_keys_increase(&tree(item.value()));
         assert_eq!(encode(&tree(item.value())), item.bytes(), "{data:02x?}");
         assert_eq!(cbor::decode(item.bytes()), Ok(item));
     } else {

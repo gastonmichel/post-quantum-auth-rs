@@ -108,10 +108,9 @@ impl Generator {
                         entries.push((encoded, key, self.value(depth + 1)));
                     }
                 }
-                // The decoder gives the entries in the canonical order. The generator uses the same order.
-                entries.sort_by(|(a, _, _), (b, _, _)| {
-                    (a[0] >> 5, a.len(), a).cmp(&(b[0] >> 5, b.len(), b))
-                });
+                // The decoder gives the entries in the canonical order. The generator uses the comparison
+                // of the oracle, which is independent of the decoder.
+                entries.sort_by(|(a, _, _), (b, _, _)| oracles::canonical_order(a, b));
                 Tree::Map(
                     entries
                         .into_iter()
