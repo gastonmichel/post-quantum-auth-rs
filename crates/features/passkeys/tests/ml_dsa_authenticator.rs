@@ -104,7 +104,7 @@ fn pky_2_a_test_authenticator_registers_an_ml_dsa_65_credential_and_signs_an_ass
     let json = client_data_json("webauthn.create", &challenge);
     let expected = Expected {
         ceremony: Ceremony::Registration,
-        challenge: &challenge,
+        challenge_digest: &sha256(&challenge),
         origins: &[ORIGIN],
     };
     client_data::verify(&json, &expected).unwrap();
@@ -130,7 +130,7 @@ fn pky_2_a_test_authenticator_registers_an_ml_dsa_65_credential_and_signs_an_ass
     let json = client_data_json("webauthn.get", &challenge);
     let expected = Expected {
         ceremony: Ceremony::Assertion,
-        challenge: &challenge,
+        challenge_digest: &sha256(&challenge),
         origins: &[ORIGIN],
     };
     let client = client_data::verify(&json, &expected).unwrap();

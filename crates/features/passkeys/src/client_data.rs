@@ -16,8 +16,9 @@ use crate::{Ceremony, PasskeyError};
 pub struct Expected<'a> {
     /// The ceremony. It gives the member `type`.
     pub ceremony: Ceremony,
-    /// The challenge bytes that the server sent.
-    pub challenge: &'a [u8],
+    /// The SHA-256 digest of the challenge bytes that the server sent. The server gives the
+    /// digest that the challenge store found, never a value of the request (PKY-9).
+    pub challenge_digest: &'a [u8; 32],
     /// The permitted origins, each in its serialized form, for example `https://example.org`.
     pub origins: &'a [&'a str],
 }
@@ -68,7 +69,7 @@ pub fn verify(bytes: &[u8], expected: &Expected<'_>) -> Result<ClientData, Passk
         return Err(PasskeyError::WrongClientDataType);
     }
     let challenge = base64url::decode(&challenge).map_err(|_| PasskeyError::MalformedChallenge)?;
-    if !ct_eq(&challenge, expected.challenge) {
+    if !ct_eq(&sha256(&challenge), expected.challenge_digest) {
         return Err(PasskeyError::WrongChallenge);
     }
     if !expected.origins.contains(&origin.as_str()) {
@@ -85,11 +86,13 @@ pub fn verify(bytes: &[u8], expected: &Expected<'_>) -> Result<ClientData, Passk
     })
 }
 
-/// Reads only the challenge of the exact bytes of `clientDataJSON`.
+/// Reads only the challenge of the exact bytes of `clientDataJSON`, for the lookup of the
+/// challenge.
 ///
 /// The store keeps only the digest of a registration challenge (PKY-9). Thus the server finds
-/// the challenge by the digest of these bytes. Then it gives the same bytes to [`verify`] as
-/// [`Expected::challenge`], and [`verify`] does all the checks.
+/// the challenge by the digest of these bytes. The result is not a check. The server gives the
+/// digest of the challenge that the store found to [`verify`] as
+/// [`Expected::challenge_digest`], and [`verify`] does all the checks.
 ///
 /// # Errors
 ///
@@ -165,10 +168,13 @@ mod tests {
     const CHALLENGE: [u8; 4] = [0xfb, 0xff, 0x00, 0x01];
     const ORIGINS: [&str; 2] = ["https://example.org", "https://login.example.org"];
 
+    /// The digest of [`CHALLENGE`], as the store gives it.
+    static DIGEST: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(|| sha256(&CHALLENGE));
+
     fn expected(ceremony: Ceremony) -> Expected<'static> {
         Expected {
             ceremony,
-            challenge: &CHALLENGE,
+            challenge_digest: &DIGEST,
             origins: &ORIGINS,
         }
     }
@@ -214,6 +220,27 @@ mod tests {
         let json =
             r#"{"type":"webauthn.get ","challenge":"-_8AAQ","origin":"https://example.org"}"#;
         assert_eq!(get(json), Err(PasskeyError::WrongClientDataType));
+    }
+
+    #[test]
+    fn pky_9_the_challenge_must_have_the_digest_that_the_store_gives() {
+        let json = r#"{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org"}"#;
+        let stored = sha256(&CHALLENGE);
+        let expected = Expected {
+            ceremony: Ceremony::Assertion,
+            challenge_digest: &stored,
+            origins: &ORIGINS,
+        };
+        assert!(verify(json.as_bytes(), &expected).is_ok());
+        let other = sha256(&[0xfb, 0xff, 0x00, 0x02]);
+        let expected = Expected {
+            challenge_digest: &other,
+            ..expected
+        };
+        assert_eq!(
+            verify(json.as_bytes(), &expected),
+            Err(PasskeyError::WrongChallenge)
+        );
     }
 
     #[test]

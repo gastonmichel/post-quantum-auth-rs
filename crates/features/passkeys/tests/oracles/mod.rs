@@ -44,7 +44,7 @@ pub fn client_data(data: &[u8]) {
     ] {
         let expected = Expected {
             ceremony,
-            challenge: &CHALLENGE,
+            challenge_digest: &sha256(&CHALLENGE),
             origins: &ORIGINS,
         };
         let Ok(parsed) = client_data::verify(data, &expected) else {

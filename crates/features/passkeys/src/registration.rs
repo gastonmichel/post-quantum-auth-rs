@@ -134,8 +134,8 @@ impl PasskeysFeature {
         let credential = input.credential;
         let client_data = decode(&credential.response.client_data, "client data")?;
         // The store has only the digest of the challenge. Thus the server finds the challenge
-        // by the digest of the bytes in the client data, and `client_data::verify` compares
-        // the challenge with the same bytes below.
+        // by the digest of the bytes in the client data. Then `client_data::verify` compares
+        // the challenge with the digest of the row that the store found.
         let challenge = client_data::challenge(&client_data).map_err(refused_by)?;
         let secret = digest(&challenge);
         let found = self.store.find_registration_challenge(&secret).await?;
@@ -144,9 +144,10 @@ impl PasskeysFeature {
         if found.user_id != Some(user.id) || !open {
             return Err(invalid_token());
         }
+        let stored = found.secret_digest.as_ref().ok_or_else(invalid_token)?;
         let expected = Expected {
             ceremony: Ceremony::Registration,
-            challenge: &challenge,
+            challenge_digest: stored.as_bytes(),
             origins: &self
                 .party
                 .origins
