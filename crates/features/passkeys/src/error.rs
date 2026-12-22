@@ -25,6 +25,26 @@ pub enum PasskeyError {
     CrossOrigin,
     /// The client data has the member `topOrigin` (PKY-4).
     TopOrigin,
+    /// The authenticator data is shorter than its fixed part or than a length that it gives.
+    TruncatedAuthenticatorData,
+    /// The relying-party id hash is not the SHA-256 digest of the relying-party id.
+    WrongRpIdHash,
+    /// The user-presence flag is not set (PKY-4).
+    UserNotPresent,
+    /// The flag BS (backed up) is set, but the flag BE (backup eligible) is not set (PKY-4).
+    BackedUpWithoutEligibility,
+    /// The authenticator data of a registration has no attested credential data (flag AT).
+    MissingAttestedCredential,
+    /// The authenticator data of an assertion has attested credential data (PKY-4).
+    UnexpectedAttestedCredential,
+    /// The credential id has 0 bytes or more than 1,023 bytes (PKY-1).
+    InvalidCredentialIdLength,
+    /// The credential public key is not one CBOR item that the strict decoder accepts (PKY-5).
+    MalformedCredentialPublicKey,
+    /// The flag ED is set, but no extension data follows.
+    MissingExtensionData,
+    /// Bytes follow the authenticator data, and the flag ED is not set.
+    TrailingAuthenticatorData,
 }
 
 impl fmt::Display for PasskeyError {
@@ -38,6 +58,16 @@ impl fmt::Display for PasskeyError {
             Self::OriginNotPermitted => "origin is not permitted",
             Self::CrossOrigin => "cross-origin ceremony",
             Self::TopOrigin => "client data has a top origin",
+            Self::TruncatedAuthenticatorData => "truncated authenticator data",
+            Self::WrongRpIdHash => "wrong relying-party id hash",
+            Self::UserNotPresent => "user-presence flag is not set",
+            Self::BackedUpWithoutEligibility => "backed up but not backup eligible",
+            Self::MissingAttestedCredential => "no attested credential data",
+            Self::UnexpectedAttestedCredential => "unexpected attested credential data",
+            Self::InvalidCredentialIdLength => "invalid credential id length",
+            Self::MalformedCredentialPublicKey => "malformed credential public key",
+            Self::MissingExtensionData => "flag ED is set but no extension data follows",
+            Self::TrailingAuthenticatorData => "bytes after the authenticator data",
         };
         f.write_str(text)
     }

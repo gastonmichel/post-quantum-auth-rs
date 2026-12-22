@@ -12,6 +12,7 @@
     )
 )]
 
+pub mod authenticator_data;
 pub mod client_data;
 mod error;
 
