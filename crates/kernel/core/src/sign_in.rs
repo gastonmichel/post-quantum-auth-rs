@@ -268,6 +268,7 @@ pub async fn complete_sign_in(
             persistent: attempt.persistent,
             known_device: None,
             identity: attempt.identity,
+            user_verified: false,
         };
         let methods = vec![FactorKind::ProviderSignIn];
         let purpose = ChallengePurpose::SignInPending;
@@ -286,10 +287,19 @@ pub async fn complete_sign_in(
             persistent: attempt.persistent,
             known_device: None,
             identity: attempt.identity,
+            user_verified: false,
         };
         return start_device_confirmation(cx, &user, &pending, now).await;
     }
     after_first_factor(cx, &attempt, user, first, device, now).await
+}
+
+/// Gives `true` for a passkey sign-in with user verification (PKY-10). Only an ML-DSA passkey
+/// has this effect.
+fn user_verified(attempt: &Authenticated) -> bool {
+    attempt.user_verified
+        && attempt.method == AuthMethod::Passkey
+        && attempt.strength == Strength::PostQuantum
 }
 
 /// Gives `true` for a first factor that an unknown browser must confirm (SES-10, SES-11, SES-12).
@@ -572,12 +582,19 @@ async fn after_first_factor(
         // TFA-8: the strict rule does not accept the mailbox. Thus the server does not offer it.
         methods.retain(|kind| *kind != FactorKind::EmailCode);
     }
+    // PKY-10: a passkey with user verification is two factors. Thus no gate asks for a second
+    // factor. The strict rule accepts only a TOTP code or a recovery code.
+    let verified = user_verified(attempt);
+    if verified && rule != SecondFactorRule::NecessaryNotMailbox {
+        methods.clear();
+    }
     let pending = Pending {
         user_id: user.id,
         first,
         persistent: attempt.persistent,
         known_device,
         identity: attempt.identity,
+        user_verified: verified,
     };
     if methods.is_empty() {
         let user_id = user.id;
@@ -619,6 +636,7 @@ pub(crate) async fn end_sign_in(
     now: Timestamp,
 ) -> Result<SignInOutcome, AuthError> {
     let satisfied = methods_satisfy(rule, &methods)
+        || (pending.user_verified && rule == SecondFactorRule::Necessary)
         || (has_accepted_factor(cx, user.id, rule, &methods).await?
             && skips_second_factor(cx, user.id).await?);
     if !satisfied {
@@ -627,7 +645,8 @@ pub(crate) async fn end_sign_in(
         return start_challenge(cx, pending, purpose, methods, None, now).await;
     }
     let (persistent, device) = (pending.persistent, pending.known_device);
-    let issued = issue_session(cx, user, methods, persistent, device, now).await?;
+    let verified = pending.user_verified;
+    let issued = issue_session(cx, user, methods, persistent, device, verified, now).await?;
     Ok(SignInOutcome::Complete(issued))
 }
 
@@ -639,6 +658,9 @@ pub(crate) struct Pending {
     known_device: Option<DeviceId>,
     /// The identity at the provider, which each challenge of the sign-in keeps (SES-12).
     identity: Option<IdentityId>,
+    /// `true` for a passkey sign-in with user verification (PKY-10). A stored sign-in is never
+    /// such a sign-in, because the kernel does not write one for it.
+    user_verified: bool,
 }
 
 impl Pending {
@@ -650,6 +672,7 @@ impl Pending {
             persistent: row.persistent,
             known_device: row.known_device,
             identity: row.identity,
+            user_verified: false,
         }
     }
 }
@@ -1053,6 +1076,7 @@ async fn confirm_device(
         confirmed_by_link: user
             .email_verified_at
             .is_some_and(|verified| verified <= challenge.created_at),
+        user_verified: false,
     };
     let outcome = after_first_factor(cx, &attempt, user, pending.first, None, now).await?;
     undo_if_denied(cx, challenge.id, user_id, &outcome, now).await?;
@@ -1104,6 +1128,7 @@ async fn complete_provider_sign_in(
             persistent: pending.persistent,
             known_device: None,
             identity: pending.identity,
+            user_verified: false,
         };
         start_device_confirmation(cx, &user, &next, now).await?
     } else {

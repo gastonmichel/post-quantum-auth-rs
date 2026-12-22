@@ -437,6 +437,10 @@ pub struct Authenticated {
     ///
     /// Only the kernel sets it, for a gate. The kernel does not use the value of a feature.
     pub confirmed_by_link: bool,
+    /// `true` if the authenticator verified the user for this passkey sign-in (PKY-10). The
+    /// default is `false`. The kernel uses it only for the method `passkey` with the strength
+    /// `post_quantum`. Then the session gets assurance 2, and no gate asks for a second factor.
+    pub user_verified: bool,
 }
 
 impl Authenticated {
@@ -452,6 +456,7 @@ impl Authenticated {
             cross_site: false,
             identity: None,
             confirmed_by_link: false,
+            user_verified: false,
         }
     }
 
@@ -491,6 +496,14 @@ impl Authenticated {
     #[must_use]
     pub fn identity(mut self, identity: IdentityId) -> Self {
         self.identity = Some(identity);
+        self
+    }
+
+    /// Tells the kernel if the authenticator verified the user for this passkey sign-in
+    /// (PKY-10). Set `true` only if the flag UV of the signed authenticator data is set.
+    #[must_use]
+    pub fn user_verified(mut self, user_verified: bool) -> Self {
+        self.user_verified = user_verified;
         self
     }
 }

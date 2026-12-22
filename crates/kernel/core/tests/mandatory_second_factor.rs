@@ -652,3 +652,78 @@ fn tfa_8_pwl_7_a_handoff_gives_no_session_to_a_user_with_no_sufficient_factor() 
     let error = copied(&broken, user, &[Password, Totp]);
     assert_eq!(error, Err(ErrorCode::Unavailable));
 }
+
+fn passkey(user: UserId, user_verified: bool) -> Authenticated {
+    Authenticated::new(user)
+        .method(AuthMethod::Passkey, Strength::PostQuantum)
+        .user_verified(user_verified)
+}
+
+#[test]
+fn pky_10_tfa_8_a_user_verified_passkey_satisfies_the_rule_necessary() {
+    let world = world(Necessary, Has::Nothing);
+    let user = world.user(1);
+    let step = sign_in_as(&world, Caller::default(), passkey(user, true)).unwrap();
+    assert_eq!(step.session(), (vec![AuthMethod::Passkey], 2));
+}
+
+#[test]
+fn pky_10_tfa_8_a_passkey_without_user_verification_does_not_satisfy_the_rule_necessary() {
+    let world = world(Necessary, Has::Nothing);
+    let user = world.user(1);
+    let step = sign_in_as(&world, Caller::default(), passkey(user, false)).unwrap();
+    let (methods, _, _) = step.challenge();
+    assert_eq!(methods, [FactorKind::TotpEnrollment]);
+}
+
+#[test]
+fn pky_10_tfa_8_the_strict_rule_asks_a_user_verified_passkey_for_a_totp_code() {
+    let first = world(NecessaryNotMailbox, Has::Totp);
+    let user = first.user(1);
+    let step = sign_in_as(&first, Caller::default(), passkey(user, true)).unwrap();
+    let (methods, id, binding) = step.challenge();
+    assert_eq!(methods, [FactorKind::Totp]);
+    let step = answer(&first, (id, &binding), FactorKind::Totp, None, false).unwrap();
+    let methods = vec![AuthMethod::Passkey, AuthMethod::Totp];
+    assert_eq!(step.session(), (methods, 2));
+    let other = world(NecessaryNotMailbox, Has::Nothing);
+    let user = other.user(1);
+    let step = sign_in_as(&other, Caller::default(), passkey(user, true)).unwrap();
+    let (methods, _, _) = step.challenge();
+    assert_eq!(methods, [FactorKind::TotpEnrollment]);
+}
+
+#[test]
+fn pky_10_tfa_8_a_handoff_from_a_user_verified_passkey_session_satisfies_the_rule_necessary() {
+    let refused = Err(ErrorCode::PermissionDenied);
+    for (value, expected) in [(Necessary, Ok(())), (NecessaryNotMailbox, refused)] {
+        let world = world(value, Has::Nothing);
+        let user = world.user(1);
+        let later = world.now_plus(Duration::from_hours(1));
+        // PKY-10: the session of a passkey with user verification has assurance 2.
+        let source = Session {
+            id: pqauth_types::SessionId::new(world.now(), [9; 10]).unwrap(),
+            user_id: user,
+            created_at: world.now(),
+            last_seen_at: world.now(),
+            idle_expires_at: later,
+            absolute_expires_at: later,
+            authenticated_at: world.now(),
+            assurance: 2,
+            fresh_assurance: 2,
+            classical: false,
+            persistent: true,
+            ip: None,
+            user_agent: None,
+        };
+        let methods = [MethodRecord {
+            method: AuthMethod::Passkey,
+            strength: Strength::PostQuantum,
+            at: world.now(),
+        }];
+        let cx = world.cx(Caller::default());
+        let result = now_or_never(copy_session(&cx, &source, &methods)).unwrap();
+        let result = result.map(|_| ()).map_err(|error| error.code());
+        assert_eq!(result, expected, "{value:?}");
+    }
+}
