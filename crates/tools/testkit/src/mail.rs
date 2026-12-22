@@ -142,6 +142,7 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
             display_name: name(),
             cause: PasswordChangeCause::Reset,
             active_api_keys: Some(2),
+            passkeys: Some(3),
             occurred_at,
             request: request(),
         }),

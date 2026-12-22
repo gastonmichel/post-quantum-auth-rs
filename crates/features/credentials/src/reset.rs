@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
-use pqauth_core::contracts::{KernelEvent, active_key_count};
+use pqauth_core::contracts::{KernelEvent, active_key_count, passkey_count};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::limits;
 use pqauth_core::mail::{
@@ -383,6 +383,8 @@ pub(crate) async fn notify_change(
         cause,
         // AKY-1: the new password keeps the API keys.
         active_api_keys: active_key_count(cx, user.id).await,
+        // PKY-11: the new password keeps the passkeys. A failure gives no count.
+        passkeys: passkey_count(cx, user.id).await.ok().flatten(),
         occurred_at: at,
         request: request_data(cx),
     };

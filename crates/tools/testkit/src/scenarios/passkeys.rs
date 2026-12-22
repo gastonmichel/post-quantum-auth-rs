@@ -1,22 +1,24 @@
 //! The flows of the passkeys feature: the registration in the account, the list, the new
-//! name and the deletion (PKY-9).
+//! name and the deletion (PKY-9), and the sign-in (PKY-10).
 
 use std::sync::Arc;
 
 use pqauth_codec::base64url;
-use pqauth_core::feature::{FeatureId, RawInput};
+use pqauth_core::contracts::{Contracts, FirstFactorStatus};
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::operation::{Operation as _, OperationId};
-use pqauth_core::ports::Clock as _;
+use pqauth_core::ports::{BoxFuture, Clock as _};
+use pqauth_core::route::Route;
 use pqauth_core::session::{AuthMethod, MethodRecord, Session, SessionRows, Strength};
 use pqauth_core::user::User;
-use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
+use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode, Store};
 use pqauth_crypto::digest::sha256;
 use pqauth_crypto::sig;
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_passkeys::store::PasskeyStore;
 use pqauth_passkeys::{
-    DeletePasskey, ListPasskeys, PasskeysConfig, PasskeysFeature, RegistrationOptions,
-    RegistrationVerify, RenamePasskey,
+    DeletePasskey, ListPasskeys, PasskeySignInOptions, PasskeySignInVerify, PasskeysConfig,
+    PasskeysFeature, RegistrationOptions, RegistrationVerify, RenamePasskey,
 };
 use pqauth_types::{Email, Secret, SessionId, Timestamp, UserId};
 use serde_json::{Value, json};
@@ -31,8 +33,55 @@ struct World<S> {
     auth: Auth,
 }
 
+/// A feature that gives each user a sign-in method outside the passkeys: a password. The
+/// sessions of the scenarios have the method `password`.
+struct Password;
+
+impl FirstFactorStatus for Password {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+impl Feature for Password {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.first_factor_status(Arc::new(Self));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
 impl<S: Store + PasskeyStore + Clone> World<S> {
+    /// Makes a world where each user also has a password.
     fn new(store: S) -> Self {
+        Self::with(store, true)
+    }
+
+    /// Makes a world where `password` tells if each user also has a password.
+    fn with(store: S, password: bool) -> Self {
         let ports = TestPorts::new();
         let builder = Auth::builder_unchecked()
             .base_url(fixtures::BASE_URL)
@@ -45,7 +94,11 @@ impl<S: Store + PasskeyStore + Clone> World<S> {
             .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())));
         let config = PasskeysConfig::new("Example");
         let feature = PasskeysFeature::new(config, builder.base_url_value(), store.clone());
-        let auth = builder.feature(feature).build().unwrap();
+        let mut builder = builder.feature(feature);
+        if password {
+            builder = builder.feature(Password);
+        }
+        let auth = builder.build().unwrap();
         Self { ports, store, auth }
     }
 
@@ -102,6 +155,17 @@ impl<S: Store + PasskeyStore + Clone> World<S> {
             credential: Some(Secret::new(token.to_owned())),
             ..Caller::default()
         };
+        self.call_as(caller, op, body).await
+    }
+
+    /// Calls the operation `op` as `caller`. Gives the body of the reply, or the code of the
+    /// error.
+    async fn call_as(
+        &self,
+        caller: Caller,
+        op: OperationId,
+        body: &Value,
+    ) -> Result<Value, ErrorCode> {
         let cx = Cx::resolve(&self.auth, caller).await.unwrap();
         let mut feature = self.auth.features();
         let feature = feature.find(|f| f.id() == FeatureId::Passkeys).unwrap();
@@ -117,9 +181,14 @@ impl<S: Store + PasskeyStore + Clone> World<S> {
     }
 }
 
+/// The ML-DSA-65 key of the test authenticator, from a fixed seed.
+fn signing_key() -> sig::SigningKey {
+    sig::generate(&FakeEntropy::with_seed(0x5eed)).unwrap()
+}
+
 /// The COSE key `{1: 7, 3: -49, -1: pub}` of an ML-DSA-65 key from a fixed seed.
 fn cose_key() -> Vec<u8> {
-    let key = sig::generate(&FakeEntropy::with_seed(0x5eed)).unwrap();
+    let key = signing_key();
     let mut cose = vec![0xa3, 0x01, 0x07, 0x03, 0x38, 0x30, 0x20, 0x59, 0x07, 0xa0];
     cose.extend(key.verifying_key().as_bytes());
     cose
@@ -207,4 +276,92 @@ where
         .await;
     assert_eq!(deleted, Ok(Value::Null));
     assert_eq!(world.store.list_passkeys(user).await.unwrap(), []);
+}
+
+/// The assertion of the test authenticator for the options `options`, with the counter `count`
+/// and the flags UP and UV (PKY-10).
+fn assertion(options: &Value, user: UserId, count: u32) -> Value {
+    let mut auth_data = sha256(b"app.example").to_vec();
+    auth_data.push(0x05);
+    auth_data.extend(count.to_be_bytes());
+    let challenge = options["challenge"].as_str().unwrap();
+    let client_data = format!(
+        r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{}"}}"#,
+        fixtures::BASE_URL
+    );
+    let message = [auth_data.as_slice(), &sha256(client_data.as_bytes())].concat();
+    let signature = sig::sign(
+        &signing_key(),
+        sig::SigContext::WebAuthn,
+        &message,
+        &FakeEntropy::with_seed(9),
+    )
+    .unwrap();
+    let hex = user.to_string().replace('-', "");
+    let handle: Vec<u8> = (0..16)
+        .map(|n| u8::from_str_radix(hex.get(2 * n..2 * n + 2).unwrap(), 16).unwrap())
+        .collect();
+    let id = base64url::encode(&[0xc7; 16]);
+    json!({
+        "id": id,
+        "rawId": id,
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": base64url::encode(client_data.as_bytes()),
+            "authenticatorData": base64url::encode(&auth_data),
+            "signature": base64url::encode(signature.as_bytes()),
+            "userHandle": base64url::encode(&handle),
+        },
+    })
+}
+
+/// PKY-10: a user with only a passkey signs in with it at assurance 2. The store records the
+/// use, a replay of the assertion fails, and the last passkey stays as the sign-in method.
+pub async fn pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays<S>(store: S)
+where
+    S: Store + PasskeyStore + Clone,
+{
+    let world = World::with(store, false);
+    let (user, token) = world.user_with_session(1).await;
+    let options = world
+        .call(&token, RegistrationOptions::ID, &json!({}))
+        .await;
+    let credential = response(&options.unwrap(), &cose_key());
+    let body = json!({"credential": credential});
+    let created = world.call(&token, RegistrationVerify::ID, &body).await;
+    let created = created.unwrap();
+
+    let options = world
+        .call_as(Caller::default(), PasskeySignInOptions::ID, &json!({}))
+        .await;
+    let options = options.unwrap();
+    let challenge = options["challenge"].as_str().unwrap().to_owned();
+    let browser = || Caller {
+        passkey_challenge: Some(Secret::new(challenge.clone())),
+        ..Caller::default()
+    };
+    let body = json!({"credential": assertion(&options, user, 2)});
+    let signed_in = world
+        .call_as(browser(), PasskeySignInVerify::ID, &body)
+        .await;
+    let signed_in = signed_in.unwrap();
+    assert_eq!(signed_in["status"], "complete");
+    assert_eq!(signed_in["session"]["methods"], json!(["passkey"]));
+    assert_eq!(signed_in["session"]["assurance"], 2);
+    let sessions = world.store.list_sessions(user, world.now()).await.unwrap();
+    assert_eq!(sessions.len(), 2);
+    let stored = world.store.list_passkeys(user).await.unwrap();
+    assert_eq!(stored[0].sign_count, 2);
+    assert_eq!(stored[0].last_used_at, Some(world.now()));
+    let replay = world
+        .call_as(browser(), PasskeySignInVerify::ID, &body)
+        .await;
+    assert_eq!(replay.err(), Some(ErrorCode::InvalidToken));
+
+    let id = created["id"].as_str().unwrap();
+    let deleted = world
+        .call(&token, DeletePasskey::ID, &json!({"id": id}))
+        .await;
+    assert_eq!(deleted.err(), Some(ErrorCode::LastSignInMethod));
+    assert_eq!(world.store.list_passkeys(user).await.unwrap().len(), 1);
 }

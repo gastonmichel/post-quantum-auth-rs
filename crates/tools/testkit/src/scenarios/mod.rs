@@ -51,8 +51,10 @@ pub const PASSWORDLESS_SCENARIOS: &[&str] = &[
 
 /// The name of each case of the passkeys feature. A store crate with the cargo feature
 /// `passkeys` must run each one.
-pub const PASSKEYS_SCENARIOS: &[&str] =
-    &["pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted"];
+pub const PASSKEYS_SCENARIOS: &[&str] = &[
+    "pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted",
+    "pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays",
+];
 
 /// The name of each case of the two-factor feature. A store crate with the two-factor
 /// feature must run each one.
