@@ -10,14 +10,16 @@ mod world;
 
 use core::time::Duration;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::Response;
 use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
+use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
 use pqauth_core::user::UserStore as _;
 use pqauth_http::Buffered;
-use pqauth_testkit::now_or_never;
+use pqauth_testkit::{FakeClock, MemoryKeyValue, MemoryStore, fixtures, now_or_never};
 use pqauth_types::{Email, Timestamp};
 use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
@@ -109,7 +111,81 @@ fn crd_5_reset_request_sends_no_link_to_an_account_with_no_password() {
     world.user(1);
     let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
     assert_eq!(response.status(), 202);
-    assert_eq!(world.messages(), []);
+    let messages = world.messages();
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, OutboundEmail::PasswordReset(_))),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn crd_5_an_account_with_no_password_gets_the_sign_in_link_and_no_challenge() {
+    let world = World::new();
+    world.user(1);
+    let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    let messages = world.messages();
+    let [OutboundEmail::PasswordResetUnavailable(message)] = messages.as_slice() else {
+        panic!("the outbox has no PasswordResetUnavailable message: {messages:?}");
+    };
+    assert_eq!(message.to, Email::new("user1@example.com"));
+    assert_eq!(message.link, "https://app.example/sign-in");
+    assert_eq!(message.display_name.as_deref(), Some("User 1"));
+    assert_eq!(world.ports.store.challenges().len(), 0);
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[test]
+fn crd_5_the_recipient_limit_stops_a_second_message_for_each_kind_of_account() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            builder.rate_limits(pqauth_core::limits::RateLimits {
+                recipient: pqauth_core::limits::Limit::new(1, HOUR),
+                ..pqauth_core::limits::RateLimits::default()
+            })
+        },
+    );
+    world.user(1);
+    world.password_user(2, GOOD);
+    for address in ["user1@example.com", "user2@example.com"] {
+        for _ in 0..2 {
+            // The limit of the send class (3 in each minute) does not stop the request.
+            world.ports.clock.advance(Duration::from_secs(61));
+            let response = Browser::default().post(&world, REQUEST, &email(address));
+            assert_eq!(response.status(), 202);
+        }
+    }
+    let names: Vec<&str> = world
+        .messages()
+        .iter()
+        .map(OutboundEmail::type_name)
+        .collect();
+    assert_eq!(names, ["PasswordResetUnavailable", "PasswordReset"]);
+    assert_eq!(world.ports.store.challenges().len(), 1);
+}
+
+#[test]
+fn crd_5_the_reply_is_the_same_for_an_unknown_address_a_password_and_no_password() {
+    let world = World::new();
+    world.user(1);
+    world.password_user(2, GOOD);
+    let replies: Vec<_> = [
+        "nobody@example.com",
+        "user1@example.com",
+        "user2@example.com",
+    ]
+    .into_iter()
+    .map(|address| wire(&Browser::default().post(&world, REQUEST, &email(address))))
+    .collect();
+    assert_eq!(replies[0].0, 202);
+    assert_eq!(replies[0].2, b"{}");
+    assert_eq!(replies[0], replies[1]);
+    assert_eq!(replies[0], replies[2]);
+    assert_eq!(world.messages().len(), 2);
 }
 
 #[test]
@@ -416,7 +492,8 @@ fn adp_20_the_reset_message_has_the_locale_and_the_request_data_of_the_caller() 
     let input = pqauth_credentials::reset::RequestResetInput {
         email: String::from("user1@example.com"),
     };
-    pqauth_credentials::reset::request_reset(&cx, &store, &input).unwrap();
+    let config = pqauth_credentials::CredentialsConfig::default();
+    pqauth_credentials::reset::request_reset(&cx, &config, &store, &input).unwrap();
     let messages = world.messages();
     let [OutboundEmail::PasswordReset(message)] = messages.as_slice() else {
         panic!("the outbox does not have one PasswordReset message: {messages:?}");
@@ -498,4 +575,90 @@ fn crd_5_a_change_of_the_address_during_a_reset_request_sends_no_link() {
         open.retain(|row| row.purpose == ChallengePurpose::PasswordReset && row.expires_at > now);
         assert_eq!(open.len(), 0, "{delete}: {open:?}");
     }
+}
+
+/// The change of the user that comes while the recipient limit counts (CRD-5, ADM-4).
+type Change = Box<dyn FnOnce() + Send>;
+
+/// A key-value store that runs a change one time, during the increment of the recipient
+/// limit. Thus the change comes after the read of the user and before the send.
+struct RecipientWait {
+    inner: MemoryKeyValue,
+    change: Arc<Mutex<Option<Change>>>,
+}
+
+impl KeyValue for RecipientWait {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        self.inner.get(key)
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        self.inner.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.inner.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        if key.starts_with("pqauth:rate:recipient:") {
+            let change = self.change.lock().unwrap().take();
+            if let Some(change) = change {
+                change();
+            }
+        }
+        self.inner.increment(key, window)
+    }
+}
+
+/// Asks for a reset for the user 1, who has no password. During the wait for the recipient
+/// limit, `change` changes the row of the user. Gives the outbox.
+fn reset_with_no_password_while(
+    change: impl FnOnce(&MemoryStore, pqauth_types::UserId) + Send + 'static,
+) -> Vec<OutboundEmail> {
+    let slot: Arc<Mutex<Option<Change>>> = Arc::default();
+    let wait = RecipientWait {
+        inner: MemoryKeyValue::new(Arc::new(FakeClock::new(fixtures::START))),
+        change: Arc::clone(&slot),
+    };
+    let world = World::with(|config| config, |builder| builder.key_value(wait));
+    let user = world.user(1);
+    let store = world.ports.store.clone();
+    *slot.lock().unwrap() = Some(Box::new(move || change(&store, user)));
+    let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    let messages = world.messages();
+    assert!(slot.lock().unwrap().is_none(), "the change did not run");
+    messages
+}
+
+/// The message goes to the address that the server read. After a change of the address, the
+/// old mailbox must get no data of the account (CRD-5, ADM-4).
+#[test]
+fn crd_5_a_change_of_the_address_during_the_recipient_limit_sends_no_message_to_no_password() {
+    let messages = reset_with_no_password_while(|store, user| {
+        let at = Timestamp::from_unix_micros(1).unwrap();
+        let email = Email::new("new@example.com");
+        let _ = now_or_never(store.set_user_email(user, &email, at)).unwrap();
+    });
+    assert_eq!(messages, []);
+}
+
+/// A deleted user gets no message (CRD-5, ADM-4).
+#[test]
+fn crd_5_a_deletion_during_the_recipient_limit_sends_no_message_to_no_password() {
+    let messages = reset_with_no_password_while(|store, user| {
+        let at = Timestamp::from_unix_micros(1).unwrap();
+        let _ = now_or_never(store.delete_user(user, at)).unwrap();
+    });
+    assert_eq!(messages, []);
 }

@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use pqauth_core::contracts::Authenticated;
 use pqauth_core::events::{EventKind, Outcome};
 use pqauth_core::hooks::{
-    HookDecision, HookError, HookName, Hooks, SessionCreating, SignInCompleting, UserCreating,
-    UserCreatingChanges, user_deleting, user_purging,
+    HookDecision, HookError, HookName, Hooks, Refusal, SessionCreating, SignInCompleting,
+    UserCreating, UserCreatingChanges, user_deleting, user_purging,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{AuthMethod, Strength};
@@ -74,8 +74,8 @@ impl TestHooks {
         match act {
             Act::Continue => Box::pin(async move { Ok(HookDecision::Continue(value)) }),
             Act::Refuse => Box::pin(async {
-                Ok(HookDecision::Refuse(AuthError::new(
-                    ErrorCode::PermissionDenied,
+                Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+                    "A rule of the application.".into(),
                 )))
             }),
             Act::Fail => Box::pin(async { Err(HookError) }),
@@ -153,6 +153,50 @@ fn arc_8_a_user_creating_hook_can_reject_a_sign_up() {
     );
     let again = World::new();
     assert!(create(&again).is_ok());
+}
+
+/// A `user_creating` hook that refuses with `refusal`.
+struct RefusingHooks(Refusal);
+
+impl Hooks for RefusingHooks {
+    fn user_creating<'a>(
+        &'a self,
+        user: &'a UserCreating,
+    ) -> BoxFuture<'a, Result<HookDecision<UserCreatingChanges>, HookError>> {
+        let _ = user;
+        let refusal = self.0.clone();
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+}
+
+#[test]
+fn arc_8_each_refusal_of_a_hook_gives_its_code_and_its_detail() {
+    let cases = [
+        (
+            Refusal::PermissionDenied("A rule of the application.".into()),
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            Refusal::ValidationFailed("The name is not accepted.".into()),
+            ErrorCode::ValidationFailed,
+        ),
+        (
+            Refusal::SignUpNotPermitted("No account for this domain.".into()),
+            ErrorCode::SignUpNotPermitted,
+        ),
+        (
+            Refusal::AccountDisabled("The application blocks the account.".into()),
+            ErrorCode::AccountDisabled,
+        ),
+    ];
+    for (refusal, code) in cases {
+        let detail = refusal.detail().to_owned();
+        assert_eq!(refusal.code(), code);
+        let world = World::with(|builder| builder.hooks(RefusingHooks(refusal)));
+        let error = create(&world).unwrap_err();
+        assert_eq!(error.code(), code);
+        assert_eq!(error.detail(), Some(detail.as_str()));
+    }
 }
 
 #[test]

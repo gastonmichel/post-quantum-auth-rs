@@ -7,9 +7,9 @@ use pqauth_core::mail::{
     DeviceConfirmation, EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged,
     ForcedPasswordReset, LinkedProviderChange, LinkedProviderChanged, Mailer,
     OrganizationInvitation, OutboundEmail, PasswordChangeCause, PasswordChanged, PasswordReset,
-    ReauthenticationLink, RecoveryCodeUsed, RequestData, SecondFactorAttempts, SecondFactorChange,
-    SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked,
-    VerifyEmail,
+    PasswordResetUnavailable, ReauthenticationLink, RecoveryCodeUsed, RequestData,
+    SecondFactorAttempts, SecondFactorChange, SecondFactorChanged, SecondFactorCode,
+    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::BoxFuture;
 use pqauth_mail::{DefaultRenderer, EmailRenderer, render};
@@ -71,7 +71,7 @@ pub mod sample {
     }
 }
 
-/// One message of each of the 22 types of ADP-20, with deterministic values.
+/// One message of each of the 23 types of ADP-20, with deterministic values.
 ///
 /// Message number `n` (from 1) has the link [`sample::link`]`(n)`, if its type has a link.
 ///
@@ -289,6 +289,14 @@ pub fn one_message_of_each_type() -> Vec<OutboundEmail> {
             expires_at,
             request: request(),
         }),
+        OutboundEmail::PasswordResetUnavailable(PasswordResetUnavailable {
+            to: to(),
+            locale: None,
+            message_id: id(23),
+            display_name: name(),
+            link: link(23),
+            request: request(),
+        }),
     ]
 }
 
@@ -317,14 +325,14 @@ mod fixture_tests {
     use pqauth_mail::RenderedEmail;
 
     #[test]
-    fn adp_20_the_fixture_has_one_message_of_each_of_the_22_types() {
+    fn adp_20_the_fixture_has_one_message_of_each_of_the_23_types() {
         let mut names: Vec<&str> = one_message_of_each_type()
             .iter()
             .map(OutboundEmail::type_name)
             .collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
     }
 
     struct OneStyledType;
@@ -342,10 +350,10 @@ mod fixture_tests {
     #[test]
     fn adp_20_the_check_lists_each_message_type_that_still_uses_the_default_text() {
         let unstyled = types_with_default_text(&OneStyledType);
-        assert_eq!(unstyled.len(), 21);
+        assert_eq!(unstyled.len(), 22);
         assert!(!unstyled.contains(&"SignInLocked"));
         assert!(unstyled.contains(&"VerifyEmail"));
-        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 22);
+        assert_eq!(types_with_default_text(&DefaultRenderer).len(), 23);
     }
 }
 

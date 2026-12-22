@@ -204,6 +204,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::AccountDisabled,
                 ],
             )
+            .runs_hooks()
             .issues_session()
         },
     },

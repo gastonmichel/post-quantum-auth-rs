@@ -16,9 +16,9 @@ use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeliveryError,
     DeviceConfirmation, Email, EmailChangeApprove, EmailChangeVerify, EmailChanged,
     ForcedPasswordReset, LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation,
-    OutboundEmail, PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed,
-    SecondFactorAttempts, SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink,
-    SignInLocked, VerifyEmail,
+    OutboundEmail, PasswordChanged, PasswordReset, PasswordResetUnavailable, ReauthenticationLink,
+    RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged, SecondFactorCode,
+    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -154,6 +154,10 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn password_reset(&self, m: &PasswordReset) -> RenderedEmail {
         default_text::password_reset(m)
     }
+    /// Renders a [`PasswordResetUnavailable`] message.
+    fn password_reset_unavailable(&self, m: &PasswordResetUnavailable) -> RenderedEmail {
+        default_text::password_reset_unavailable(m)
+    }
     /// Renders an [`AdminPasswordReset`] message.
     fn admin_password_reset(&self, m: &AdminPasswordReset) -> RenderedEmail {
         default_text::admin_password_reset(m)
@@ -244,6 +248,7 @@ pub fn render<R: EmailRenderer + ?Sized>(
         OutboundEmail::VerifyEmail(m) => renderer.verify_email(m),
         OutboundEmail::AccountExists(m) => renderer.account_exists(m),
         OutboundEmail::PasswordReset(m) => renderer.password_reset(m),
+        OutboundEmail::PasswordResetUnavailable(m) => renderer.password_reset_unavailable(m),
         OutboundEmail::AdminPasswordReset(m) => renderer.admin_password_reset(m),
         OutboundEmail::ForcedPasswordReset(m) => renderer.forced_password_reset(m),
         OutboundEmail::PasswordChanged(m) => renderer.password_changed(m),
@@ -297,6 +302,7 @@ impl Envelope {
             VerifyEmail,
             AccountExists,
             PasswordReset,
+            PasswordResetUnavailable,
             AdminPasswordReset,
             ForcedPasswordReset,
             PasswordChanged,
@@ -424,7 +430,7 @@ mod tests {
         }
         subjects.sort_unstable();
         subjects.dedup();
-        assert_eq!(subjects.len(), 22);
+        assert_eq!(subjects.len(), 23);
     }
 
     #[test]
@@ -581,5 +587,18 @@ mod tests {
             .unwrap();
         let text = render(&DefaultRenderer, &approve).unwrap().text;
         assert!(text.contains("If you do not answer this message, your account stays the same."));
+    }
+
+    #[test]
+    fn crd_5_the_text_of_an_account_with_no_password_gives_the_sign_in_link() {
+        let (n, unavailable) = (1..)
+            .zip(one_message_of_each_type())
+            .find(|(_, message)| matches!(message, OutboundEmail::PasswordResetUnavailable(_)))
+            .unwrap();
+        let email = render(&DefaultRenderer, &unavailable).unwrap();
+        assert!(email.text.contains("has no password"), "{}", email.text);
+        assert!(email.text.contains("different method"), "{}", email.text);
+        assert!(email.text.contains(&sample::link(n)), "{}", email.text);
+        assert_eq!(email.html, None);
     }
 }
