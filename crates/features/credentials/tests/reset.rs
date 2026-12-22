@@ -109,7 +109,81 @@ fn crd_5_reset_request_sends_no_link_to_an_account_with_no_password() {
     world.user(1);
     let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
     assert_eq!(response.status(), 202);
-    assert_eq!(world.messages(), []);
+    let messages = world.messages();
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, OutboundEmail::PasswordReset(_))),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn crd_5_an_account_with_no_password_gets_the_sign_in_link_and_no_challenge() {
+    let world = World::new();
+    world.user(1);
+    let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    let messages = world.messages();
+    let [OutboundEmail::PasswordResetUnavailable(message)] = messages.as_slice() else {
+        panic!("the outbox has no PasswordResetUnavailable message: {messages:?}");
+    };
+    assert_eq!(message.to, Email::new("user1@example.com"));
+    assert_eq!(message.link, "https://app.example/sign-in");
+    assert_eq!(message.display_name.as_deref(), Some("User 1"));
+    assert_eq!(world.ports.store.challenges().len(), 0);
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[test]
+fn crd_5_the_recipient_limit_stops_a_second_message_for_each_kind_of_account() {
+    let world = World::with(
+        |config| config,
+        |builder| {
+            builder.rate_limits(pqauth_core::limits::RateLimits {
+                recipient: pqauth_core::limits::Limit::new(1, HOUR),
+                ..pqauth_core::limits::RateLimits::default()
+            })
+        },
+    );
+    world.user(1);
+    world.password_user(2, GOOD);
+    for address in ["user1@example.com", "user2@example.com"] {
+        for _ in 0..2 {
+            // The limit of the send class (3 in each minute) does not stop the request.
+            world.ports.clock.advance(Duration::from_secs(61));
+            let response = Browser::default().post(&world, REQUEST, &email(address));
+            assert_eq!(response.status(), 202);
+        }
+    }
+    let names: Vec<&str> = world
+        .messages()
+        .iter()
+        .map(OutboundEmail::type_name)
+        .collect();
+    assert_eq!(names, ["PasswordResetUnavailable", "PasswordReset"]);
+    assert_eq!(world.ports.store.challenges().len(), 1);
+}
+
+#[test]
+fn crd_5_the_reply_is_the_same_for_an_unknown_address_a_password_and_no_password() {
+    let world = World::new();
+    world.user(1);
+    world.password_user(2, GOOD);
+    let replies: Vec<_> = [
+        "nobody@example.com",
+        "user1@example.com",
+        "user2@example.com",
+    ]
+    .into_iter()
+    .map(|address| wire(&Browser::default().post(&world, REQUEST, &email(address))))
+    .collect();
+    assert_eq!(replies[0].0, 202);
+    assert_eq!(replies[0].2, b"{}");
+    assert_eq!(replies[0], replies[1]);
+    assert_eq!(replies[0], replies[2]);
+    assert_eq!(world.messages().len(), 2);
 }
 
 #[test]
@@ -416,7 +490,8 @@ fn adp_20_the_reset_message_has_the_locale_and_the_request_data_of_the_caller() 
     let input = pqauth_credentials::reset::RequestResetInput {
         email: String::from("user1@example.com"),
     };
-    pqauth_credentials::reset::request_reset(&cx, &store, &input).unwrap();
+    let config = pqauth_credentials::CredentialsConfig::default();
+    pqauth_credentials::reset::request_reset(&cx, &config, &store, &input).unwrap();
     let messages = world.messages();
     let [OutboundEmail::PasswordReset(message)] = messages.as_slice() else {
         panic!("the outbox does not have one PasswordReset message: {messages:?}");
