@@ -14,6 +14,7 @@
 
 pub mod authenticator_data;
 pub mod client_data;
+pub mod cose_key;
 mod error;
 
 pub use error::PasskeyError;

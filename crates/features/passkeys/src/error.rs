@@ -45,6 +45,19 @@ pub enum PasskeyError {
     MissingExtensionData,
     /// Bytes follow the authenticator data, and the flag ED is not set.
     TrailingAuthenticatorData,
+    /// The COSE key is not a CBOR map that the strict decoder accepts, or a parameter is absent
+    /// or has the wrong type.
+    MalformedCoseKey,
+    /// The algorithm of the COSE key is not an ML-DSA algorithm. A later crate adds ES256 and
+    /// Ed25519 as a second factor (PKY-8).
+    UnsupportedAlgorithm,
+    /// The key type of an ML-DSA key is not 7 (AKP).
+    UnsupportedKeyType,
+    /// The COSE key has a parameter other than the key type, the algorithm and the public key
+    /// (PKY-1).
+    UnexpectedCoseKeyParameter,
+    /// The length of the public key does not agree with the algorithm (PKY-1).
+    InvalidPublicKeyLength,
 }
 
 impl fmt::Display for PasskeyError {
@@ -68,6 +81,11 @@ impl fmt::Display for PasskeyError {
             Self::MalformedCredentialPublicKey => "malformed credential public key",
             Self::MissingExtensionData => "flag ED is set but no extension data follows",
             Self::TrailingAuthenticatorData => "bytes after the authenticator data",
+            Self::MalformedCoseKey => "malformed COSE key",
+            Self::UnsupportedAlgorithm => "unsupported algorithm",
+            Self::UnsupportedKeyType => "unsupported key type",
+            Self::UnexpectedCoseKeyParameter => "unexpected COSE key parameter",
+            Self::InvalidPublicKeyLength => "public key length does not agree with the algorithm",
         };
         f.write_str(text)
     }
