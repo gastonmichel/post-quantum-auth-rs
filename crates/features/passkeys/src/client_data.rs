@@ -85,6 +85,27 @@ pub fn verify(bytes: &[u8], expected: &Expected<'_>) -> Result<ClientData, Passk
     })
 }
 
+/// Reads only the challenge of the exact bytes of `clientDataJSON`.
+///
+/// The store keeps only the digest of a registration challenge (PKY-9). Thus the server finds
+/// the challenge by the digest of these bytes. Then it gives the same bytes to [`verify`] as
+/// [`Expected::challenge`], and [`verify`] does all the checks.
+///
+/// # Errors
+///
+/// [`PasskeyError::MalformedClientData`], [`PasskeyError::DuplicateClientDataMember`] or
+/// [`PasskeyError::MalformedChallenge`], as [`verify`] gives them.
+pub fn challenge(bytes: &[u8]) -> Result<Vec<u8>, PasskeyError> {
+    let json = bytes.strip_prefix(BYTE_ORDER_MARK).unwrap_or(bytes);
+    let members: Members =
+        serde_json::from_slice(json).map_err(|_| PasskeyError::MalformedClientData)?;
+    if members.duplicate {
+        return Err(PasskeyError::DuplicateClientDataMember);
+    }
+    let challenge = members.challenge.ok_or(PasskeyError::MalformedClientData)?;
+    base64url::decode(&challenge).map_err(|_| PasskeyError::MalformedChallenge)
+}
+
 /// The known members of the client data. The parser ignores each other member.
 #[derive(Default)]
 struct Members {
@@ -259,6 +280,31 @@ mod tests {
                 r#"{{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org","topOrigin":{top}}}"#
             );
             assert_eq!(get(&json), Err(PasskeyError::TopOrigin), "{top}");
+        }
+    }
+
+    #[test]
+    fn pky_9_the_challenge_reads_back_from_the_client_data() {
+        let json = r#"{"type":"webauthn.create","challenge":"-_8AAQ","origin":"https://x.test"}"#;
+        assert_eq!(challenge(json.as_bytes()), Ok(CHALLENGE.to_vec()));
+        let bytes = [b"\xef\xbb\xbf", json.as_bytes()].concat();
+        assert_eq!(challenge(&bytes), Ok(CHALLENGE.to_vec()));
+        for (json, error) in [
+            (
+                r#"{"type":"webauthn.create"}"#,
+                PasskeyError::MalformedClientData,
+            ),
+            (
+                r#"{"challenge":"-_8AAQ=="}"#,
+                PasskeyError::MalformedChallenge,
+            ),
+            (
+                r#"{"challenge":"-_8AAQ","challenge":"-_8AAQ"}"#,
+                PasskeyError::DuplicateClientDataMember,
+            ),
+            ("[]", PasskeyError::MalformedClientData),
+        ] {
+            assert_eq!(challenge(json.as_bytes()), Err(error), "{json}");
         }
     }
 

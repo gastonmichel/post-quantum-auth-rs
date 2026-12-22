@@ -1769,9 +1769,11 @@ dependencies = [
 name = "pqauth-passkeys"
 version = "0.0.0"
 dependencies = [
+ "http 1.6.0",
  "pqauth-codec",
  "pqauth-core",
  "pqauth-crypto",
+ "pqauth-http",
  "pqauth-testkit",
  "pqauth-types",
  "serde",
