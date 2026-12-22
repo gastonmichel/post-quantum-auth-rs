@@ -426,7 +426,7 @@ pub async fn tfa_7_scenario_a_deny_of_a_pending_password_sign_in_ends_a_differen
     let result = world
         .answer(&mut enrolled.browser, id, FactorKind::Totp, &code)
         .await;
-    assert!(result.is_err(), "{result:?}");
+    assert_eq!(result, Err(ErrorCode::ChallengeConsumed));
     assert!(enrolled.browser.session.is_none());
 }
 
