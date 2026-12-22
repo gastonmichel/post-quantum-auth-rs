@@ -164,6 +164,8 @@ pub async fn sign_in(
             sign_in_reply(cx, outcome)
         }
         Err(error) if error.code() == ErrorCode::EmailNotVerified => {
+            // PLT-2: the event comes before the message. An error of the message keeps it.
+            record_failure(cx, Some(user.id)).await;
             // SES-11, CRD-4: after a correct password, the link comes again.
             send_verification(cx, config, store, &user).await?;
             Err(error)

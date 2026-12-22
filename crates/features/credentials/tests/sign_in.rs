@@ -1256,3 +1256,15 @@ fn arc_7_plt_2_an_account_with_no_password_is_counted_before_a_silent_sink() {
     world.0.user(1);
     assert_failures_in_a_silent_sink_start_the_lock(&world, "user1@example.com", GOOD);
 }
+
+#[test]
+fn plt_2_a_correct_password_for_an_unverified_address_records_one_failed_sign_in() {
+    let (world, sink) = world_with_sink();
+    let user = world.unverified_password_user(1, GOOD);
+    let response = Browser::default().post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (403, String::from("email_not_verified"))
+    );
+    assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
+}
