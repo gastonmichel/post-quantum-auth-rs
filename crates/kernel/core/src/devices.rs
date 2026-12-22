@@ -46,11 +46,14 @@ impl fmt::Debug for DenySignInInput {
 /// A sign-in that completes after the mark deletes its own session. The
 /// kernel also marks each email sign-in challenge of the user (PWL-1). Then
 /// the kernel calls each `CredentialLock` (ARC-5), and each feature makes the
-/// first factors of the user unusable until a reset. For a sign-in through a
+/// first factors of the user unusable until a reset. After the locks, the
+/// kernel marks each sign-in challenge of the user, because the other pending
+/// sign-ins possibly used the same password (TFA-7). For a sign-in through a
 /// provider, the kernel calls each `IdentityUnlink` in place of the locks, and
 /// the feature unlinks the identity of the sign-in (SES-12). The password stays
-/// usable. If a confirmation already completed the sign-in, the kernel also
-/// marks each sign-in challenge of the user, revokes all sessions of the user
+/// usable, and a second-factor challenge of a different sign-in stays. If a
+/// confirmation already completed the sign-in, the kernel marks each sign-in
+/// challenge of the user for each method, revokes all sessions of the user
 /// and deletes all known devices of the user. Then the kernel emits `SignInDenied` for the
 /// audit record and sends a reset link in a `ForcedPasswordReset` message.
 /// It sends no reset link for a sign-in through a provider. Last, the link
