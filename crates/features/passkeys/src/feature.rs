@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
-use pqauth_core::contracts::{Contracts, FirstFactorStatus};
+use pqauth_core::contracts::{Contracts, FirstFactorStatus, PasskeyRevocation};
 use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::mail::PasskeyAction;
@@ -12,7 +12,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::sign_in::SignInOutput;
 use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
-use pqauth_types::UserId;
+use pqauth_types::{Timestamp, UserId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -239,6 +239,8 @@ impl Feature for PasskeysFeature {
     // PKY-10: an ML-DSA passkey is a sign-in method.
     fn contracts(&self, reg: &mut Contracts) {
         reg.first_factor_status(Arc::new(SignInMethod(self.store.clone())));
+        // PKY-11: a deny after a completed sign-in deletes the new passkeys.
+        reg.passkey_revocation(Arc::new(Revocation(self.store.clone())));
     }
 
     fn call<'a>(
@@ -326,6 +328,36 @@ impl FirstFactorStatus for SignInMethod {
         user: UserId,
     ) -> BoxFuture<'a, Result<Option<u64>, AuthError>> {
         Box::pin(async move { self.count(user).await.map(Some) })
+    }
+}
+
+/// The deletion of the passkeys that a user added during a denied sign-in (PKY-11).
+struct Revocation(Arc<dyn PasskeyStore>);
+
+impl PasskeyRevocation for Revocation {
+    fn delete_added_since<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        since: Timestamp,
+    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        Box::pin(async move {
+            let passkeys = self.0.list_passkeys(user).await?;
+            let added = passkeys
+                .iter()
+                .filter(|passkey| passkey.created_at >= since);
+            let owner = cx.auth().store().find_user(user).await?;
+            for passkey in added {
+                // A passkey that a different request deleted gives no event and no notice.
+                if self.0.delete_passkey(user, passkey.id).await? {
+                    record_event(cx, EventKind::PasskeyDeleted, passkey).await;
+                    if let Some(owner) = &owner {
+                        notify_change(cx, owner, PasskeyAction::Deleted, &passkey.name);
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 }
 

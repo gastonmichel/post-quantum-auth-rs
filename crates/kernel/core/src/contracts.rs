@@ -203,6 +203,25 @@ pub trait IdentityUnlink: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
+/// The deletion of the passkeys that a user added during a denied sign-in (ARC-5, PKY-11).
+///
+/// The feature that holds the passkeys registers this contract. The kernel calls it when the
+/// user denies a sign-in that completed, for each method of the sign-in. The call comes after
+/// the end of the open registrations and before the deletion of the sessions. If it fails, the
+/// deny fails, and the client can send it again.
+pub trait PasskeyRevocation: MaybeSend + MaybeSync {
+    /// Deletes each passkey of `user` that the user added at or after `since`, also the last
+    /// sign-in method. Each deletion emits its event and sends its notice.
+    ///
+    /// A passkey that is gone changes nothing. Thus the kernel can call it again.
+    fn delete_added_since<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        since: Timestamp,
+    ) -> BoxFuture<'a, Result<(), AuthError>>;
+}
+
 /// The value "the user has a second factor" that a feature gives to the kernel (TFA-8).
 ///
 /// The organizations feature and the admin feature use this value through
@@ -852,6 +871,7 @@ pub struct Contracts {
     session_enrichers: Vec<Arc<dyn SessionEnricher>>,
     credential_locks: Vec<Arc<dyn CredentialLock>>,
     identity_unlinks: Vec<Arc<dyn IdentityUnlink>>,
+    passkey_revocations: Vec<Arc<dyn PasskeyRevocation>>,
     listeners: Vec<Arc<dyn Listener>>,
     second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
     key_uses: Vec<Arc<dyn KeyUse>>,
@@ -953,6 +973,17 @@ impl Contracts {
     #[must_use]
     pub fn identity_unlinks(&self) -> &[Arc<dyn IdentityUnlink>] {
         &self.identity_unlinks
+    }
+
+    /// Registers a deletion of the passkeys that a user added during a denied sign-in (PKY-11).
+    pub fn passkey_revocation(&mut self, revocation: Arc<dyn PasskeyRevocation>) {
+        self.passkey_revocations.push(revocation);
+    }
+
+    /// Gives the registered deletions of the new passkeys.
+    #[must_use]
+    pub fn passkey_revocations(&self) -> &[Arc<dyn PasskeyRevocation>] {
+        &self.passkey_revocations
     }
 
     /// Registers the value "the user has a second factor" of a feature (TFA-8).
