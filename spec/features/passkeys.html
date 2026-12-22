@@ -48,7 +48,8 @@
   </tbody></table></div>
   <p class="why"><b>Why this is safe to add</b> An attacker must forge a sign-in signature at the time of the sign-in. Thus traffic that a person records today is of no use to a future quantum attacker. If such an attacker forges the passkey later, the attacker must still have the first factor. The first factor is quantum-safe. A factor that is never sufficient alone cannot make an account weaker than the account is without it. Against the attackers of today, it makes relayed and pasted credentials useless, because the signature is bound to the origin of the site.</p>
   <ul>
-    <li>Users can still type recovery codes and TOTP codes. On an unknown browser, device confirmation is still necessary for these factors (<a href="sessions.html#SES-10">SES-10</a>). After the user enrolls a passkey, the user or an application policy can disable them. Proposed.</li>
+    <li>Users can still type recovery codes and TOTP codes. On an unknown browser, device confirmation is still necessary for these factors (<a href="sessions.html#SES-10">SES-10</a>).</li>
+    <li>A phishing page can ask for a code in place of the passkey. Thus the application has a setting that is off by default (decided on 2026-12-22). The setting applies to a user who has a passkey. When it is on, a TOTP code and an email code are not a second factor for this user. A recovery code always operates, because a user can lose the device.</li>
     <li>The interop crate stays opt-in and isolated (<a href="../01-principles.html#POL-1">POL-1</a>). A deployment that does not enable it accepts only ML-DSA passkeys.</li>
     <li>This decision changes <a href="#PKY-2">PKY-2</a> and <a href="#PKY-3">PKY-3</a> below. We wrote those records at a time when a classical passkey was permitted as the only factor.</li>
   </ul>
@@ -78,8 +79,8 @@
   <tr><td class="num">3</td><td class="num">-48</td><td>ML-DSA-44</td><td>Always</td><td>post_quantum</td></tr>
   <tr><td class="num">4</td><td class="num">-8</td><td>EdDSA (Ed25519)</td><td><code>interop-classical-webauthn</code></td><td>classical</td></tr>
   <tr><td class="num">5</td><td class="num">-7</td><td>ES256</td><td><code>interop-classical-webauthn</code></td><td>classical</td></tr>
-  <tr><td class="num">6</td><td class="num">-257</td><td>RS256</td><td><code>interop-classical-webauthn</code>, off if the application does not configure it. <a href="#PKY-8">PKY-8</a> does not name RS256. We must decide this point when milestone 2 starts.</td><td>classical</td></tr>
   </tbody></table></div>
+  <p>You decided on 2026-12-22 that pqauth does not accept RS256, also not with the interop crate. Thus the crate has no RSA dependency.</p>
   <p>A WebAuthn authenticator selects the first algorithm in the list that it supports. Thus an authenticator that supports ML-DSA creates an ML-DSA credential automatically. ML-DSA verification uses the kernel verifier. Classical verification goes through the <code>ForeignVerifier</code> port (<a href="../04-cryptography.html#CRY-10">CRY-10</a>).</p>
 </article>
 
@@ -102,7 +103,8 @@
     <li>User verification is <code>preferred</code> by default. If the authenticator reports user verification, the sign-in gets assurance 2. If not, the sign-in gets assurance 1, and the second-factor gate applies. These rules are for an ML-DSA passkey. A classical passkey cannot start a sign-in (<a href="#PKY-8">PKY-8</a>).</li>
     <li>Signature counter: if a counter goes backward, the server logs a possible clone. By default, the server also refuses the sign-in. The server accepts counters that always stay at zero (synced passkeys).</li>
     <li>The server stores and shows the backup-eligible and backed-up flags.</li>
-    <li>The user must have a fresh session to register a passkey. Registration before a session (sign-up with a passkey as the only credential) is a configuration option. With this option, the server creates the user at verification time.</li>
+    <li>The user must have a fresh session to register a passkey.</li>
+    <li>A sign-up with a passkey and no password is an option of the configuration, and it is off by default. Slice 2.1 builds it (decided on 2026-12-22). The person first proves the email address with a link, as in a sign-up with a password (<a href="credentials.html#CRD-4">CRD-4</a>). Then the person registers an ML-DSA passkey in place of the password, and the server creates the user. A classical passkey cannot do this (<a href="#PKY-8">PKY-8</a>).</li>
     <li>A passkey can also answer a second-factor challenge or a reauthentication request.</li>
   </ul>
 </article>
