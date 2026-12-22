@@ -223,8 +223,8 @@ fn pky_10_an_unknown_or_used_or_expired_challenge_gives_invalid_token() {
     let credential = authenticator.get(&options.answer.body, Some(&handle));
     let first = world.sign_in_verify(&credential, Some(&cookie));
     assert_eq!(first.answer.status, 200, "{:?}", first.answer.body);
-    let replay = world.sign_in_verify(&credential, Some(&cookie));
-    assert_eq!(replay.answer.code(), INVALID_TOKEN);
+    let again = world.sign_in_verify(&credential, Some(&cookie));
+    assert_eq!(again.answer.code(), INVALID_TOKEN);
 
     let options = world.sign_in_options();
     let cookie = options.cookie(PASSKEY_COOKIE).unwrap();
@@ -444,7 +444,7 @@ fn pky_10_a_user_with_a_different_sign_in_method_can_delete_the_last_passkey() {
     let passkey = ada.register(&world, &Authenticator::new(1));
     let answer = ada.delete(&world, passkey["id"].as_str().unwrap());
     assert_eq!(answer.status, 204, "{:?}", answer.body);
-    assert!(world.stored(ada.user).is_empty());
+    assert_eq!(world.stored(ada.user).len(), 0);
 }
 
 #[test]

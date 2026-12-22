@@ -56,7 +56,7 @@ row! {
 }
 
 /// Gives the challenge of the row `row`.
-fn challenge(row: ChallengeRow) -> Result<Challenge, StoreError> {
+fn challenge(row: &ChallengeRow) -> Result<Challenge, StoreError> {
     Ok(Challenge {
         id: id(&row.id)?,
         purpose: purpose_from_text(&row.purpose)?,
@@ -314,7 +314,7 @@ pub async fn find_sign_in_challenge(
         let Some(row) = results.first(&rows)? else {
             return Ok(None);
         };
-        challenge(row).map(Some)
+        challenge(&row).map(Some)
     })
     .await
 }

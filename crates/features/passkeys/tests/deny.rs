@@ -88,6 +88,6 @@ fn pky_11_the_deletion_removes_also_the_last_sign_in_method() {
     let since = world.now();
     ada.register(&world, &Authenticator::new(1));
     revoke(&world, ada.user, since);
-    assert!(world.stored(ada.user).is_empty());
+    assert_eq!(world.stored(ada.user).len(), 0);
     assert_eq!(deleted(&world).len(), 1);
 }
