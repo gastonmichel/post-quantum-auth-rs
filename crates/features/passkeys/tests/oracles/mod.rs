@@ -17,6 +17,7 @@ use pqauth_codec::base64url;
 use pqauth_codec::cbor::{self, Value};
 use pqauth_crypto::digest::sha256;
 use pqauth_passkeys::client_data::{self, Expected};
+use pqauth_passkeys::store::{MAX_CREDENTIAL_ID_LEN, MIN_CREDENTIAL_ID_LEN};
 use pqauth_passkeys::{Ceremony, attestation_object, authenticator_data, cose_key};
 
 /// The relying-party id of the oracles. The W3C test vectors use it.
@@ -101,7 +102,7 @@ pub fn authenticator_data(data: &[u8]) {
         assert_eq!(bits & 0x40, 0x40, "AT in a registration");
         assert_eq!(credential.aaguid(), &data[37..53]);
         let len = usize::from(u16::from_be_bytes([data[53], data[54]]));
-        assert!((1..=1023).contains(&len));
+        assert!((MIN_CREDENTIAL_ID_LEN..=MAX_CREDENTIAL_ID_LEN).contains(&len));
         assert_eq!(credential.credential_id(), &data[55..55 + len]);
         let key = credential.public_key();
         let end = 55 + len + key.len();

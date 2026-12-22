@@ -13,10 +13,12 @@ use pqauth_types::{PasskeyId, Timestamp, UserId};
 /// ML-DSA-44, `EdDSA` (Ed25519) and ES256. The column `algorithm` accepts only these values.
 pub const ALGORITHMS: [i32; 5] = [-49, -50, -48, -8, -7];
 
-/// The minimum length of a credential identifier, in bytes.
+/// The minimum length of a credential identifier, in bytes (PKY-1). The parser of the
+/// authenticator data and the store use this limit.
 pub const MIN_CREDENTIAL_ID_LEN: usize = 16;
 
-/// The maximum length of a credential identifier, in bytes. WebAuthn gives this limit.
+/// The maximum length of a credential identifier, in bytes (PKY-1). WebAuthn gives this limit.
+/// The parser of the authenticator data and the store use this limit.
 pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 
 /// The maximum length of a COSE public key, in bytes. An ML-DSA-87 key has 2,592 bytes.

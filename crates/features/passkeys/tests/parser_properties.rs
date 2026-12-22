@@ -62,9 +62,9 @@ impl Generator {
 
     fn credential_id(&mut self) -> Vec<u8> {
         let len = match self.below(4) {
-            0 => 1,
+            0 => 16,
             1 => 1023,
-            _ => 1 + self.below(64),
+            _ => 16 + self.below(64),
         };
         self.bytes(len)
     }
@@ -334,7 +334,8 @@ fn pky_5_qa_2_a_length_larger_than_the_input_is_refused() {
         let mut data = sha256(RP_ID.as_bytes()).to_vec();
         data.extend([0x41, 0, 0, 0, 0]);
         data.extend([0; 16]);
-        data.extend([0x00, 0x01, 0x00]);
+        data.extend([0x00, 0x10]);
+        data.extend([0; 16]);
         data.extend(&key);
         assert_eq!(
             authenticator_data::parse_registration(&data, RP_ID),

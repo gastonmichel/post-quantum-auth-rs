@@ -9,6 +9,7 @@ use pqauth_codec::cbor;
 use pqauth_crypto::digest::sha256;
 
 use crate::PasskeyError;
+use crate::store::{MAX_CREDENTIAL_ID_LEN, MIN_CREDENTIAL_ID_LEN};
 
 /// The flags and the signature counter of authenticator data that passed the checks.
 ///
@@ -86,8 +87,6 @@ const BS: u8 = 0x10;
 const AT: u8 = 0x40;
 /// The flag ED: extension data follows.
 const ED: u8 = 0x80;
-/// The maximum length of a credential id (PKY-1).
-const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 
 /// Parses and checks the authenticator data of a registration.
 ///
@@ -105,7 +104,7 @@ pub fn parse_registration<'a>(
     let (aaguid, rest) = split::<16>(rest)?;
     let (length, rest) = split::<2>(rest)?;
     let length = usize::from(u16::from_be_bytes(length));
-    if !(1..=MAX_CREDENTIAL_ID_LEN).contains(&length) {
+    if !(MIN_CREDENTIAL_ID_LEN..=MAX_CREDENTIAL_ID_LEN).contains(&length) {
         return Err(PasskeyError::InvalidCredentialIdLength);
     }
     let (Some(credential_id), Some(rest)) = (rest.get(..length), rest.get(length..)) else {
@@ -190,6 +189,8 @@ mod tests {
     /// data finds only the end of the item.
     const KEY: [u8; 9] = [0xa3, 0x01, 0x07, 0x03, 0x38, 0x30, 0x20, 0x41, 0xaa];
     const AAGUID: [u8; 16] = [7; 16];
+    /// A credential id with the minimum length (PKY-1).
+    const ID: [u8; MIN_CREDENTIAL_ID_LEN] = [1; MIN_CREDENTIAL_ID_LEN];
 
     fn head(flags: u8, count: u32) -> Vec<u8> {
         let mut data = sha256(RP_ID.as_bytes()).to_vec();
@@ -210,17 +211,17 @@ mod tests {
 
     #[test]
     fn pky_4_registration_gives_the_flags_the_counter_and_the_attested_credential() {
-        let data = registration(UP | UV | BE | BS, &[1, 2, 3], &KEY, &[]);
+        let data = registration(UP | UV | BE | BS, &ID, &KEY, &[]);
         let (flags, credential) = parse_registration(&data, RP_ID).unwrap();
         assert!(flags.user_verified());
         assert!(flags.backup_eligible());
         assert!(flags.backed_up());
         assert_eq!(flags.sign_count(), 9);
         assert_eq!(credential.aaguid(), &AAGUID);
-        assert_eq!(credential.credential_id(), &[1, 2, 3]);
+        assert_eq!(credential.credential_id(), &ID);
         assert_eq!(credential.public_key(), &KEY);
 
-        let data = registration(UP, &[1], &KEY, &[]);
+        let data = registration(UP, &ID, &KEY, &[]);
         let (flags, _) = parse_registration(&data, RP_ID).unwrap();
         assert!(!flags.user_verified());
         assert!(!flags.backup_eligible());
@@ -294,11 +295,13 @@ mod tests {
     }
 
     #[test]
-    fn pky_1_the_credential_id_has_1_to_1023_bytes() {
-        let data = registration(UP, &[0x55; 1023], &KEY, &[]);
-        let (_, credential) = parse_registration(&data, RP_ID).unwrap();
-        assert_eq!(credential.credential_id().len(), 1023);
-        for len in [0, 1024, 0xffff] {
+    fn pky_1_the_credential_id_has_16_to_1023_bytes() {
+        for len in [16, 1023] {
+            let data = registration(UP, &vec![0x55; len], &KEY, &[]);
+            let (_, credential) = parse_registration(&data, RP_ID).unwrap();
+            assert_eq!(credential.credential_id().len(), len);
+        }
+        for len in [0, 1, 15, 1024, 0xffff] {
             let data = registration(UP, &vec![0x55; len], &KEY, &[]);
             assert_eq!(
                 parse_registration(&data, RP_ID),
@@ -317,7 +320,7 @@ mod tests {
                 "{len}"
             );
         }
-        let data = registration(UP, &[1, 2, 3], &[], &[]);
+        let data = registration(UP, &ID, &[], &[]);
         // The fixed part, the AAGUID, the length, and fewer bytes than the length gives.
         for len in 37..data.len() {
             assert_eq!(
@@ -331,20 +334,20 @@ mod tests {
     #[test]
     fn pky_5_the_end_of_the_cose_key_comes_from_the_strict_decoder() {
         // No key.
-        let data = registration(UP, &[1], &[], &[]);
+        let data = registration(UP, &ID, &[], &[]);
         assert_eq!(
             parse_registration(&data, RP_ID),
             Err(PasskeyError::MalformedCredentialPublicKey)
         );
         // A truncated key.
-        let data = registration(UP, &[1], &KEY[..8], &[]);
+        let data = registration(UP, &ID, &KEY[..8], &[]);
         assert_eq!(
             parse_registration(&data, RP_ID),
             Err(PasskeyError::MalformedCredentialPublicKey)
         );
         // A key with its map keys in an order that is not canonical.
         let key = [0xa2, 0x03, 0x38, 0x30, 0x01, 0x07];
-        let data = registration(UP, &[1], &key, &[]);
+        let data = registration(UP, &ID, &key, &[]);
         assert_eq!(
             parse_registration(&data, RP_ID),
             Err(PasskeyError::MalformedCredentialPublicKey)
@@ -354,14 +357,14 @@ mod tests {
     #[test]
     fn pky_5_extension_data_follows_only_with_the_flag_ed_and_is_not_decoded() {
         // A boolean is a type that the decoder refuses. pqauth does not decode these bytes.
-        let data = registration(UP | ED, &[1], &KEY, &[0xa1, 0x01, 0xf5]);
+        let data = registration(UP | ED, &ID, &KEY, &[0xa1, 0x01, 0xf5]);
         let (_, credential) = parse_registration(&data, RP_ID).unwrap();
         assert_eq!(credential.public_key(), &KEY);
         let mut data = head(UP | ED, 0);
         data.push(0xa0);
         assert!(parse_assertion(&data, RP_ID).is_ok());
 
-        let data = registration(UP | ED, &[1], &KEY, &[]);
+        let data = registration(UP | ED, &ID, &KEY, &[]);
         assert_eq!(
             parse_registration(&data, RP_ID),
             Err(PasskeyError::MissingExtensionData)
@@ -371,7 +374,7 @@ mod tests {
             Err(PasskeyError::MissingExtensionData)
         );
 
-        let data = registration(UP, &[1], &KEY, &[0xa0]);
+        let data = registration(UP, &ID, &KEY, &[0xa0]);
         assert_eq!(
             parse_registration(&data, RP_ID),
             Err(PasskeyError::TrailingAuthenticatorData)
