@@ -36,6 +36,18 @@ pub enum CodecError {
     InvalidBase64,
     /// A text is not an email address that pqauth accepts (CRD-1).
     MalformedEmail,
+    /// A CBOR item is truncated, has a reserved additional value, or has a length that is larger than the input.
+    MalformedCbor,
+    /// A CBOR item has a type or a form that the decoder does not support (PKY-5).
+    /// Examples: a tag, a floating-point number, a simple value, an indefinite length, a map key that is not
+    /// an integer or a text string, or a depth that is more than the limit.
+    UnsupportedCbor,
+    /// A CBOR integer or length is not in its shortest form, or the keys of a CBOR map are not in the canonical order.
+    NonCanonicalCbor,
+    /// A CBOR map has the same key two times.
+    DuplicateCborMapKey,
+    /// Bytes follow the CBOR item, and the caller asked for a complete input.
+    TrailingCborBytes,
 }
 
 impl fmt::Display for CodecError {
@@ -55,6 +67,11 @@ impl fmt::Display for CodecError {
             Self::InvalidBase64url => "invalid base64url text",
             Self::InvalidBase64 => "invalid base64 text",
             Self::MalformedEmail => "malformed email address",
+            Self::MalformedCbor => "malformed CBOR",
+            Self::UnsupportedCbor => "unsupported CBOR type or form",
+            Self::NonCanonicalCbor => "CBOR is not in the canonical form",
+            Self::DuplicateCborMapKey => "duplicate CBOR map key",
+            Self::TrailingCborBytes => "bytes after the CBOR item",
         };
         f.write_str(text)
     }
