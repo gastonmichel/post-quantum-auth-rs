@@ -37,6 +37,8 @@ pub enum AuthMethod {
     Provider,
     /// A session handoff (PWL-7). It proves no presence of the user.
     Handoff,
+    /// An ML-DSA passkey (PKY-10).
+    Passkey,
 }
 
 impl Describe for AuthMethod {

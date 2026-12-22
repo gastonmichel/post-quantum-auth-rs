@@ -30,6 +30,7 @@ pub fn method_text(method: AuthMethod) -> Result<&'static str, StoreError> {
         AuthMethod::EmailLink => "email_link",
         AuthMethod::Provider => "provider",
         AuthMethod::Handoff => "handoff",
+        AuthMethod::Passkey => "passkey",
         _ => return Err(StoreError::InvalidRow),
     })
 }
@@ -48,6 +49,7 @@ pub fn method_from_text(text: &str) -> Result<AuthMethod, StoreError> {
         "email_link" => AuthMethod::EmailLink,
         "provider" => AuthMethod::Provider,
         "handoff" => AuthMethod::Handoff,
+        "passkey" => AuthMethod::Passkey,
         _ => return Err(StoreError::InvalidRow),
     })
 }
@@ -101,6 +103,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::OAuthAuthorizationCode,
         ChallengePurpose::OAuthLogoutRequest,
         ChallengePurpose::PasskeyRegistration,
+        ChallengePurpose::PasskeySignIn,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -306,6 +309,21 @@ mod tests {
         let purpose = ChallengePurpose::PasskeyRegistration;
         assert_eq!(purpose.as_str(), "passkey_registration");
         assert_eq!(purpose_from_text("passkey_registration"), Ok(purpose));
+    }
+
+    #[test]
+    fn pky_10_the_purpose_of_a_passkey_sign_in_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::PasskeySignIn;
+        assert_eq!(purpose.as_str(), "passkey_sign_in");
+        assert_eq!(purpose_from_text("passkey_sign_in"), Ok(purpose));
+    }
+
+    #[test]
+    fn pky_10_the_method_passkey_has_one_text_and_reads_back() {
+        let method = AuthMethod::Passkey;
+        assert_eq!(method_text(method), Ok("passkey"));
+        assert_eq!(method_from_text("passkey"), Ok(method));
+        assert_eq!(serde_json::to_string(&method).unwrap(), "\"passkey\"");
     }
 
     #[test]
