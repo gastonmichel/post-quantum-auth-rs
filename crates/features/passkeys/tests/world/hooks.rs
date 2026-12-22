@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, StoredPasskey};
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
@@ -20,6 +20,7 @@ pub struct Hooks {
     after_find_challenge: Arc<Mutex<Option<Step>>>,
     after_rename: Arc<Mutex<Option<Step>>>,
     after_use: Arc<Mutex<Option<Step>>>,
+    after_delete: Arc<Mutex<Option<Step>>>,
 }
 
 impl Hooks {
@@ -42,6 +43,12 @@ impl Hooks {
     /// Runs `step` one time, immediately after the next record of a use of a passkey.
     pub fn after_use(&self, step: impl FnOnce() + Send + 'static) {
         set(&self.after_use, step);
+    }
+
+    /// Runs `step` one time, immediately after the next deletion of one passkey or of the new
+    /// passkeys of a deny (PKY-11).
+    pub fn after_delete(&self, step: impl FnOnce() + Send + 'static) {
+        set(&self.after_delete, step);
     }
 }
 
@@ -111,7 +118,10 @@ impl PasskeyStore for HookedStore {
         user: UserId,
         id: PasskeyId,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
-        self.inner.delete_passkey(user, id)
+        let deleted = pqauth_testkit::now_or_never(self.inner.delete_passkey(user, id));
+        let deleted = deleted.expect("the memory store waits for nothing");
+        run(&self.hooks.after_delete);
+        Box::pin(async move { deleted })
     }
 
     fn record_passkey_use(
@@ -156,5 +166,18 @@ impl PasskeyStore for HookedStore {
         id: PasskeyId,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
         self.inner.delete_passkey_if_other(user, id)
+    }
+
+    fn revoke_passkeys_added_since(
+        &self,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<Revoked>, StoreError>> {
+        let revoked = self.inner.revoke_passkeys_added_since(user, since, now);
+        let revoked = pqauth_testkit::now_or_never(revoked);
+        let revoked = revoked.expect("the memory store waits for nothing");
+        run(&self.hooks.after_delete);
+        Box::pin(async move { revoked })
     }
 }

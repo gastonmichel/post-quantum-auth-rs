@@ -207,19 +207,25 @@ pub trait IdentityUnlink: MaybeSend + MaybeSync {
 ///
 /// The feature that holds the passkeys registers this contract. The kernel calls it when the
 /// user denies a sign-in that completed, for each method of the sign-in. The call comes after
-/// the end of the open registrations and before the deletion of the sessions. If it fails, the
-/// deny fails, and the client can send it again.
+/// the credential locks and the mark of the sign-ins, and before the deletion of the known
+/// devices and of the sessions. If it fails, the deny fails, and the client can send it again.
 pub trait PasskeyRevocation: MaybeSend + MaybeSync {
-    /// Deletes each passkey of `user` that the user added at or after `since`, also the last
-    /// sign-in method. Each deletion emits its event and sends its notice.
+    /// In one batch of the store, ends at `now` the open sign-ins and registrations of `user`,
+    /// deletes each passkey of `user` that the user added at or after `since`, also the last
+    /// sign-in method, and deletes all sessions of `user`. With separate steps, a person with a
+    /// session can register a passkey between two steps.
     ///
-    /// A passkey that is gone changes nothing. Thus the kernel can call it again.
+    /// Each deleted passkey emits its event and sends its notice. Gives the deleted sessions, and
+    /// the kernel emits `SessionRevoked` for each one. The error of a row that the store cannot
+    /// read is in the [`Committed`] value, and the batch stays committed (STO-3). A repeat
+    /// deletes nothing. Thus the kernel can call it again.
     fn delete_added_since<'a>(
         &'a self,
         cx: &'a Cx<'a>,
         user: UserId,
         since: Timestamp,
-    ) -> BoxFuture<'a, Result<(), AuthError>>;
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, AuthError>>;
 }
 
 /// The value "the user has a second factor" that a feature gives to the kernel (TFA-8).

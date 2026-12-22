@@ -7,10 +7,10 @@ use pqauth_core::events::{Event, EventKind, Outcome, PasskeyChange, record};
 use pqauth_core::mail::{OutboundEmail, PasskeyAction, PasskeyChanged, RequestData};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Cx, ErrorCode, FieldError};
-use pqauth_types::{IdError, MessageId, Timestamp};
+use pqauth_types::{IdError, MessageId, Timestamp, UserId};
 
 use crate::PasskeyError;
-use crate::store::StoredPasskey;
+use crate::store::{RevokedPasskey, StoredPasskey};
 
 pub(crate) fn internal() -> AuthError {
     AuthError::new(ErrorCode::Internal)
@@ -81,6 +81,17 @@ pub(crate) async fn record_event(
         algorithm: passkey.algorithm,
     };
     let event = Event::new(kind(change), Outcome::Success).subject(passkey.user_id);
+    record(cx, event).await;
+}
+
+/// Emits `passkey_deleted` for the passkey of `user` that the batch of a deny deleted, with the
+/// user as the subject and with no name (PKY-11, PLT-2).
+pub(crate) async fn record_deleted(cx: &Cx<'_>, user: UserId, passkey: &RevokedPasskey) {
+    let change = PasskeyChange {
+        passkey_id: passkey.id,
+        algorithm: passkey.algorithm,
+    };
+    let event = Event::new(EventKind::PasskeyDeleted(change), Outcome::Success).subject(user);
     record(cx, event).await;
 }
 

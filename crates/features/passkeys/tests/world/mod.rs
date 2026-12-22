@@ -13,7 +13,9 @@ use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
 use pqauth_codec::base64url;
 use pqauth_codec::origin::TrustedOrigins;
-use pqauth_core::contracts::{Contracts, FirstFactorStatus};
+use pqauth_core::contracts::{
+    Authenticated, Contracts, FactorKind, FirstFactorStatus, GateDecision, SignInGate,
+};
 use pqauth_core::events::AuditEvent;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
@@ -62,15 +64,24 @@ impl World {
 
     /// Makes a world with a change of the configuration.
     pub fn with(change: impl FnOnce(&mut PasskeysConfig)) -> Self {
-        Self::instance(change, false)
+        Self::instance(change, false, false)
     }
 
     /// Makes a world with a mailer that fails each message.
     pub fn with_failing_mailer() -> Self {
-        Self::instance(|_| {}, true)
+        Self::instance(|_| {}, true, false)
     }
 
-    fn instance(change: impl FnOnce(&mut PasskeysConfig), failing_mailer: bool) -> Self {
+    /// Makes a world with a gate that asks each sign-in for a TOTP code (TFA-8).
+    pub fn with_second_factor() -> Self {
+        Self::instance(|_| {}, false, true)
+    }
+
+    fn instance(
+        change: impl FnOnce(&mut PasskeysConfig),
+        failing_mailer: bool,
+        second_factor: bool,
+    ) -> Self {
         let ports = TestPorts::new();
         let mut config = PasskeysConfig::new("Example");
         change(&mut config);
@@ -90,7 +101,11 @@ impl World {
         let feature = PasskeysFeature::new(config, builder.base_url_value(), store);
         let other_method = Arc::new(AtomicBool::new(true));
         let other = OtherMethod(other_method.clone());
-        let auth = builder.feature(feature).feature(other).build().unwrap();
+        let mut builder = builder.feature(feature).feature(other);
+        if second_factor {
+            builder = builder.feature(AskTotp);
+        }
+        let auth = builder.build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
             .bearer_transport(TrustedOrigins::default())
@@ -323,6 +338,42 @@ impl Feature for OtherMethod {
 
     fn contracts(&self, reg: &mut Contracts) {
         reg.first_factor_status(Arc::new(Self(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// A fake two-factor feature: its gate asks each sign-in for a TOTP code (TFA-8).
+struct AskTotp;
+
+impl SignInGate for AskTotp {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _attempt: &'a Authenticated,
+    ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
+        Box::pin(async { Ok(GateDecision::Challenge(vec![FactorKind::Totp])) })
+    }
+}
+
+impl Feature for AskTotp {
+    fn id(&self) -> FeatureId {
+        FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.sign_in_gate(Arc::new(Self));
     }
 
     fn call<'a>(

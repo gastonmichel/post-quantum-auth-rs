@@ -12,14 +12,15 @@ use pqauth_core::operation::{Effects, Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::sign_in::SignInOutput;
+use pqauth_core::store::Committed;
 use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
-use pqauth_types::{Timestamp, UserId};
+use pqauth_types::{SessionId, Timestamp, UserId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::config::{PasskeysConfig, RelyingParty, problems};
 use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
-use crate::support::{internal, notify_change, record_event};
+use crate::support::{internal, notify_change, record_deleted, record_event};
 use crate::types::{
     CreationOptions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
     PasskeySignInOptionsInput, RenameInput, RequestOptions, VerifyInput,
@@ -346,23 +347,21 @@ impl PasskeyRevocation for Revocation {
         cx: &'a Cx<'a>,
         user: UserId,
         since: Timestamp,
-    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, AuthError>> {
         Box::pin(async move {
-            let passkeys = self.0.list_passkeys(user).await?;
-            let added = passkeys
-                .iter()
-                .filter(|passkey| passkey.created_at >= since);
+            // The read of the user comes before the batch. After the batch, no step can fail
+            // (STO-3).
             let owner = cx.auth().store().find_user(user).await?;
-            for passkey in added {
-                // A passkey that a different request deleted gives no event and no notice.
-                if self.0.delete_passkey(user, passkey.id).await? {
-                    record_event(cx, EventKind::PasskeyDeleted, passkey).await;
-                    if let Some(owner) = &owner {
-                        notify_change(cx, owner, PasskeyAction::Deleted, &passkey.name);
-                    }
+            let revoked = self.0.revoke_passkeys_added_since(user, since, now).await?;
+            let (revoked, rows) = revoked.into_parts();
+            for passkey in &revoked.passkeys {
+                record_deleted(cx, user, passkey).await;
+                if let Some(owner) = &owner {
+                    notify_change(cx, owner, PasskeyAction::Deleted, &passkey.name);
                 }
             }
-            Ok(())
+            Ok(Committed::new(revoked.sessions, rows))
         })
     }
 }

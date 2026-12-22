@@ -28,10 +28,11 @@ use pqauth_core::sign_in::{
     CHALLENGE_COOKIE, SignInOutcome, SignInOutput, VerifyChallengeInput, complete_sign_in,
     sign_in_reply, verify_challenge,
 };
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, AuthError, Caller, Cx, ErrorCode, Transport};
 use pqauth_testkit::{FakeSpawner, TestPorts, now_or_never};
-use pqauth_types::{ChallengeId, Email, Secret, UserId};
+use pqauth_types::{ChallengeId, Email, Secret, SessionId, UserId};
 use world::{EventLog, GOOD_CODE, Listening, TwoFactor, World, caller_with_binding};
 
 const DAY: Duration = Duration::from_hours(24);
@@ -1463,12 +1464,14 @@ struct RevocationCall {
     open_registration: bool,
 }
 
-/// A deletion of the new passkeys that keeps each call. It fails the first `fail` calls.
+/// A deletion of the new passkeys that keeps each call. It fails the first `fail` calls, and
+/// then it gives `gives`.
 struct RecordingRevocation {
     fail: Mutex<u32>,
     calls: Mutex<Vec<RevocationCall>>,
     store: pqauth_testkit::MemoryStore,
     registration: Mutex<Option<ChallengeId>>,
+    gives: Mutex<Committed<Vec<SessionId>>>,
 }
 
 impl PasskeyRevocation for RecordingRevocation {
@@ -1477,7 +1480,8 @@ impl PasskeyRevocation for RecordingRevocation {
         _cx: &'a Cx<'a>,
         user: UserId,
         since: pqauth_types::Timestamp,
-    ) -> BoxFuture<'a, Result<(), AuthError>> {
+        _now: pqauth_types::Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, AuthError>> {
         let registration = *self.registration.lock().unwrap();
         let open_registration = registration
             .and_then(|id| self.store.challenge(id))
@@ -1491,11 +1495,12 @@ impl PasskeyRevocation for RecordingRevocation {
         let mut fail = self.fail.lock().unwrap();
         let failed = *fail > 0;
         *fail = fail.saturating_sub(1);
+        let gives = self.gives.lock().unwrap().clone();
         Box::pin(async move {
             if failed {
                 Err(AuthError::new(ErrorCode::Unavailable))
             } else {
-                Ok(())
+                Ok(gives)
             }
         })
     }
@@ -1534,6 +1539,7 @@ fn revoking_world(fail: u32) -> (World, Arc<RecordingRevocation>) {
         calls: Mutex::new(Vec::new()),
         store: ports.store.clone(),
         registration: Mutex::new(None),
+        gives: Mutex::new(Committed::readable(Vec::new())),
     });
     let feature = Revoking(Arc::clone(&revocation));
     (
@@ -1582,7 +1588,7 @@ fn pky_11_a_deny_after_a_completed_sign_in_deletes_the_passkeys_added_since_its_
     let expected = RevocationCall {
         user,
         since: start,
-        // The sessions go after the passkeys.
+        // The batch of the feature deletes the sessions. The kernel deletes none before it.
         sessions: 2,
         // The open registrations end before the passkeys.
         open_registration: false,
@@ -1621,4 +1627,47 @@ fn pky_11_a_failed_deletion_of_the_passkeys_fails_the_deny_and_a_retry_does_it_a
     deny(&world, id, &token).unwrap();
     assert_eq!(revocation.calls.lock().unwrap().len(), 2);
     assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn pky_11_sto_3_the_deny_emits_the_sessions_of_the_batch_and_gives_its_row_error_after_the_steps() {
+    let log = Arc::new(EventLog::default());
+    let ports = TestPorts::new();
+    let revocation = Arc::new(RecordingRevocation {
+        fail: Mutex::new(0),
+        calls: Mutex::new(Vec::new()),
+        store: ports.store.clone(),
+        registration: Mutex::new(None),
+        gives: Mutex::new(Committed::readable(Vec::new())),
+    });
+    let listener = Arc::clone(&log);
+    let feature = Revoking(Arc::clone(&revocation));
+    let world = World::with_ports(ports, move |builder| {
+        builder.feature(feature).feature(Listening(listener))
+    });
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    let batch = SessionId::new(world.now(), [8; 10]).unwrap();
+    let gives = Committed::new(vec![batch], Err(StoreError::InvalidRow));
+    *revocation.gives.lock().unwrap() = gives;
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Internal);
+    let revoked: Vec<SessionId> = log
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            KernelEvent::SessionRevoked(session) => Some(session),
+            _ => None,
+        })
+        .collect();
+    // The session of the batch, then the session that the kernel deletes after the batch.
+    assert_eq!(revoked.len(), 2, "{revoked:?}");
+    assert_eq!(revoked[0], batch);
+    assert!(log.events().contains(&KernelEvent::SignInDenied(user)));
+    // The steps are complete. Thus the link expires.
+    let link = world.ports.store.challenge(id).unwrap();
+    assert!(link.expires_at <= world.now());
 }

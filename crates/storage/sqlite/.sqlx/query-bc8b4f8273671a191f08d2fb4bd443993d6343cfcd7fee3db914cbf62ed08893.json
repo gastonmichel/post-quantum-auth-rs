@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each passkey of a user that the user added at or after a time, with its transports\n-- (PKY-11, STO-14). The list of a deny runs it after the find of the user and the mark of the\n-- open sign-ins and registrations. SQLite has one writer, and the list takes the write lock at\n-- its start. Thus a registration at the same time runs before or after the full list.\n-- Parameters: ? the user, ? the time of the start of the denied sign-in.\n-- Returns the identifier, the algorithm, the name and the time of each deleted passkey.\nDELETE FROM pqauth_passkeys\nWHERE user_id = ? AND created_at >= ?\nRETURNING id, algorithm, name, created_at\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "algorithm",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bc8b4f8273671a191f08d2fb4bd443993d6343cfcd7fee3db914cbf62ed08893"
+}

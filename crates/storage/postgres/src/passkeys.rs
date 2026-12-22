@@ -2,18 +2,20 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_passkeys::store::{
+    PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey, name_fits,
+};
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
 use pqauth_store_sql::rules::purpose_from_text;
 
-use crate::challenges::claim as claim_challenge;
+use crate::challenges::{claim as claim_challenge, deny_user_sign_ins};
 use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::error::store_error;
-use crate::sessions::lock_user_sessions;
+use crate::sessions::{delete_user_sessions, lock_user_sessions};
 use crate::store::PgStore;
 
 /// The columns of the find statement and of the list statement. Each row has one transport.
@@ -272,6 +274,67 @@ impl PasskeyStore for PgStore {
             Ok(result.rows_affected() == 1)
         })
     }
+
+    fn revoke_passkeys_added_since(
+        &self,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<Revoked>, StoreError>> {
+        Box::pin(async move { Ok(Committed::readable(revoke(self, user, since, now).await?)) })
+    }
+}
+
+/// The batch of a deny (PKY-11, SES-11, STO-3): the lock of the user row, the mark of the open
+/// sign-ins and registrations, the deletion of the new passkeys, then the deletion of the
+/// sessions.
+///
+/// The batch locks only the user row, and then rows of the user. A registration locks the
+/// principal row and then the user row (`create`). A write of a session locks the two rows with
+/// FOR SHARE (`session_create.sql`). Thus each one waits for the batch, or the batch waits for
+/// it, and no cycle occurs. After the wait, the statements of the batch see the passkey of the
+/// registration. A registration after the batch finds its challenge ended. Postgres reads the
+/// rows before its commit. Thus a row that pqauth cannot read drops the transaction.
+async fn revoke(
+    store: &PgStore,
+    user: UserId,
+    since: Timestamp,
+    now: Timestamp,
+) -> Result<Revoked, StoreError> {
+    let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
+    let locked = sqlx::query_file_scalar!("sql/kernel/user_sessions_lock.sql", uuid(user)?)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    if locked.is_none() {
+        return Ok(Revoked::default());
+    }
+    deny_user_sign_ins(&mut *transaction, user, now).await?;
+    let rows = sqlx::query_file!(
+        "sql/passkeys/passkeys_revoke.sql",
+        uuid(user)?,
+        time(since)?
+    )
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    let mut passkeys = Vec::with_capacity(rows.len());
+    for row in rows {
+        let passkey = RevokedPasskey {
+            id: id(row.id)?,
+            algorithm: i32::from(row.algorithm),
+            name: row.name,
+        };
+        passkeys.push((timestamp(row.created_at)?, passkey));
+    }
+    // RETURNING gives no sequence. The first registered passkey is first.
+    passkeys.sort_by_key(|(created_at, passkey)| (*created_at, passkey.id));
+    let sessions = delete_user_sessions(&mut *transaction, user, None).await?;
+    transaction.commit().await.map_err(|e| store_error(&e))?;
+    Ok(Revoked {
+        passkeys: passkeys.into_iter().map(|(_, passkey)| passkey).collect(),
+        sessions,
+    })
 }
 
 /// Counts the passkeys of the deleted user `user` and their transports (STO-19).

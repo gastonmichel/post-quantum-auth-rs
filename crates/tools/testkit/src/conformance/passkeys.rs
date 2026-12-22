@@ -3,17 +3,18 @@
 use std::collections::BTreeSet;
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::session::SessionStore as _;
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_passkeys::store::{
     DEFAULT_MAX_PASSKEYS, MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, MAX_TRANSPORTS, PasskeyCreated,
-    PasskeyStore, PasskeyUse, StoredPasskey,
+    PasskeyStore, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey,
 };
 use pqauth_types::{PasskeyId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
-    assert_same_challenge, at, challenge, challenge_id, digest, given_user, user_id,
+    assert_same_challenge, at, challenge, challenge_id, digest, given_session, given_user, user_id,
 };
 use super::join::join_all;
 
@@ -52,6 +53,8 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest",
     "pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey",
     "pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one",
+    "pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges",
+    "sto_19_revoke_changes_nothing_for_a_deleted_user",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -1056,4 +1059,97 @@ pub async fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_on
     let deleted = results.iter().filter(|result| **result == Ok(true)).count();
     assert_eq!(deleted, 1, "{results:?}");
     assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 1);
+}
+
+/// Gives the passkey of the revocation for `passkey`.
+fn revoked(passkey: &StoredPasskey) -> RevokedPasskey {
+    RevokedPasskey {
+        id: passkey.id,
+        algorithm: passkey.algorithm,
+        name: passkey.name.clone(),
+    }
+}
+
+/// PKY-11, SES-11: the batch of a deny ends the open sign-ins and registrations of the user,
+/// deletes the passkeys from `since` and deletes all sessions of the user. The older passkeys
+/// and the rows of a different user stay. A repeat gives nothing.
+pub async fn pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let (old, new, newest) = (passkey(1, ada.id), passkey(2, ada.id), passkey(3, ada.id));
+    for passkey in [&newest, &old, &new, &passkey(4, bob.id)] {
+        given_passkey(store, passkey).await;
+    }
+    let (first, second) = (
+        given_session(store, 1, ada.id).await,
+        given_session(store, 2, ada.id).await,
+    );
+    given_session(store, 3, bob.id).await;
+    store
+        .replace_challenge(&registration(5, ada.id))
+        .await
+        .unwrap();
+    store
+        .replace_challenge(&registration(6, bob.id))
+        .await
+        .unwrap();
+
+    let result = store
+        .revoke_passkeys_added_since(ada.id, at(2), at(5))
+        .await;
+    let mut result = result.unwrap().into_result().unwrap();
+    result.sessions.sort();
+    let mut sessions = vec![first.id, second.id];
+    sessions.sort();
+    let expected = Revoked {
+        passkeys: vec![revoked(&new), revoked(&newest)],
+        sessions,
+    };
+    assert_eq!(result, expected);
+    let left = store.list_passkeys(ada.id).await.unwrap();
+    assert_eq!(left.iter().map(|p| p.id).collect::<Vec<_>>(), [old.id]);
+    assert_eq!(store.list_passkeys(bob.id).await.unwrap().len(), 1);
+    assert!(store.list_sessions(ada.id, at(1)).await.unwrap().is_empty());
+    assert_eq!(store.list_sessions(bob.id, at(1)).await.unwrap().len(), 1);
+    // The open registration of the user ends. A registration of a different user stays open.
+    assert_eq!(claimed_at(store, 5).await, Some(at(5)));
+    assert_eq!(claimed_at(store, 6).await, None);
+    // The identifier, the credential and the transport rows of a deleted passkey are free.
+    given_passkey(store, &new).await;
+    store.delete_passkey(ada.id, new.id).await.unwrap();
+
+    let again = store
+        .revoke_passkeys_added_since(ada.id, at(2), at(6))
+        .await;
+    assert_eq!(again.unwrap().into_result(), Ok(Revoked::default()));
+    assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 1);
+}
+
+/// STO-19: the batch of a deny changes nothing for a deleted user.
+pub async fn sto_19_revoke_changes_nothing_for_a_deleted_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_passkey(store, &passkey(1, ada.id)).await;
+    given_session(store, 1, ada.id).await;
+    case.mark_user_deleted(ada.id, at(2)).await;
+    let result = store
+        .revoke_passkeys_added_since(ada.id, at(0), at(5))
+        .await;
+    assert_eq!(result.unwrap().into_result(), Ok(Revoked::default()));
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    let passkeys = TableRows {
+        table: "pqauth_passkeys",
+        rows: 1,
+    };
+    assert!(plan.contains(&passkeys), "{plan:?}");
 }

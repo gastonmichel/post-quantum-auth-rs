@@ -58,6 +58,8 @@ cases! { qa_3_d1_runs_each_case_of_the_passkeys_suite, PASSKEYS_CASES;
     pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest,
     pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey,
     pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one,
+    pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges,
+    sto_19_revoke_changes_nothing_for_a_deleted_user,
 }
 
 fn passkey_id(n: u8) -> Check<PasskeyId> {

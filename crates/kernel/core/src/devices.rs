@@ -53,9 +53,10 @@ impl fmt::Debug for DenySignInInput {
 /// the feature unlinks the identity of the sign-in (SES-12). The password stays
 /// usable, and a second-factor challenge of a different sign-in stays. If a
 /// confirmation already completed the sign-in, the kernel marks each sign-in
-/// challenge of the user for each method, calls each `PasskeyRevocation` for
-/// the passkeys that the user added after the start of the sign-in (PKY-11),
-/// revokes all sessions of the user and deletes all known devices of the user. Then the kernel emits `SignInDenied` for the
+/// challenge of the user for each method and calls each `PasskeyRevocation`. Its
+/// batch deletes the passkeys that the user added after the start of the sign-in
+/// and all sessions of the user (PKY-11). Then the kernel deletes all known devices
+/// and all sessions of the user again. Then the kernel emits `SignInDenied` for the
 /// audit record and sends a reset link in a `ForcedPasswordReset` message.
 /// It sends no reset link for a sign-in through a provider. Last, the link
 /// expires. For a pending sign-in, the current sessions of the user stay.
@@ -127,19 +128,24 @@ pub async fn deny_sign_in(
     let mut rows = Ok(());
     if after_sign_in {
         // PKY-11: the person who got the session can add a passkey, and the passkey can sign in
-        // alone. The open registrations ended above. The sessions go after the passkeys. Thus a
-        // failed step leaves the sessions, and a retry does each step again.
+        // alone. One batch of the feature ends the open registrations, deletes the new passkeys
+        // and deletes the sessions. Thus no registration comes between two steps. If the batch
+        // fails, the sessions stay, and a retry does each step again.
         for revocation in auth.contracts().passkey_revocations() {
-            revocation
-                .delete_added_since(cx, user_id, challenge.created_at)
-                .await?;
+            let revoked = revocation.delete_added_since(cx, user_id, challenge.created_at, now);
+            let (deleted, invalid) = revoked.await?.into_parts();
+            rows = rows.and(invalid);
+            for session in deleted {
+                emit(cx, &KernelEvent::SessionRevoked(session)).await;
+            }
         }
-        // The devices go first. A sign-in on a known device reads the device again after it
-        // writes its session. Thus the sign-in or this deny deletes that session.
+        // A build with no passkeys feature needs the steps that follow, and a repeat does no
+        // damage. The devices go first. A sign-in on a known device reads the device again after
+        // it writes its session. Thus the sign-in or this deny deletes that session.
         auth.store().delete_devices(user_id).await?;
         let deleted = auth.store().delete_sessions_committed(user_id, None);
         let (deleted, invalid) = deleted.await?.into_parts();
-        rows = invalid;
+        rows = rows.and(invalid);
         for session in deleted {
             emit(cx, &KernelEvent::SessionRevoked(session)).await;
         }

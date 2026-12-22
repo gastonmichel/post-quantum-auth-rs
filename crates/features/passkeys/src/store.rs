@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_types::{ChallengeId, PasskeyId, SessionId, Timestamp, UserId};
 
 /// The COSE identifiers of the algorithms that a passkey can have (PKY-2): ML-DSA-65, ML-DSA-87,
 /// ML-DSA-44, `EdDSA` (Ed25519) and ES256. The column `algorithm` accepts only these values.
@@ -142,6 +142,26 @@ pub enum PasskeyUse {
     PossibleClone,
     /// The passkey does not exist, or its user is deleted (STO-19). The store wrote nothing.
     NotFound,
+}
+
+/// A passkey that [`PasskeyStore::revoke_passkeys_added_since`] deleted (PKY-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedPasskey {
+    /// The identifier of the row.
+    pub id: PasskeyId,
+    /// The COSE identifier of the algorithm (PKY-2).
+    pub algorithm: i32,
+    /// The name that the user gave to the passkey.
+    pub name: String,
+}
+
+/// The result of [`PasskeyStore::revoke_passkeys_added_since`] (PKY-11).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Revoked {
+    /// The deleted passkeys. The first registered passkey is first.
+    pub passkeys: Vec<RevokedPasskey>,
+    /// The deleted sessions.
+    pub sessions: Vec<SessionId>,
 }
 
 /// The repository trait of the passkeys feature (STO-2).
@@ -281,6 +301,32 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         user: UserId,
         id: PasskeyId,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Removes what a person got from a denied sign-in that completed (PKY-11, SES-11). One
+    /// batch that locks the user first (STO-3):
+    ///
+    /// 1. It ends at `now` each open sign-in and each open registration of `user`
+    ///    (`challenges_deny_user.sql`).
+    /// 2. It deletes each passkey of `user` with `created_at` at or after `since`, also the last
+    ///    sign-in method, with its transports (STO-14).
+    /// 3. It deletes all sessions of `user`.
+    ///
+    /// Gives the deleted passkeys and the deleted sessions. A repeat gives two empty lists. For
+    /// a deleted user (STO-19), the batch changes nothing and gives two empty lists.
+    ///
+    /// A registration and a write of a session lock the same user row. A registration that
+    /// writes before the batch gives a passkey that the batch deletes. A registration after the
+    /// batch finds its challenge ended, and it writes nothing. A session that a sign-in writes
+    /// after the batch stays: the sign-in reads its passkey again (PKY-10).
+    ///
+    /// A store that reads the rows after its commit gives the error of a row that pqauth cannot
+    /// read in the [`Committed`] value, and the batch stays committed (STO-3).
+    fn revoke_passkeys_added_since(
+        &self,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<Revoked>, StoreError>>;
 }
 
 #[cfg(test)]

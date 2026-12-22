@@ -25,6 +25,8 @@ const LOCK_PASSKEY: &str = include_str!("../sql/passkey_row_lock.sql");
 const LOCK_WAITS: &str = include_str!("../sql/lock_waits.sql");
 const DENY_USER: &str = include_str!("../../sql/kernel/challenges_deny_user.sql");
 const COUNT_PASSKEYS: &str = include_str!("../sql/passkeys_count.sql");
+const INSERT_SESSION: &str = include_str!("../sql/session_insert.sql");
+const LOCK_SESSION: &str = include_str!("../sql/session_row_lock.sql");
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -429,6 +431,117 @@ fn sto_19_a_deletion_that_starts_during_a_registration_waits_for_it() {
         assert_eq!(batch.await.unwrap(), Ok(PasskeyCreated::Created));
         assert_eq!(deleted.await.unwrap(), Ok(true));
         assert_eq!(store.restore_user(user).await, Ok(true));
+        assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
+    });
+}
+
+/// Writes the session `id` of `user` with the token digest `n`.
+async fn given_session(pool: &sqlx::PgPool, user: UserId, id: Uuid, n: u8) {
+    let written = sqlx::query(INSERT_SESSION)
+        .bind(id)
+        .bind(uuid(user))
+        .bind(vec![n; 32])
+        .bind(time(at(0)))
+        .bind(time(at(600)))
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(written.rows_affected(), 1);
+}
+
+/// The batch of a deny locked the user row and deleted the new passkeys. It waits for a
+/// session row before its commit. A registration that starts at this point waits for the batch.
+/// Then it finds its challenge ended, and it writes nothing (PKY-11).
+#[test]
+fn pky_11_a_registration_that_waits_for_the_batch_of_a_deny_writes_nothing() {
+    let database = TestDatabase::migrated("pky_11_deny_first");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let challenge = given_registration(&store, user).await;
+        let session = uuid(pqauth_types::SessionId::new(at(0), [5; 10]).unwrap());
+        given_session(&pool, user, session, 5).await;
+        let mut hold = pool.begin().await.unwrap();
+        let locked = sqlx::query(LOCK_SESSION).bind(session);
+        assert_eq!(locked.execute(&mut *hold).await.unwrap().rows_affected(), 1);
+        let other = store.clone();
+        let deny = tokio::spawn(async move {
+            let revoked = other.revoke_passkeys_added_since(user, at(0), at(1));
+            revoked
+                .await
+                .map(pqauth_core::store::Committed::into_result)
+        });
+        assert!(!wait_for_locks(&pool, 1, &deny).await);
+        let other = store.clone();
+        let batch = tokio::spawn(async move {
+            let written = passkey(1, user);
+            let created = other.register_passkey(&written, DEFAULT_MAX_PASSKEYS, challenge, at(2));
+            created.await
+        });
+        commit_when_connections_wait(&pool, hold, 2, core::slice::from_ref(&batch)).await;
+        assert_eq!(
+            batch.await.unwrap(),
+            Ok(PasskeyCreated::ChallengeNotClaimed)
+        );
+        let revoked = deny.await.unwrap().unwrap().unwrap();
+        assert!(revoked.passkeys.is_empty());
+        assert_eq!(revoked.sessions.len(), 1);
+        assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()));
+    });
+}
+
+/// The batch of the registration claimed the challenge, and it waits before the commit. The
+/// batch of a deny that starts at this point waits for it. Then the deny deletes the new
+/// passkey (PKY-11).
+#[test]
+fn pky_11_the_batch_of_a_deny_waits_for_a_registration_and_deletes_its_passkey() {
+    let database = TestDatabase::migrated("pky_11_registration_first");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let challenge = given_registration(&store, user).await;
+        let hold = hold_the_credential(&pool, user).await;
+        let other = store.clone();
+        let batch = tokio::spawn(async move {
+            let written = passkey(1, user);
+            let created = other.register_passkey(&written, DEFAULT_MAX_PASSKEYS, challenge, at(2));
+            created.await
+        });
+        assert!(!wait_for_locks(&pool, 1, &batch).await);
+        let other = store.clone();
+        let deny = tokio::spawn(async move {
+            let revoked = other.revoke_passkeys_added_since(user, at(0), at(3));
+            revoked
+                .await
+                .map(pqauth_core::store::Committed::into_result)
+        });
+        assert!(!wait_for_locks(&pool, 2, &deny).await);
+        hold.rollback().await.unwrap();
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyCreated::Created));
+        let revoked = deny.await.unwrap().unwrap().unwrap();
+        let ids: Vec<PasskeyId> = revoked.passkeys.iter().map(|p| p.id).collect();
+        assert_eq!(ids, [passkey(1, user).id]);
+        assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()));
+        // The deny also marks the claimed challenge (SES-11).
+        let secret = TokenDigest::from_bytes([4; 32]);
+        let found = store.find_registration_challenge(&secret).await.unwrap();
+        assert_eq!(found.unwrap().denied_after_sign_in, Some(true));
+    });
+}
+
+/// STO-3: Postgres reads the rows before its commit. Thus a corrupt session row drops the
+/// transaction of the deny, and the new passkey stays.
+#[test]
+fn sto_3_a_corrupt_session_row_drops_the_batch_of_a_deny() {
+    let database = TestDatabase::migrated("sto_3_deny_corrupt");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        // A UUID of the version 4. pqauth writes only the version 7.
+        let corrupt: Uuid = "0193a5e2-7c3b-4d4e-8f1a-2b3c4d5e6f70".parse().unwrap();
+        given_session(&pool, user, corrupt, 6).await;
+        let revoked = store.revoke_passkeys_added_since(user, at(0), at(1)).await;
+        assert_eq!(revoked.err(), Some(StoreError::InvalidRow));
         assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
     });
 }
