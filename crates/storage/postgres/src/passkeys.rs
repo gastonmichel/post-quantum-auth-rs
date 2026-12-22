@@ -236,9 +236,9 @@ pub(crate) async fn count_purge(store: &PgStore, user: UserId) -> Result<(i64, i
 /// also claims the challenge at the time, after the lock of the user.
 ///
 /// The sequence of the locks is the principal row, the user row, then the challenge row. A
-/// deletion of the user locks the principal row and then the user row (user_delete.sql). A
+/// deletion of the user locks the principal row and then the user row (`user_delete.sql`). A
 /// batch that marks the challenges of the user locks the user row first
-/// (user_sessions_lock.sql), and `deny_sign_ins` locks only the challenge rows. Thus no batch
+/// (`user_sessions_lock.sql`), and `deny_sign_ins` locks only the challenge rows. Thus no batch
 /// waits for this batch in a cycle. A batch that waits for this batch runs its next statements
 /// after the commit, and these statements see the new passkey.
 async fn create(
