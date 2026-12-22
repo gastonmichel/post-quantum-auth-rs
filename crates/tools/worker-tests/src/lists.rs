@@ -657,6 +657,39 @@ pub(crate) async fn sto_3_ses_11_deny_challenge_with_a_corrupt_mark_gives_a_deny
     Ok(())
 }
 
+/// SES-11: the store reads a corrupt mark of a pending sign-in as a deny. Thus the link "this was
+/// not me" does the full deny, and a claim gives no session. The SQLite test `corrupt_rows` gives
+/// the same results through the kernel.
+pub(crate) async fn ses_11_sto_3_find_pending_sign_in_with_a_corrupt_mark_gives_a_deny(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(CORRUPT_MARKS) {
+        let (_, id) = write_skip_and_sign_in(&store, n).await?;
+        let mut batch = Batch::default();
+        let off = include_str!("../../../storage/sqlite/tests/sql/check_constraints_off.sql");
+        batch.add(off, []);
+        let write = include_str!("../../../storage/sqlite/tests/sql/challenge_mark_write.sql");
+        batch.add(
+            write,
+            [Parameter::Integer(mark), Parameter::Text(id.to_string())],
+        );
+        let on = include_str!("../../../storage/sqlite/tests/sql/check_constraints_on.sql");
+        batch.add(on, []);
+        batch.run(&context.db).await?;
+        equal(&read_mark(&context, id).await?, &Some(mark))?;
+        let found = store.find_pending_sign_in(id).await.map_err(text)?;
+        let (challenge, _) = found.ok_or("no sign-in")?;
+        equal(&challenge.denied_after_sign_in, &Some(true))?;
+        equal(
+            &store.deny_challenge(id, at(SECOND)?).await,
+            &Ok(Some(true)),
+        )?;
+        equal(&read_mark(&context, id).await?, &Some(1))?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn sto_3_ses_11_deny_sign_ins_with_a_corrupt_mark_writes_1(
     context: Context,
 ) -> Check {
