@@ -1766,6 +1766,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqauth-passkeys"
+version = "0.0.0"
+dependencies = [
+ "pqauth-core",
+ "pqauth-types",
+]
+
+[[package]]
 name = "pqauth-passwordless"
 version = "0.0.0"
 dependencies = [

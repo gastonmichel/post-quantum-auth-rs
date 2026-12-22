@@ -1,0 +1,15 @@
+[package]
+name = "pqauth-passkeys"
+description = "Passkeys for pqauth: a small WebAuthn relying party that asks for ML-DSA credentials first."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pqauth-core.workspace = true
+pqauth-types.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,258 @@
+//! The repository trait of the passkeys feature (STO-2, STO-11).
+//!
+//! The feature holds no SQL. Each store crate implements this trait with its own SQL files. Each
+//! method is one statement or one batch (STO-3).
+
+use std::collections::BTreeSet;
+
+use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
+use pqauth_core::store::StoreError;
+use pqauth_types::{PasskeyId, Timestamp, UserId};
+
+/// The COSE identifiers of the algorithms that a passkey can have (PKY-2): ML-DSA-65, ML-DSA-87,
+/// ML-DSA-44, `EdDSA` (Ed25519) and ES256. The column `algorithm` accepts only these values.
+pub const ALGORITHMS: [i32; 5] = [-49, -50, -48, -8, -7];
+
+/// The minimum length of a credential identifier, in bytes.
+pub const MIN_CREDENTIAL_ID_LEN: usize = 16;
+
+/// The maximum length of a credential identifier, in bytes. WebAuthn gives this limit.
+pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
+
+/// The maximum length of a COSE public key, in bytes. An ML-DSA-87 key has 2,592 bytes.
+pub const MAX_PUBLIC_KEY_LEN: usize = 4096;
+
+/// The maximum length of the name of a passkey, in characters. The minimum is 1.
+pub const MAX_NAME_CHARS: usize = 64;
+
+/// The maximum length of a transport, in characters. The minimum is 1.
+pub const MAX_TRANSPORT_CHARS: usize = 32;
+
+/// A passkey of a user (the tables `pqauth_passkeys` and `pqauth_passkey_transports`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPasskey {
+    /// The identifier of the row.
+    pub id: PasskeyId,
+    /// The user.
+    pub user_id: UserId,
+    /// The credential identifier that the authenticator gave. It is unique in the table.
+    pub credential_id: Vec<u8>,
+    /// The COSE public key.
+    pub public_key: Vec<u8>,
+    /// The COSE identifier of the algorithm (PKY-2). One value of [`ALGORITHMS`].
+    pub algorithm: i32,
+    /// The last signature counter that the server accepted (PKY-4).
+    pub sign_count: u32,
+    /// `true` if the authenticator reported user verification at the registration (PKY-4).
+    pub user_verified_at_registration: bool,
+    /// The backup-eligible flag (PKY-4).
+    pub backup_eligible: bool,
+    /// The backed-up flag of the last accepted use (PKY-4).
+    pub backed_up: bool,
+    /// The AAGUID of the authenticator.
+    pub aaguid: [u8; 16],
+    /// The name that the user gives to the passkey.
+    pub name: String,
+    /// The transports that the client gave, also the values that pqauth does not know
+    /// (STO-11). The set is in alphabetical sequence.
+    pub transports: BTreeSet<String>,
+    /// The time of the registration.
+    pub created_at: Timestamp,
+    /// The time of the last accepted use.
+    pub last_used_at: Option<Timestamp>,
+}
+
+impl StoredPasskey {
+    /// Gives `true` if each column of the passkey obeys the limits of the tables: the
+    /// algorithm, the lengths of the credential identifier, the public key, the name and each
+    /// transport. A store refuses a different row with [`StoreError::Constraint`].
+    #[must_use]
+    pub fn fits_the_columns(&self) -> bool {
+        let credential = self.credential_id.len();
+        ALGORITHMS.contains(&self.algorithm)
+            && (MIN_CREDENTIAL_ID_LEN..=MAX_CREDENTIAL_ID_LEN).contains(&credential)
+            && (1..=MAX_PUBLIC_KEY_LEN).contains(&self.public_key.len())
+            && name_fits(&self.name)
+            && self
+                .transports
+                .iter()
+                .all(|transport| (1..=MAX_TRANSPORT_CHARS).contains(&transport.chars().count()))
+    }
+}
+
+/// Gives `true` if `name` has 1 to [`MAX_NAME_CHARS`] characters.
+#[must_use]
+pub fn name_fits(name: &str) -> bool {
+    (1..=MAX_NAME_CHARS).contains(&name.chars().count())
+}
+
+/// Gives `true` if the server accepts the signature counter `new` after the stored counter
+/// `stored` (PKY-4).
+///
+/// Two counters at zero are a passkey with no counter, for example a synced passkey. A larger
+/// counter goes forward. Each other counter goes backward or stays, and it can show a clone.
+#[must_use]
+pub const fn sign_count_accepted(stored: u32, new: u32) -> bool {
+    new > stored || (new == 0 && stored == 0)
+}
+
+/// The result of [`PasskeyStore::create_passkey`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PasskeyCreated {
+    /// The store wrote the passkey and its transports.
+    Created,
+    /// A passkey with the same credential identifier exists. The store wrote nothing.
+    CredentialTaken,
+}
+
+/// The result of [`PasskeyStore::record_passkey_use`] (PKY-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PasskeyUse {
+    /// The store accepted the counter and wrote the use.
+    Accepted,
+    /// The counter did not go forward. The passkey can be a clone. The store wrote nothing.
+    PossibleClone,
+    /// The passkey does not exist, or its user is deleted (STO-19). The store wrote nothing.
+    NotFound,
+}
+
+/// The repository trait of the passkeys feature (STO-2).
+///
+/// A passkey of a deleted user does not operate (STO-19). No function gives it, and no function
+/// changes it. A purge of the user deletes the passkeys and their transports (STO-14).
+pub trait PasskeyStore: MaybeSend + MaybeSync {
+    /// Writes the passkey `passkey` and its transports (PKY-4). One batch (STO-3).
+    ///
+    /// Gives [`PasskeyCreated::CredentialTaken`], and writes nothing, when a passkey with the
+    /// same credential identifier exists. Gives [`StoreError::Deleted`], and writes nothing,
+    /// for an unknown user and for a deleted user (STO-19). Gives [`StoreError::Constraint`],
+    /// and writes nothing, for a duplicate identifier and for a value that does not fit its
+    /// column ([`StoredPasskey::fits_the_columns`]).
+    fn create_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>>;
+
+    /// Finds the passkey with the credential identifier `credential_id`, with its transports.
+    /// One statement with a join (STO-15). Gives `None` for a passkey of a deleted user
+    /// (STO-19).
+    fn find_passkey<'a>(
+        &'a self,
+        credential_id: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<StoredPasskey>, StoreError>>;
+
+    /// Lists the passkeys of `user`, each one with its transports. The first registered passkey
+    /// is first. One statement with a join (STO-15). Gives an empty list for a deleted user
+    /// (STO-19).
+    fn list_passkeys(&self, user: UserId) -> BoxFuture<'_, Result<Vec<StoredPasskey>, StoreError>>;
+
+    /// Writes `name` as the name of the passkey `id` of `user`. One statement.
+    ///
+    /// Gives `false`, and writes nothing, for a passkey of a different user and for a deleted
+    /// user (STO-19). Gives [`StoreError::Constraint`] for a name that does not fit the column
+    /// ([`name_fits`]).
+    fn rename_passkey<'a>(
+        &'a self,
+        user: UserId,
+        id: PasskeyId,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    /// Deletes the passkey `id` of `user` with its transports (STO-14). One statement.
+    ///
+    /// Gives `false`, and deletes nothing, for a passkey of a different user and for a deleted
+    /// user (STO-19).
+    fn delete_passkey(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Records a use of the passkey `id` with the signature counter `sign_count` and the
+    /// backed-up flag `backed_up` at `now` (PKY-4). One batch (STO-3).
+    ///
+    /// The batch writes `sign_count`, `backed_up` and `now` as `last_used_at` only if
+    /// [`sign_count_accepted`] accepts the counter against the stored counter. The comparison
+    /// and the write are atomic. Thus of two uses with the same counter above zero, the store
+    /// accepts one.
+    fn record_passkey_use(
+        &self,
+        id: PasskeyId,
+        sign_count: u32,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pky_4_two_counters_at_zero_are_accepted() {
+        assert!(sign_count_accepted(0, 0));
+    }
+
+    #[test]
+    fn pky_4_a_counter_that_goes_forward_is_accepted() {
+        assert!(sign_count_accepted(0, 1));
+        assert!(sign_count_accepted(7, 8));
+        assert!(sign_count_accepted(7, u32::MAX));
+    }
+
+    #[test]
+    fn pky_4_a_counter_that_goes_back_or_stays_is_a_possible_clone() {
+        assert!(!sign_count_accepted(7, 7));
+        assert!(!sign_count_accepted(7, 6));
+        assert!(!sign_count_accepted(7, 0));
+        assert!(!sign_count_accepted(u32::MAX, u32::MAX));
+    }
+
+    fn passkey() -> StoredPasskey {
+        let at = Timestamp::from_unix_micros(1_796_460_191_000_000).unwrap();
+        StoredPasskey {
+            id: PasskeyId::new(at, [1; 10]).unwrap(),
+            user_id: UserId::new(at, [2; 10]).unwrap(),
+            credential_id: vec![3; MIN_CREDENTIAL_ID_LEN],
+            public_key: vec![4; 1952],
+            algorithm: -49,
+            sign_count: 0,
+            user_verified_at_registration: true,
+            backup_eligible: false,
+            backed_up: false,
+            aaguid: [5; 16],
+            name: "Laptop".to_owned(),
+            transports: BTreeSet::from(["internal".to_owned()]),
+            created_at: at,
+            last_used_at: None,
+        }
+    }
+
+    #[test]
+    fn pky_2_sto_13_a_passkey_fits_the_columns_only_with_the_limits() {
+        assert!(passkey().fits_the_columns());
+        let cases: [fn(&mut StoredPasskey); 9] = [
+            |p| p.algorithm = -257,
+            |p| p.credential_id = vec![3; MIN_CREDENTIAL_ID_LEN - 1],
+            |p| p.credential_id = vec![3; MAX_CREDENTIAL_ID_LEN + 1],
+            |p| p.public_key = Vec::new(),
+            |p| p.public_key = vec![4; MAX_PUBLIC_KEY_LEN + 1],
+            |p| p.name = String::new(),
+            |p| p.name = "é".repeat(MAX_NAME_CHARS + 1),
+            |p| p.transports = BTreeSet::from([String::new()]),
+            |p| p.transports = BTreeSet::from(["x".repeat(MAX_TRANSPORT_CHARS + 1)]),
+        ];
+        for change in cases {
+            let mut changed = passkey();
+            change(&mut changed);
+            assert!(!changed.fits_the_columns(), "{changed:?}");
+        }
+        let mut longest = passkey();
+        longest.name = "é".repeat(MAX_NAME_CHARS);
+        longest.credential_id = vec![3; MAX_CREDENTIAL_ID_LEN];
+        longest.public_key = vec![4; MAX_PUBLIC_KEY_LEN];
+        assert!(longest.fits_the_columns());
+    }
+}
