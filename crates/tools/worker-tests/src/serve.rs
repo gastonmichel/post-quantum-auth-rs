@@ -148,6 +148,8 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         sto_3_ses_11_set_user_email_with_a_corrupt_mark_writes_the_address,
         sto_3_ses_11_delete_user_with_a_corrupt_mark_deletes_the_user,
         ses_11_sto_3_find_pending_sign_in_with_a_corrupt_mark_gives_a_deny,
+        sto_3_ses_11_claim_challenge_with_a_mark_and_no_consumed_at_fails,
+        sto_3_ses_11_oap_14_a_logout_confirmation_with_a_mark_and_no_consumed_at_ends_no_session,
     }
     kernel_cases {
         qa_3_d1_runs_each_case_of_the_kernel_suite,

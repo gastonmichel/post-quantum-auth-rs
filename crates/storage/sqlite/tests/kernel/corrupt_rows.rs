@@ -1798,3 +1798,162 @@ fn ses_11_sto_3_a_claim_of_a_challenge_with_a_corrupt_mark_gives_no_session() {
         assert_eq!(world.session_ids().await, sessions);
     });
 }
+
+/// Deny marks on a challenge with no `consumed_at`. pqauth never writes such a row, because a
+/// deny also consumes the challenge. A different program can write it (SES-11, STO-3).
+const MARKS_OF_AN_OPEN_CHALLENGE: [i64; 2] = [2, 0];
+
+impl World {
+    /// Writes the challenge `challenge`, then the mark `mark` on it. `consumed_at` stays empty.
+    async fn write_marked(&self, challenge: &Challenge, mark: i64) {
+        self.store.create_challenge(challenge).await.unwrap();
+        self.write_mark_of(challenge.id, mark).await;
+    }
+}
+
+/// SES-11: a claim of a challenge with a deny mark fails, also with no `consumed_at`. The sign-up
+/// verification, the email sign-in, the pending sign-in, the OAuth state, the decision on an
+/// OAuth request and the handoff use `claim_challenge`.
+#[test]
+fn sto_3_ses_11_claim_challenge_with_a_mark_and_no_consumed_at_fails() {
+    let purposes = [
+        ChallengePurpose::EmailVerification,
+        ChallengePurpose::EmailSignIn,
+        ChallengePurpose::SignInPending,
+        ChallengePurpose::DeviceConfirmation,
+        ChallengePurpose::OAuthState,
+        ChallengePurpose::OAuthAuthorizationRequest,
+        ChallengePurpose::Handoff,
+        ChallengePurpose::StepUp,
+    ];
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            for (n, purpose) in (1..).zip(purposes) {
+                let (challenge, _) = world.link(n, purpose);
+                world.write_marked(&challenge, mark).await;
+                let claimed = world.store.claim_challenge(challenge.id, world.at(1));
+                assert_eq!(claimed.await, Ok(false), "{purpose:?} {mark}");
+                assert_eq!(world.mark(n).await, Some(mark));
+            }
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_password_reset_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            world.write_password().await;
+            let (challenge, _) = world.link(2, ChallengePurpose::PasswordReset);
+            world.write_marked(&challenge, mark).await;
+            let old = world.store.find_password(world.user.id).await;
+            let old = old.unwrap().unwrap();
+            let new = StoredPassword {
+                updated_at: world.at(1),
+                ..old.clone()
+            };
+            let reset =
+                world
+                    .store
+                    .complete_password_reset(challenge.id, world.user.id, &new, world.at(1));
+            assert!(reset.await.unwrap().is_none());
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored.unwrap().unwrap().updated_at, old.updated_at);
+            assert_eq!(world.sessions().await, 1);
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_an_email_change_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            let before = world.address().await;
+            world.write_email_change().await;
+            world.write_mark_of(world.challenge_id(1), mark).await;
+            let answered =
+                world
+                    .store
+                    .answer_email_change(world.user.id, world.challenge_id(1), world.at(1));
+            let step = pqauth_credentials::store::EmailChangeStep::NotClaimed;
+            assert_eq!(answered.await, Ok(step));
+            assert_eq!(world.address().await, before);
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_an_exchange_of_an_oauth_code_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            let client = OAuthClientId::new(world.at(0), [1; 10]).unwrap();
+            let client = world.store.find_client(client).await.unwrap().unwrap();
+            let (code, _) = world.link(3, ChallengePurpose::OAuthAuthorizationCode);
+            world.write_marked(&code, mark).await;
+            let grant = StoredGrant {
+                id: OAuthGrantId::new(world.at(0), [3; 10]).unwrap(),
+                user_id: world.user.id,
+                client_id: client.id,
+                resource_id: None,
+                session_id: None,
+                code_id: code.id,
+                scopes: vec!["offline_access".to_owned()],
+                authenticated_at: world.at(0),
+                created_at: world.at(0),
+                revoked_at: None,
+            };
+            let refresh = NewRefreshToken {
+                digest: digest(93),
+                created_at: world.at(0),
+                expires_at: world.at(86_400),
+            };
+            let exchange = Exchange {
+                parents: Parents {
+                    client: &client,
+                    resource: None,
+                    session: None,
+                    consent: false,
+                },
+                grant: &grant,
+                refresh: Some(&refresh),
+                access: None,
+            };
+            assert_eq!(world.store.exchange_code(exchange).await, Ok(false));
+            let found = world.store.find_refresh_token(&digest(93)).await;
+            assert!(found.unwrap().is_none());
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_oap_14_a_logout_confirmation_with_a_mark_and_no_consumed_at_ends_no_session() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            let (challenge, _) = world.link(4, ChallengePurpose::OAuthLogoutRequest);
+            let challenge = Challenge {
+                user_id: None,
+                secret_digest: None,
+                max_attempts: 1,
+                ..challenge
+            };
+            let request = pqauth_oauth_provider::store::LogoutRequest {
+                has_hint: true,
+                session_id: Some(world.session_id()),
+                client_id: None,
+                post_logout_redirect_uri: None,
+                state: None,
+                binding_digest: digest(94),
+            };
+            let created = world.store.create_logout_request(&challenge, &request);
+            created.await.unwrap();
+            world.write_mark_of(challenge.id, mark).await;
+            let session = Some((world.user.id, world.session_id()));
+            let confirmed = world
+                .store
+                .confirm_logout_request(challenge.id, session, world.at(1));
+            let gone = pqauth_oauth_provider::store::LogoutConfirmed::Gone;
+            assert_eq!(confirmed.await, Ok(gone));
+            assert_eq!(world.sessions().await, 1);
+        });
+    }
+}
