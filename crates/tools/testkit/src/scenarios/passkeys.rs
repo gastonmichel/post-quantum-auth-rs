@@ -1,0 +1,210 @@
+//! The flows of the passkeys feature: the registration in the account, the list, the new
+//! name and the deletion (PKY-9).
+
+use std::sync::Arc;
+
+use pqauth_codec::base64url;
+use pqauth_core::feature::{FeatureId, RawInput};
+use pqauth_core::operation::{Operation as _, OperationId};
+use pqauth_core::ports::Clock as _;
+use pqauth_core::session::{AuthMethod, MethodRecord, Session, SessionRows, Strength};
+use pqauth_core::user::User;
+use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
+use pqauth_crypto::digest::sha256;
+use pqauth_crypto::sig;
+use pqauth_crypto::token::{self, TokenKind};
+use pqauth_passkeys::store::PasskeyStore;
+use pqauth_passkeys::{
+    DeletePasskey, ListPasskeys, PasskeysConfig, PasskeysFeature, RegistrationOptions,
+    RegistrationVerify, RenamePasskey,
+};
+use pqauth_types::{Email, Secret, SessionId, Timestamp, UserId};
+use serde_json::{Value, json};
+
+use crate::builder::{TestPorts, fixtures};
+use crate::{FakeEntropy, MemoryKeyValue};
+
+/// The world of one scenario: the fake ports, the store and the `Auth` value.
+struct World<S> {
+    ports: TestPorts,
+    store: S,
+    auth: Auth,
+}
+
+impl<S: Store + PasskeyStore + Clone> World<S> {
+    fn new(store: S) -> Self {
+        let ports = TestPorts::new();
+        let builder = Auth::builder_unchecked()
+            .base_url(fixtures::BASE_URL)
+            .unwrap()
+            .store(store.clone())
+            .keyring(fixtures::keyring())
+            .runtime(ports.runtime())
+            .entropy(ports.entropy())
+            .mailer(ports.outbox.clone())
+            .key_value(MemoryKeyValue::new(Arc::new(ports.clock.clone())));
+        let config = PasskeysConfig::new("Example");
+        let feature = PasskeysFeature::new(config, builder.base_url_value(), store.clone());
+        let auth = builder.feature(feature).build().unwrap();
+        Self { ports, store, auth }
+    }
+
+    fn now(&self) -> Timestamp {
+        let micros = i64::try_from(self.ports.clock.now().as_micros()).unwrap();
+        Timestamp::from_unix_micros(micros).unwrap()
+    }
+
+    /// Writes the user `n` and a fresh session, and gives the user and the session token.
+    async fn user_with_session(&self, n: u8) -> (UserId, String) {
+        let now = self.now();
+        let user = User {
+            id: fixtures::user_id(n),
+            email: Some(Email::new(format!("user{n}@example.com"))),
+            email_verified_at: Some(now),
+            name: Some(format!("User {n}")),
+        };
+        self.store.create_user(&user, now).await.unwrap();
+        let secret = token::generate(TokenKind::Session, &FakeEntropy::with_seed(u64::from(n)));
+        let secret = secret.unwrap();
+        let later = Timestamp::from_unix_micros(now.unix_micros() + 3_600_000_000).unwrap();
+        let session = Session {
+            id: SessionId::new(now, [n; 10]).unwrap(),
+            user_id: user.id,
+            created_at: now,
+            last_seen_at: now,
+            idle_expires_at: later,
+            absolute_expires_at: later,
+            authenticated_at: now,
+            assurance: 1,
+            fresh_assurance: 1,
+            classical: false,
+            persistent: true,
+            ip: None,
+            user_agent: None,
+        };
+        let rows = SessionRows {
+            token_digest: token::digest(&secret),
+            methods: vec![MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: now,
+            }],
+            session,
+        };
+        self.store.create_session(&rows).await.unwrap();
+        (user.id, secret.expose_secret().to_owned())
+    }
+
+    /// Calls the operation `op` with the session token `token`. Gives the body of the reply,
+    /// or the code of the error.
+    async fn call(&self, token: &str, op: OperationId, body: &Value) -> Result<Value, ErrorCode> {
+        let caller = Caller {
+            credential: Some(Secret::new(token.to_owned())),
+            ..Caller::default()
+        };
+        let cx = Cx::resolve(&self.auth, caller).await.unwrap();
+        let mut feature = self.auth.features();
+        let feature = feature.find(|f| f.id() == FeatureId::Passkeys).unwrap();
+        let body = body.to_string();
+        let input = RawInput {
+            body: body.as_bytes(),
+        };
+        match feature.call(&cx, op, input).await {
+            Ok(reply) if reply.body == b"null" => Ok(Value::Null),
+            Ok(reply) => Ok(serde_json::from_slice(&reply.body).unwrap()),
+            Err(error) => Err(error.code()),
+        }
+    }
+}
+
+/// The COSE key `{1: 7, 3: -49, -1: pub}` of an ML-DSA-65 key from a fixed seed.
+fn cose_key() -> Vec<u8> {
+    let key = sig::generate(&FakeEntropy::with_seed(0x5eed)).unwrap();
+    let mut cose = vec![0xa3, 0x01, 0x07, 0x03, 0x38, 0x30, 0x20, 0x59, 0x07, 0xa0];
+    cose.extend(key.verifying_key().as_bytes());
+    cose
+}
+
+/// The response of a test authenticator to the options `options` (PKY-1).
+fn response(options: &Value, cose: &[u8]) -> Value {
+    let credential_id = [0xc7; 16];
+    let mut auth_data = sha256(b"app.example").to_vec();
+    // The flags UP, UV, BE and AT, and the counter 1.
+    auth_data.push(0x4d);
+    auth_data.extend(1_u32.to_be_bytes());
+    auth_data.extend([0x1a; 16]);
+    auth_data.extend(16_u16.to_be_bytes());
+    auth_data.extend(credential_id);
+    auth_data.extend(cose);
+    let mut object = vec![0xa3, 0x63];
+    object.extend(b"fmt");
+    object.push(0x64);
+    object.extend(b"none");
+    object.push(0x67);
+    object.extend(b"attStmt");
+    object.push(0xa0);
+    object.push(0x68);
+    object.extend(b"authData");
+    object.push(0x59);
+    object.extend(u16::try_from(auth_data.len()).unwrap().to_be_bytes());
+    object.extend(auth_data);
+    let challenge = options["challenge"].as_str().unwrap();
+    let client_data = format!(
+        r#"{{"type":"webauthn.create","challenge":"{challenge}","origin":"{}"}}"#,
+        fixtures::BASE_URL
+    );
+    let id = base64url::encode(&credential_id);
+    json!({
+        "id": id,
+        "rawId": id,
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": base64url::encode(client_data.as_bytes()),
+            "attestationObject": base64url::encode(&object),
+            "transports": ["internal", "usb", "internal"],
+        },
+        "clientExtensionResults": {"credProps": {"rk": true}},
+    })
+}
+
+/// PKY-9: a user registers a passkey, lists it, changes its name and deletes it. The store
+/// keeps the exact COSE bytes, and one challenge creates one passkey.
+pub async fn pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted<S>(store: S)
+where
+    S: Store + PasskeyStore + Clone,
+{
+    let world = World::new(store);
+    let (user, token) = world.user_with_session(1).await;
+    let options = world
+        .call(&token, RegistrationOptions::ID, &json!({}))
+        .await;
+    let options = options.unwrap();
+    let cose = cose_key();
+    let credential = response(&options, &cose);
+    let body = json!({"credential": credential, "name": "Laptop"});
+    let created = world.call(&token, RegistrationVerify::ID, &body).await;
+    let created = created.unwrap();
+    assert_eq!(created["name"], "Laptop");
+    assert_eq!(created["strength"], "post_quantum");
+    let again = world.call(&token, RegistrationVerify::ID, &body).await;
+    assert_eq!(again.err(), Some(ErrorCode::InvalidToken));
+
+    let stored = world.store.list_passkeys(user).await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].public_key, cose);
+    assert_eq!(stored[0].credential_id, [0xc7; 16]);
+    let transports: Vec<&str> = stored[0].transports.iter().map(String::as_str).collect();
+    assert_eq!(transports, ["internal", "usb"]);
+
+    let list = world.call(&token, ListPasskeys::ID, &json!({})).await;
+    assert_eq!(list.unwrap(), json!({"passkeys": [created.clone()]}));
+    let id = created["id"].as_str().unwrap();
+    let body = json!({"id": id, "name": "Phone"});
+    let renamed = world.call(&token, RenamePasskey::ID, &body).await;
+    assert_eq!(renamed.unwrap()["name"], "Phone");
+    let deleted = world
+        .call(&token, DeletePasskey::ID, &json!({"id": id}))
+        .await;
+    assert_eq!(deleted, Ok(Value::Null));
+    assert_eq!(world.store.list_passkeys(user).await.unwrap(), []);
+}

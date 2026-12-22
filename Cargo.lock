@@ -1925,6 +1925,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-admin",
  "pqauth-api-keys",
+ "pqauth-codec",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",

@@ -41,6 +41,8 @@ mod organizations;
 mod organizations_conformance;
 #[cfg(feature = "passkeys")]
 mod passkeys;
+#[cfg(feature = "passkeys")]
+mod passkeys_scenarios;
 #[cfg(feature = "passwordless")]
 mod passwordless_scenarios;
 mod profile;
