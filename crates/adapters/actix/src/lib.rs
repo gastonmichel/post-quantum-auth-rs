@@ -330,7 +330,7 @@ impl Rejection {
     fn new(request: &HttpRequest, error: &AuthError) -> Self {
         let problem = service(request)
             .zip(parts(request, request.path()))
-            .map(|(service, parts)| service.problem(&parts, error));
+            .map(|(service, parts)| service.application_problem(&parts, error));
         Self(problem.map_or_else(
             || Reply {
                 status: StatusCode::INTERNAL_SERVER_ERROR,

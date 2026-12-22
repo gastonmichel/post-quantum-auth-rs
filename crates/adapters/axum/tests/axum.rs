@@ -924,3 +924,33 @@ fn adp_1_oap_12_a_refused_path_that_ends_in_an_oauth_route_gives_the_404_problem
         assert!(headers.contains(&form), "{path}: {headers:?}");
     }
 }
+
+#[test]
+fn adp_3_oap_12_an_application_route_with_the_end_of_an_oauth_route_gives_the_problem() {
+    async fn session(_: pqauth_axum::Session) -> String {
+        String::new()
+    }
+    let service = token_service();
+    let routes = || Router::new().route("/token", post(session));
+    let app = Router::new()
+        .nest_service("/auth", pqauth_axum::service(service.clone()))
+        .route("/api/token", post(session))
+        .nest("/nested", routes())
+        .merge(routes())
+        .with_state(service)
+        .layer(pqauth_axum::layer(token_service()));
+    // The extractor sees the paths `/api/token`, `/token` and `/token`.
+    for path in ["/api/token", "/nested/token", "/token"] {
+        let mut request = request(path);
+        *request.method_mut() = Method::POST;
+        let (status, headers, body) = bytes(send(&app, request));
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (status.as_u16(), &body["code"]),
+            (401, &"unauthenticated".into()),
+            "{path}: {body}"
+        );
+        let form = ("content-type".into(), "application/problem+json".into());
+        assert!(headers.contains(&form), "{path}: {headers:?}");
+    }
+}
