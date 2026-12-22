@@ -1179,11 +1179,18 @@ fn crd_6_plt_2_a_sign_in_that_a_change_refuses_records_exactly_one_failed_sign_i
         problem(&response),
         (401, String::from("invalid_credentials"))
     );
-    let failures = sign_ins_after(&sink, 0)
+    let failures: Vec<_> = sign_ins_after(&sink, 0)
         .into_iter()
         .filter(|(outcome, _, _)| *outcome == Outcome::Failure)
-        .count();
-    assert_eq!(failures, 1);
+        .collect();
+    assert_eq!(
+        failures,
+        [(
+            Outcome::Failure,
+            Some(user.into()),
+            Some(pqauth_core::session::AuthMethod::Password)
+        )]
+    );
 }
 
 /// An event sink that, while it is silent, never answers for a `sign_in` event. It keeps
