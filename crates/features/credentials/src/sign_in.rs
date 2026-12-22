@@ -129,7 +129,9 @@ pub async fn sign_in(
             };
             // CRY-9: a concurrent correct sign-in can rehash the row. Thus the feature
             // verifies the password again against a different hash.
+            // SES-11: a deny during the sign-in locks the password. A rehash keeps the mark.
             let correct = match current {
+                Some(row) if row.reset_required_at.is_some() => false,
                 Some(row) if row.hash == verified => true,
                 Some(row) => matches!(
                     verify_password(cx.auth(), config.argon2, &row.hash, &password).await,
