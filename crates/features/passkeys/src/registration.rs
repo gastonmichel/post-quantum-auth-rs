@@ -157,11 +157,13 @@ impl PasskeysFeature {
         client_data::verify(&client_data, &expected).map_err(refused_by)?;
         let passkey = self.checked_passkey(cx, user, &credential, input.name, now)?;
 
-        // One batch claims the challenge and writes the passkey (PKY-9).
+        // One batch claims the challenge and writes the passkey (PKY-9). The batch examines the
+        // expiry at the time of the write.
         let max = self.config.max_passkeys;
+        let at_write = crate::support::now(auth)?;
         match self
             .store
-            .register_passkey(&passkey, max, found.id, now)
+            .register_passkey(&passkey, max, found.id, at_write)
             .await
         {
             Ok(PasskeyCreated::Created) => {}
