@@ -366,3 +366,66 @@ fn tfa_6_the_last_wrong_answer_ends_the_sign_in_codes_at_the_same_time() {
         assert_eq!(late.await, Ok(false));
     });
 }
+
+/// Writes the deny mark `mark` on the challenge `n`, with no CHECK constraint. `consumed_at`
+/// stays empty. pqauth never writes such a row, but a different program can (SES-11, STO-3).
+async fn write_mark(pool: &sqlx::SqlitePool, n: u8, mark: i64) {
+    let mut connection = pool.acquire().await.unwrap();
+    let off = sqlx::query(include_str!("../sql/check_constraints_off.sql"));
+    off.execute(&mut *connection).await.unwrap();
+    let write = sqlx::query(include_str!("../sql/challenge_mark_write.sql"))
+        .bind(mark)
+        .bind(challenge_id(n).to_string());
+    write.execute(&mut *connection).await.unwrap();
+    let on = sqlx::query(include_str!("../sql/check_constraints_on.sql"));
+    on.execute(&mut *connection).await.unwrap();
+}
+
+/// Runs a test on a new database in memory that has the user 1 with a verified address, and
+/// its session 1.
+fn given_marked<F: Future<Output = ()>>(test: impl FnOnce(SqliteStore, sqlx::SqlitePool) -> F) {
+    crate::support::run(async {
+        let pool = crate::support::memory_pool().await;
+        let store = SqliteStore::new(pool.clone());
+        store.migrate(at(0)).await.unwrap();
+        let first = crate::races::user(1, ADDRESS);
+        store.create_user(&first, at(0)).await.unwrap();
+        let email = Email::new(ADDRESS);
+        let verified = store.mark_email_verified(user_id(1), &email, at(0)).await;
+        assert_eq!(verified, Ok(true));
+        store.create_session(&session(1)).await.unwrap();
+        test(store, pool).await;
+    });
+}
+
+/// Deny marks on a challenge with no `consumed_at` (SES-11, STO-3).
+const MARKS_OF_AN_OPEN_CHALLENGE: [i64; 2] = [2, 0];
+
+/// SES-11: an exchange of a handoff code with a deny mark writes no session, also with no
+/// `consumed_at`.
+#[test]
+fn sto_3_ses_11_pwl_7_an_exchange_of_a_handoff_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given_marked(|store, pool| async move {
+            assert_eq!(write_handoff(&store, 50).await, Ok(true));
+            write_mark(&pool, 50, mark).await;
+            assert_eq!(exchange(&store, 1).await, Ok(false));
+            let found = store.find_session(&digest(101), at(2)).await;
+            assert!(found.unwrap().is_none());
+        });
+    }
+}
+
+/// SES-11: a step-up link with a deny mark rotates no token, also with no `consumed_at`.
+#[test]
+fn sto_3_ses_11_ses_5_a_step_up_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given_marked(|store, pool| async move {
+            assert_eq!(write_step_up(&store, 50).await, Ok(true));
+            write_mark(&pool, 50, mark).await;
+            assert_eq!(complete(&store, 1, 1).await, Ok(false));
+            let found = store.find_session(&digest(101), at(2)).await;
+            assert!(found.unwrap().is_none());
+        });
+    }
+}

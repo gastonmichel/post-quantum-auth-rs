@@ -112,6 +112,8 @@
 <article class="decision" id="PKY-5">
   <header><span class="id">PKY-5</span><span class="chip agreed">Agreed</span><h3>pqauth decodes CBOR with its own strict decoder for a subset</h3></header>
   <p>For WebAuthn, pqauth must decode two small maps. It must also find the end of one CBOR item in the authenticator data. A decoder of about 200 lines in <code>pqauth-codec</code> does this. It accepts only definite-length, canonical forms and the types that WebAuthn uses (unsigned and negative integers, byte strings, text strings, arrays, maps). It rejects all other input, and this includes duplicate map keys and trailing bytes. No other part of pqauth uses CBOR.</p>
+  <p>The keys of each map must be in the canonical order of CTAP2. WebAuthn makes this form necessary for all CBOR (section 2.4), and it recommends that a decoder refuses other forms. The maximum depth is four arrays and maps. The decoder uses no recursion and allocates no memory.</p>
+  <p>pqauth requests no extension of an authenticator. If the authenticator data contains extension data, pqauth ignores those bytes and does not decode them. They can contain types that the decoder refuses, for example a boolean. The signature of an assertion includes these bytes.</p>
   <p class="why"><b>Why</b> There is no dependency, and fuzz tests can examine a decoder this small completely. It has its own fuzz target and property tests (<a href="../09-assurance.html#QA-2">QA-2</a>). This decision is valid only with that commitment.</p>
   <p class="alt"><b>Rejected</b> <code>minicbor</code> 2.3: it is small and has active maintenance. But a general decoder accepts more input shapes than necessary, and it is one more crate that we must audit.</p>
 </article>

@@ -46,11 +46,14 @@ impl fmt::Debug for DenySignInInput {
 /// A sign-in that completes after the mark deletes its own session. The
 /// kernel also marks each email sign-in challenge of the user (PWL-1). Then
 /// the kernel calls each `CredentialLock` (ARC-5), and each feature makes the
-/// first factors of the user unusable until a reset. For a sign-in through a
+/// first factors of the user unusable until a reset. After the locks, the
+/// kernel marks each sign-in challenge of the user, because the other pending
+/// sign-ins possibly used the same password (TFA-7). For a sign-in through a
 /// provider, the kernel calls each `IdentityUnlink` in place of the locks, and
 /// the feature unlinks the identity of the sign-in (SES-12). The password stays
-/// usable. If a confirmation already completed the sign-in, the kernel also
-/// marks each sign-in challenge of the user, revokes all sessions of the user
+/// usable, and a second-factor challenge of a different sign-in stays. If a
+/// confirmation already completed the sign-in, the kernel marks each sign-in
+/// challenge of the user for each method, revokes all sessions of the user
 /// and deletes all known devices of the user. Then the kernel emits `SignInDenied` for the
 /// audit record and sends a reset link in a `ForcedPasswordReset` message.
 /// It sends no reset link for a sign-in through a provider. Last, the link
@@ -94,8 +97,9 @@ pub async fn deny_sign_in(
         return Err(AuthError::new(ErrorCode::ChallengeExpired));
     };
     // PWL-1, SES-12: each deny ends the open email sign-ins and the pending provider sign-ins
-    // of the user. A second-factor challenge of a different sign-in stays (TFA-7). An enrollment
-    // does not stay, because it asks for no factor that the user has (TFA-8).
+    // of the user. After a pending social sign-in, a second-factor challenge of a different
+    // sign-in stays (TFA-7). An enrollment does not stay, because it asks for no factor that the
+    // user has (TFA-8).
     auth.store().deny_email_sign_ins(user_id, now).await?;
     // SES-12: a different person controls the account at the provider, and this person did not
     // show the password. Thus the password stays usable.
@@ -111,11 +115,16 @@ pub async fn deny_sign_in(
             lock.lock(cx, user_id).await?;
         }
     }
+    // SES-11, TFA-7: a pending password sign-in ends each other pending sign-in of the user,
+    // because these sign-ins possibly used the same password. A completed sign-in ends them for
+    // each method, because a different person can read the mailbox. The mark comes after the
+    // lock. A sign-in that verified the password before the lock and writes its challenge later
+    // then gets this mark, or it reads the lock again (CRD-6).
+    if !provider || after_sign_in {
+        auth.store().deny_sign_ins(user_id, now).await?;
+    }
     let mut rows = Ok(());
     if after_sign_in {
-        // SES-11: a confirmation completed the sign-in. Thus a different
-        // person has the first factor and can read the mailbox.
-        auth.store().deny_sign_ins(user_id, now).await?;
         // The devices go first. A sign-in on a known device reads the device again after it
         // writes its session. Thus the sign-in or this deny deletes that session.
         auth.store().delete_devices(user_id).await?;
