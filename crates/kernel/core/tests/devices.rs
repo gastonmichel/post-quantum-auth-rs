@@ -1411,9 +1411,9 @@ fn plt_2_ses_10_a_used_or_expired_link_in_the_wrong_browser_records_no_event() {
     let user = world.user(1);
     let mut browser = Browser::default();
     sign_in(&world, &mut browser, user).unwrap();
-    let (used, token) = confirmation_link(&world);
-    confirm(&world, &mut browser, used, &token).unwrap();
-    let error = confirm(&world, &mut Browser::default(), used, &token).unwrap_err();
+    let (spent, token) = confirmation_link(&world);
+    confirm(&world, &mut browser, spent, &token).unwrap();
+    let error = confirm(&world, &mut Browser::default(), spent, &token).unwrap_err();
     assert_eq!(error.code(), ErrorCode::WrongBrowser);
     let mut late = Browser::default();
     sign_in(&world, &mut late, world.user(2)).unwrap();

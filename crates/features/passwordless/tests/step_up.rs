@@ -779,10 +779,10 @@ fn plt_2_ses_5_a_used_or_expired_step_up_link_in_a_different_session_records_no_
     let events = sink.clone();
     let world = World::with(|config| config, |builder| builder.event_sink(events));
     let (user, mut browser) = signed_in(&world);
-    let used = link(&world, &mut browser);
-    assert_eq!(finish(&world, &mut browser, &used).status(), 200);
+    let spent = link(&world, &mut browser);
+    assert_eq!(finish(&world, &mut browser, &spent).status(), 200);
     let mut other = old_session(&world, user, 8);
-    assert_eq!(problem(&finish(&world, &mut other, &used)).0, 403);
+    assert_eq!(problem(&finish(&world, &mut other, &spent)).0, 403);
     let expired = link(&world, &mut browser);
     world.ports.clock.advance(Duration::from_secs(10 * MINUTE));
     let mut late = old_session(&world, user, 9);
