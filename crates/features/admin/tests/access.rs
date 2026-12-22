@@ -443,3 +443,49 @@ fn adm_1_each_route_declares_the_errors_of_the_access() {
         assert!(text.contains("ReauthenticationRequired"), "{path}: {text}");
     }
 }
+
+#[test]
+fn pky_10_tfa_8_a_session_with_only_a_user_verified_passkey_uses_each_admin_route() {
+    each_route(
+        |_| {},
+        |world, route| {
+            let user = world.administrator(1, &["admin"]).user;
+            let answer = send(world, &world.session(user, Proof::Passkey), route);
+            assert_eq!(answer.status, route.status, "{}: {answer:?}", name(route));
+        },
+    );
+}
+
+/// A passkey without user verification is one factor. With an email code, the session has
+/// assurance 2, but the strict rule does not accept the mailbox (TFA-8).
+#[test]
+fn pky_10_tfa_8_a_passkey_without_user_verification_alone_or_with_an_email_code_is_refused() {
+    each_route(
+        |_| {},
+        |world, route| {
+            let user = world.administrator(1, &["admin"]).user;
+            for proof in [Proof::PasskeyNotVerified, Proof::PasskeyEmail] {
+                let answer = send(world, &world.session(user, proof), route);
+                assert_eq!(answer.code(), REAUTHENTICATE, "{}: {proof:?}", name(route));
+            }
+        },
+    );
+}
+
+#[test]
+fn pky_10_tfa_8_a_route_that_changes_state_needs_a_fresh_passkey_proof() {
+    each_route(
+        |_| {},
+        |world, route| {
+            let user = world.administrator(1, &["admin"]).user;
+            let browser = world.session(user, Proof::Passkey);
+            world.advance(OLD);
+            let answer = send(world, &browser, route);
+            if route.changes {
+                assert_eq!(answer.code(), REAUTHENTICATE, "{}", name(route));
+            } else {
+                assert_eq!(answer.status, 200, "{}", name(route));
+            }
+        },
+    );
+}

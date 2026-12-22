@@ -583,9 +583,9 @@ async fn after_first_factor(
         methods.retain(|kind| *kind != FactorKind::EmailCode);
     }
     // PKY-10: a passkey with user verification is two factors. Thus no gate asks for a second
-    // factor. The strict rule accepts only a TOTP code or a recovery code.
+    // factor. It does not use the mailbox, thus the strict rule also accepts it (TFA-8).
     let verified = user_verified(attempt);
-    if verified && rule != SecondFactorRule::NecessaryNotMailbox {
+    if verified {
         methods.clear();
     }
     let pending = Pending {
@@ -636,7 +636,7 @@ pub(crate) async fn end_sign_in(
     now: Timestamp,
 ) -> Result<SignInOutcome, AuthError> {
     let satisfied = methods_satisfy(rule, &methods)
-        || (pending.user_verified && rule == SecondFactorRule::Necessary)
+        || pending.user_verified
         || (has_accepted_factor(cx, user.id, rule, &methods).await?
             && skips_second_factor(cx, user.id).await?);
     if !satisfied {

@@ -23,7 +23,7 @@ use crate::feature::RawInput;
 use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, internal, new_id, new_token, now};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
-use crate::required_factor::{has_accepted_factor, methods_satisfy};
+use crate::required_factor::{has_accepted_factor, methods_satisfy, verified_passkey};
 use crate::route::Requirement;
 use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
@@ -285,8 +285,12 @@ pub async fn copy_session(
     let auth = cx.auth();
     check_account(cx, source.user_id).await?;
     let rule = second_factor_rule(cx, source.user_id).await?;
-    // PKY-10: a passkey with user verification gives assurance 2 with one method.
-    let verified = rule == SecondFactorRule::Necessary && source.assurance >= 2;
+    // PKY-10: a passkey with user verification gives assurance 2 with one method. The strict
+    // rule accepts it, but not an email code (TFA-8).
+    let verified = match rule {
+        SecondFactorRule::NecessaryNotMailbox => verified_passkey(source.assurance, methods),
+        _ => source.assurance >= 2,
+    };
     if !verified
         && !methods_satisfy(rule, methods)
         && !has_accepted_factor(cx, source.user_id, rule, methods).await?
