@@ -1,0 +1,496 @@
+//! The cases of `PasskeyStore` (PKY-2, PKY-4, STO-11).
+
+use std::collections::BTreeSet;
+
+use pqauth_core::store::StoreError;
+use pqauth_core::user::{TableRows, UserStore as _};
+use pqauth_passkeys::store::{
+    MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey,
+};
+use pqauth_types::{PasskeyId, UserId};
+
+use super::ConformanceStore;
+use super::fixtures::{at, given_user, user_id};
+use super::join::join_all;
+
+/// The name of each case that uses the passkeys feature (PKY-4, STO-2).
+pub const PASSKEYS_CASES: &[&str] = &[
+    "pky_4_create_passkey_then_find_and_list_give_the_same_passkey",
+    "sto_18_a_passkey_with_null_columns_reads_back_with_none",
+    "sto_13_a_counter_of_32_bits_reads_back_exactly",
+    "pky_4_a_credential_that_exists_gives_its_own_result_and_writes_nothing",
+    "pky_4_concurrent_creations_of_one_credential_write_one_passkey",
+    "sto_3_a_passkey_that_breaks_a_constraint_writes_nothing",
+    "sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user",
+    "pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first",
+    "pky_4_rename_passkey_changes_only_a_passkey_of_the_user",
+    "pky_4_delete_passkey_deletes_a_passkey_of_the_user_and_its_transports",
+    "pky_4_a_counter_that_goes_forward_is_stored",
+    "pky_4_two_counters_at_zero_are_accepted",
+    "pky_4_a_counter_that_goes_back_is_not_stored",
+    "pky_4_concurrent_uses_with_one_counter_give_one_acceptance",
+    "pky_4_record_passkey_use_of_an_unknown_passkey_gives_not_found",
+    "sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user",
+    "sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports",
+    "sto_19_count_purge_counts_the_passkeys_and_their_transports",
+];
+
+fn passkey_id(n: u8) -> PasskeyId {
+    PasskeyId::new(at(0), [n; 10]).unwrap()
+}
+
+/// The passkey `n` of `user`, registered at `at(n)`, with each column and two transports.
+fn passkey(n: u8, user: UserId) -> StoredPasskey {
+    StoredPasskey {
+        id: passkey_id(n),
+        user_id: user,
+        credential_id: vec![n; 32],
+        public_key: vec![n; 1952],
+        algorithm: -49,
+        sign_count: 7,
+        user_verified_at_registration: true,
+        backup_eligible: true,
+        backed_up: false,
+        aaguid: [n; 16],
+        name: format!("Passkey {n} é"),
+        transports: BTreeSet::from(["internal".to_owned(), "x-new-transport".to_owned()]),
+        created_at: at(i64::from(n)),
+        last_used_at: Some(at(100)),
+    }
+}
+
+/// Writes `passkey`.
+async fn given_passkey<S: PasskeyStore>(store: &S, passkey: &StoredPasskey) {
+    assert_eq!(
+        store.create_passkey(passkey).await,
+        Ok(PasskeyCreated::Created)
+    );
+}
+
+/// PKY-4, STO-15: the find and the list give the passkey that the caller wrote, with each
+/// column and its transports.
+pub async fn pky_4_create_passkey_then_find_and_list_give_the_same_passkey<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let found = store.find_passkey(&written.credential_id).await;
+    assert_eq!(found, Ok(Some(written.clone())));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written]));
+    assert_eq!(store.find_passkey(&[9; 32]).await, Ok(None));
+}
+
+/// STO-18: a passkey with no transports, no last use and the flags at zero reads back with
+/// `None` and with no transports.
+pub async fn sto_18_a_passkey_with_null_columns_reads_back_with_none<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = StoredPasskey {
+        user_verified_at_registration: false,
+        backup_eligible: false,
+        transports: BTreeSet::new(),
+        last_used_at: None,
+        sign_count: 0,
+        ..passkey(1, ada.id)
+    };
+    given_passkey(store, &written).await;
+    let found = store.find_passkey(&written.credential_id).await;
+    assert_eq!(found, Ok(Some(written.clone())));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written]));
+}
+
+/// STO-13: a signature counter has 32 bits. The largest counter reads back with no change.
+pub async fn sto_13_a_counter_of_32_bits_reads_back_exactly<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = StoredPasskey {
+        sign_count: u32::MAX - 1,
+        ..passkey(1, ada.id)
+    };
+    given_passkey(store, &written).await;
+    let used = store
+        .record_passkey_use(written.id, u32::MAX, true, at(200))
+        .await;
+    assert_eq!(used, Ok(PasskeyUse::Accepted));
+    let found = store.find_passkey(&written.credential_id).await.unwrap();
+    assert_eq!(found.map(|found| found.sign_count), Some(u32::MAX));
+}
+
+/// PKY-4: a credential identifier is unique in the table. A second passkey with the same
+/// credential gets its own result, also for a different user, and the store writes nothing.
+pub async fn pky_4_a_credential_that_exists_gives_its_own_result_and_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    for user in [ada.id, bob.id] {
+        let second = StoredPasskey {
+            credential_id: first.credential_id.clone(),
+            ..passkey(2, user)
+        };
+        let created = store.create_passkey(&second).await;
+        assert_eq!(created, Ok(PasskeyCreated::CredentialTaken));
+    }
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
+    assert_eq!(store.list_passkeys(bob.id).await, Ok(Vec::new()));
+    // The identifier of the refused passkey is free, thus the store wrote no row.
+    given_passkey(store, &passkey(2, bob.id)).await;
+}
+
+/// PKY-4, STO-3: of creations of one credential at the same time, one writes the passkey.
+pub async fn pky_4_concurrent_creations_of_one_credential_write_one_passkey<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let passkeys: Vec<StoredPasskey> = (1..=6)
+        .map(|n| StoredPasskey {
+            credential_id: vec![1; 32],
+            ..passkey(n, ada.id)
+        })
+        .collect();
+    let calls = passkeys.iter().map(|passkey| store.create_passkey(passkey));
+    let results = join_all(calls.collect()).await;
+    let created = results
+        .iter()
+        .filter(|r| **r == Ok(PasskeyCreated::Created));
+    assert_eq!(created.count(), 1, "{results:?}");
+    let taken = results
+        .iter()
+        .filter(|r| **r == Ok(PasskeyCreated::CredentialTaken));
+    assert_eq!(taken.count(), 5, "{results:?}");
+    assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 1);
+}
+
+/// STO-3: a passkey with a duplicate identifier, or with a value that does not fit its
+/// column, gives a constraint error. The store writes no row of the batch, also no transport.
+pub async fn sto_3_a_passkey_that_breaks_a_constraint_writes_nothing<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    let duplicate = StoredPasskey {
+        id: first.id,
+        ..passkey(2, ada.id)
+    };
+    let mut long_transport = passkey(3, ada.id);
+    long_transport
+        .transports
+        .insert("t".repeat(MAX_TRANSPORT_CHARS + 1));
+    let refused = [
+        duplicate,
+        StoredPasskey {
+            name: "n".repeat(MAX_NAME_CHARS + 1),
+            ..passkey(4, ada.id)
+        },
+        StoredPasskey {
+            algorithm: -257,
+            ..passkey(5, ada.id)
+        },
+        StoredPasskey {
+            credential_id: vec![6; 15],
+            ..passkey(6, ada.id)
+        },
+        long_transport,
+    ];
+    for passkey in &refused {
+        let created = store.create_passkey(passkey).await;
+        assert_eq!(created, Err(StoreError::Constraint), "{passkey:?}");
+    }
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
+    // The credential of the passkey with the long transport is free.
+    given_passkey(store, &passkey(3, ada.id)).await;
+}
+
+/// STO-19: a deleted user and an unknown user get no passkey.
+pub async fn sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let of_deleted = store.create_passkey(&passkey(1, ada.id)).await;
+    assert_eq!(of_deleted, Err(StoreError::Deleted));
+    let of_unknown = store.create_passkey(&passkey(2, user_id(9))).await;
+    assert_eq!(of_unknown, Err(StoreError::Deleted));
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(Vec::new()));
+}
+
+/// PKY-4, STO-15: the list has only the passkeys of the user. The first registered passkey is
+/// first.
+pub async fn pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let later = passkey(3, ada.id);
+    let first = StoredPasskey {
+        transports: BTreeSet::new(),
+        ..passkey(1, ada.id)
+    };
+    given_passkey(store, &later).await;
+    given_passkey(store, &passkey(2, bob.id)).await;
+    given_passkey(store, &first).await;
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first, later]));
+    assert_eq!(store.list_passkeys(user_id(9)).await, Ok(Vec::new()));
+}
+
+/// PKY-4: the user changes the name of its own passkey. A passkey of a different user stays,
+/// and a name that does not fit the column is a constraint error.
+pub async fn pky_4_rename_passkey_changes_only_a_passkey_of_the_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let renamed = store.rename_passkey(ada.id, written.id, "Phone ü").await;
+    assert_eq!(renamed, Ok(true));
+    let of_bob = store.rename_passkey(bob.id, written.id, "Bob").await;
+    assert_eq!(of_bob, Ok(false));
+    let unknown = store.rename_passkey(ada.id, passkey_id(9), "None").await;
+    assert_eq!(unknown, Ok(false));
+    let long = "n".repeat(MAX_NAME_CHARS + 1);
+    let refused = store.rename_passkey(ada.id, written.id, &long).await;
+    assert_eq!(refused, Err(StoreError::Constraint));
+    let refused = store.rename_passkey(ada.id, written.id, "").await;
+    assert_eq!(refused, Err(StoreError::Constraint));
+    let expected = StoredPasskey {
+        name: "Phone ü".to_owned(),
+        ..written
+    };
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![expected]));
+}
+
+/// PKY-4, STO-14: the delete removes a passkey of the user and its transports, one time. A
+/// passkey of a different user stays.
+pub async fn pky_4_delete_passkey_deletes_a_passkey_of_the_user_and_its_transports<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    assert_eq!(store.delete_passkey(bob.id, written.id).await, Ok(false));
+    assert_eq!(store.delete_passkey(ada.id, written.id).await, Ok(true));
+    assert_eq!(store.delete_passkey(ada.id, written.id).await, Ok(false));
+    assert_eq!(store.find_passkey(&written.credential_id).await, Ok(None));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(Vec::new()));
+    // The identifier, the credential and the transport rows are free.
+    given_passkey(store, &written).await;
+}
+
+/// PKY-4: a counter that goes forward is stored with the backed-up flag and the time of the use.
+pub async fn pky_4_a_counter_that_goes_forward_is_stored<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let used = store.record_passkey_use(written.id, 8, true, at(200)).await;
+    assert_eq!(used, Ok(PasskeyUse::Accepted));
+    let expected = StoredPasskey {
+        sign_count: 8,
+        backed_up: true,
+        last_used_at: Some(at(200)),
+        ..written
+    };
+    let found = store.find_passkey(&expected.credential_id).await;
+    assert_eq!(found, Ok(Some(expected)));
+}
+
+/// PKY-4: a passkey with no counter keeps the counter at zero. Each use is accepted.
+pub async fn pky_4_two_counters_at_zero_are_accepted<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = StoredPasskey {
+        sign_count: 0,
+        ..passkey(1, ada.id)
+    };
+    given_passkey(store, &written).await;
+    for (seconds, backed_up) in [(200, true), (300, false)] {
+        let used = store
+            .record_passkey_use(written.id, 0, backed_up, at(seconds))
+            .await;
+        assert_eq!(used, Ok(PasskeyUse::Accepted));
+        let expected = StoredPasskey {
+            backed_up,
+            last_used_at: Some(at(seconds)),
+            ..written.clone()
+        };
+        let found = store.find_passkey(&written.credential_id).await;
+        assert_eq!(found, Ok(Some(expected)));
+    }
+}
+
+/// PKY-4: a counter that stays or goes back can show a clone. The store changes nothing.
+pub async fn pky_4_a_counter_that_goes_back_is_not_stored<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    for count in [7, 6, 0] {
+        let used = store.record_passkey_use(written.id, count, true, at(200));
+        assert_eq!(used.await, Ok(PasskeyUse::PossibleClone), "{count}");
+    }
+    let found = store.find_passkey(&written.credential_id).await;
+    assert_eq!(found, Ok(Some(written)));
+}
+
+/// PKY-4, STO-3: of uses with the same counter at the same time, the store accepts one.
+pub async fn pky_4_concurrent_uses_with_one_counter_give_one_acceptance<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    let calls = (0..6).map(|n| store.record_passkey_use(written.id, 8, true, at(200 + n)));
+    let results = join_all(calls.collect()).await;
+    let accepted = results.iter().filter(|r| **r == Ok(PasskeyUse::Accepted));
+    assert_eq!(accepted.count(), 1, "{results:?}");
+    let clones = results
+        .iter()
+        .filter(|r| **r == Ok(PasskeyUse::PossibleClone));
+    assert_eq!(clones.count(), 5, "{results:?}");
+    let found = store.find_passkey(&written.credential_id).await.unwrap();
+    assert_eq!(found.map(|found| found.sign_count), Some(8));
+}
+
+/// PKY-4: a use of a passkey that does not exist gives its own result.
+pub async fn pky_4_record_passkey_use_of_an_unknown_passkey_gives_not_found<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let used = store.record_passkey_use(passkey_id(9), 1, false, at(200));
+    assert_eq!(used.await, Ok(PasskeyUse::NotFound));
+}
+
+/// STO-19: the passkey of a deleted user does not operate. A restore brings it back with no
+/// change.
+pub async fn sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = passkey(1, ada.id);
+    given_passkey(store, &written).await;
+    assert_eq!(store.delete_user(ada.id, at(5)).await, Ok(true));
+
+    assert_eq!(store.find_passkey(&written.credential_id).await, Ok(None));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(Vec::new()));
+    let renamed = store.rename_passkey(ada.id, written.id, "New").await;
+    assert_eq!(renamed, Ok(false));
+    let used = store.record_passkey_use(written.id, 8, true, at(6)).await;
+    assert_eq!(used, Ok(PasskeyUse::NotFound));
+    assert_eq!(store.delete_passkey(ada.id, written.id).await, Ok(false));
+    // The credential is still taken.
+    let again = StoredPasskey {
+        credential_id: written.credential_id.clone(),
+        ..passkey(2, user_id(2))
+    };
+    given_user(store, 2).await;
+    let created = store.create_passkey(&again).await;
+    assert_eq!(created, Ok(PasskeyCreated::CredentialTaken));
+
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written]));
+}
+
+/// STO-14: the purge of the user deletes its passkeys and their transports. The passkey of a
+/// different user stays.
+pub async fn sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let of_ada = passkey(1, ada.id);
+    let of_bob = passkey(2, bob.id);
+    given_passkey(store, &of_ada).await;
+    given_passkey(store, &of_bob).await;
+    case.delete_principal(ada.id.into()).await;
+    assert_eq!(store.find_passkey(&of_ada.credential_id).await, Ok(None));
+    assert_eq!(store.list_passkeys(bob.id).await, Ok(vec![of_bob]));
+    // The identifier, the credential and the transport rows are free.
+    let carol = given_user(store, 3).await;
+    given_passkey(store, &passkey(1, carol.id)).await;
+}
+
+/// STO-19: the plan of a purge counts the passkeys of the user and their transports.
+pub async fn sto_19_count_purge_counts_the_passkeys_and_their_transports<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    given_passkey(store, &passkey(1, ada.id)).await;
+    let no_transport = StoredPasskey {
+        transports: BTreeSet::new(),
+        ..passkey(2, ada.id)
+    };
+    given_passkey(store, &no_transport).await;
+    given_passkey(store, &passkey(3, bob.id)).await;
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let plan = store.count_purge(ada.id).await.unwrap().unwrap();
+    for (table, rows) in [("pqauth_passkeys", 2), ("pqauth_passkey_transports", 2)] {
+        assert!(plan.contains(&TableRows { table, rows }), "{plan:?}");
+    }
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds a user that is not deleted (PKY-4, STO-19, STO-20). The batch of create_passkey runs\n-- it first. SQLite has one writer, and the batch takes the write lock at its start. Thus a\n-- deletion of the user at the same time runs before or after the full batch.\n-- Parameters: ? the user.\nSELECT 1 AS \"user!: i64\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "user!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ac66a8fc013ef46f5694ec7d115f45f3590fd20022226dbdc17e93bc841ff20e"
+}

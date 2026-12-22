@@ -1,0 +1,222 @@
+//! `PasskeyStore` on Postgres (PKY-4, STO-3, STO-11, STO-15).
+
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::store::StoreError;
+use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey};
+use pqauth_types::{PasskeyId, Timestamp, UserId};
+use sqlx::types::Uuid;
+use time::OffsetDateTime;
+
+use crate::convert::{id, optional_time, optional_timestamp, time, timestamp, uuid};
+use crate::error::store_error;
+use crate::store::PgStore;
+
+/// The columns of the find statement and of the list statement. Each row has one transport.
+struct Row {
+    id: Uuid,
+    user_id: Uuid,
+    credential_id: Vec<u8>,
+    public_key: Vec<u8>,
+    algorithm: i16,
+    sign_count: i64,
+    user_verified_at_registration: bool,
+    backup_eligible: bool,
+    backed_up: bool,
+    aaguid: Vec<u8>,
+    name: String,
+    created_at: OffsetDateTime,
+    last_used_at: Option<OffsetDateTime>,
+    transport: Option<String>,
+}
+
+/// Gives each passkey of `rows` with its transports. The rows of one passkey are together.
+fn passkeys(rows: Vec<Row>) -> Result<Vec<StoredPasskey>, StoreError> {
+    let mut passkeys: Vec<StoredPasskey> = Vec::new();
+    for mut row in rows {
+        let passkey: PasskeyId = id(row.id)?;
+        let transport = row.transport.take();
+        match passkeys.last_mut() {
+            Some(last) if last.id == passkey => last.transports.extend(transport),
+            _ => passkeys.push(StoredPasskey {
+                id: passkey,
+                user_id: id(row.user_id)?,
+                credential_id: row.credential_id,
+                public_key: row.public_key,
+                algorithm: i32::from(row.algorithm),
+                sign_count: u32::try_from(row.sign_count).map_err(|_| StoreError::InvalidRow)?,
+                user_verified_at_registration: row.user_verified_at_registration,
+                backup_eligible: row.backup_eligible,
+                backed_up: row.backed_up,
+                aaguid: row.aaguid.try_into().map_err(|_| StoreError::InvalidRow)?,
+                name: row.name,
+                transports: transport.into_iter().collect(),
+                created_at: timestamp(row.created_at)?,
+                last_used_at: optional_timestamp(row.last_used_at)?,
+            }),
+        }
+    }
+    Ok(passkeys)
+}
+
+impl PasskeyStore for PgStore {
+    fn create_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
+        Box::pin(async move {
+            // One batch: the lock of the user, the passkey, then its transports (PKY-4, STO-3).
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let locked =
+                sqlx::query_file_scalar!("sql/passkeys/user_lock.sql", uuid(passkey.user_id)?)
+                    .fetch_optional(&mut *transaction)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            if locked.is_none() {
+                return Err(StoreError::Deleted);
+            }
+            // A value outside i16 is also outside the CHECK of the column (STO-13).
+            let algorithm = i16::try_from(passkey.algorithm).map_err(|_| StoreError::Constraint)?;
+            let result = sqlx::query_file!(
+                "sql/passkeys/passkey_create.sql",
+                uuid(passkey.id)?,
+                uuid(passkey.user_id)?,
+                passkey.credential_id,
+                passkey.public_key,
+                algorithm,
+                i64::from(passkey.sign_count),
+                passkey.user_verified_at_registration,
+                passkey.backup_eligible,
+                passkey.backed_up,
+                passkey.aaguid.as_slice(),
+                passkey.name,
+                time(passkey.created_at)?,
+                optional_time(passkey.last_used_at)?,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if result.rows_affected() != 1 {
+                return Ok(PasskeyCreated::CredentialTaken);
+            }
+            let transports: Vec<String> = passkey.transports.iter().cloned().collect();
+            sqlx::query_file!(
+                "sql/passkeys/passkey_transports_create.sql",
+                uuid(passkey.id)?,
+                &transports,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(PasskeyCreated::Created)
+        })
+    }
+
+    fn find_passkey<'a>(
+        &'a self,
+        credential_id: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<StoredPasskey>, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query_file_as!(Row, "sql/passkeys/passkey_find.sql", credential_id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            Ok(passkeys(rows)?.pop())
+        })
+    }
+
+    fn list_passkeys(&self, user: UserId) -> BoxFuture<'_, Result<Vec<StoredPasskey>, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query_file_as!(Row, "sql/passkeys/passkeys_list.sql", uuid(user)?)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            passkeys(rows)
+        })
+    }
+
+    fn rename_passkey<'a>(
+        &'a self,
+        user: UserId,
+        id: PasskeyId,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result = sqlx::query_file!(
+                "sql/passkeys/passkey_rename.sql",
+                name,
+                uuid(id)?,
+                uuid(user)?
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn delete_passkey(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let result =
+                sqlx::query_file!("sql/passkeys/passkey_delete.sql", uuid(id)?, uuid(user)?)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn record_passkey_use(
+        &self,
+        id: PasskeyId,
+        sign_count: u32,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>> {
+        Box::pin(async move {
+            // One batch: the lock of the passkey, then the conditional write (PKY-4, STO-3).
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let locked = sqlx::query_file_scalar!("sql/passkeys/passkey_use_lock.sql", uuid(id)?)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(|e| store_error(&e))?;
+            if locked.is_none() {
+                return Ok(PasskeyUse::NotFound);
+            }
+            let result = sqlx::query_file!(
+                "sql/passkeys/passkey_use_record.sql",
+                i64::from(sign_count),
+                backed_up,
+                time(now)?,
+                uuid(id)?,
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if result.rows_affected() != 1 {
+                return Ok(PasskeyUse::PossibleClone);
+            }
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(PasskeyUse::Accepted)
+        })
+    }
+}
+
+/// Counts the passkeys of the deleted user `user` and their transports (STO-19).
+pub(crate) async fn count_purge(store: &PgStore, user: UserId) -> Result<(i64, i64), StoreError> {
+    let user = uuid(user)?;
+    let passkeys = sqlx::query_file_scalar!("sql/passkeys/passkeys_count_purge.sql", user)
+        .fetch_one(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let transports =
+        sqlx::query_file_scalar!("sql/passkeys/passkey_transports_count_purge.sql", user)
+            .fetch_one(&store.pool)
+            .await
+            .map_err(|e| store_error(&e))?;
+    Ok((passkeys, transports))
+}

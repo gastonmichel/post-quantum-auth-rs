@@ -372,6 +372,7 @@ impl MemoryStore {
             invitations,
             session_organizations,
             oauth_provider,
+            passkeys,
         } = &*state;
         let mut out = Builder::default();
         out.table("principals", principals);
@@ -408,6 +409,7 @@ impl MemoryStore {
         out.table("invitations", invitations);
         out.table("session_organizations", session_organizations);
         oauth_provider.snapshot(&mut out);
+        out.table("passkeys", passkeys);
         out.0
     }
 }

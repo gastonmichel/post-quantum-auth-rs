@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Records a use of a passkey, only if the server accepts its signature counter (PKY-4). The\n-- server accepts a counter that goes forward, and two counters at zero. The comparison and\n-- the write are one statement. Thus of two uses with the same counter, one changes the row.\n-- Parameters: ? the counter, ? the backed-up flag, ? the time of the use, ? the passkey,\n-- ? the counter, ? the counter.\nUPDATE pqauth_passkeys SET sign_count = ?, backed_up = ?, last_used_at = ?\nWHERE id = ? AND (sign_count < ? OR (sign_count = 0 AND ? = 0))\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "e79c7ef78e3a6bdb09858f28d7b5dd82b34357d2cf423614ea094ffb2566a36b"
+}

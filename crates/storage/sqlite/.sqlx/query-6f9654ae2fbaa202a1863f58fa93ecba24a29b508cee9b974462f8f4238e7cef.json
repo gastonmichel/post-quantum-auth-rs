@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes one transport of a passkey (STO-11). The batch writes the passkey row first.\n-- Parameters: ? the passkey, ? the transport.\nINSERT INTO pqauth_passkey_transports (passkey_id, transport) VALUES (?, ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6f9654ae2fbaa202a1863f58fa93ecba24a29b508cee9b974462f8f4238e7cef"
+}

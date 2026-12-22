@@ -198,6 +198,8 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
             ]
             .contains(&rows.table)
         })
+        // The case of the passkeys shows the counts of their tables (STO-2, PKY-4).
+        .filter(|rows| !["pqauth_passkeys", "pqauth_passkey_transports"].contains(&rows.table))
         .collect();
     assert!(plan == expected || plan == with_two_factor, "{plan:?}");
     assert_eq!(store.count_purge(bob.id).await, Ok(None));

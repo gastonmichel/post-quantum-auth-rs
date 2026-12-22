@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes a passkey of a user that is not deleted (PKY-4, STO-19, STO-20). The transports go\n-- with it (STO-14).\n-- Parameters: $1 the passkey, $2 the user.\nDELETE FROM pqauth_passkeys\nWHERE id = $1 AND user_id = $2\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkeys.user_id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "da349d7049d2cfdceda3d6c51d3763a3a5893373932eb35a3e45ab57efcfc884"
+}

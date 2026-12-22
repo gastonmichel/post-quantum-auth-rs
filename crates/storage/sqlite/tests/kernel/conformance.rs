@@ -615,3 +615,25 @@ pqauth_testkit::api_keys_conformance! { harness;
     #[test] fn aky_3_deleting_the_creator_keeps_the_key_of_a_different_owner;
     #[test] fn sto_19_count_purge_counts_the_api_keys_and_their_scopes;
 }
+
+#[cfg(feature = "passkeys")]
+pqauth_testkit::passkeys_conformance! { harness;
+    #[test] fn pky_4_create_passkey_then_find_and_list_give_the_same_passkey;
+    #[test] fn sto_18_a_passkey_with_null_columns_reads_back_with_none;
+    #[test] fn sto_13_a_counter_of_32_bits_reads_back_exactly;
+    #[test] fn pky_4_a_credential_that_exists_gives_its_own_result_and_writes_nothing;
+    #[test] fn pky_4_concurrent_creations_of_one_credential_write_one_passkey;
+    #[test] fn sto_3_a_passkey_that_breaks_a_constraint_writes_nothing;
+    #[test] fn sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user;
+    #[test] fn pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first;
+    #[test] fn pky_4_rename_passkey_changes_only_a_passkey_of_the_user;
+    #[test] fn pky_4_delete_passkey_deletes_a_passkey_of_the_user_and_its_transports;
+    #[test] fn pky_4_a_counter_that_goes_forward_is_stored;
+    #[test] fn pky_4_two_counters_at_zero_are_accepted;
+    #[test] fn pky_4_a_counter_that_goes_back_is_not_stored;
+    #[test] fn pky_4_concurrent_uses_with_one_counter_give_one_acceptance;
+    #[test] fn pky_4_record_passkey_use_of_an_unknown_passkey_gives_not_found;
+    #[test] fn sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user;
+    #[test] fn sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports;
+    #[test] fn sto_19_count_purge_counts_the_passkeys_and_their_transports;
+}
