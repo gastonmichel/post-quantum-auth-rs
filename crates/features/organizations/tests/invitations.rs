@@ -511,6 +511,7 @@ fn sto_3_org_3_a_replaced_invitation_that_is_not_readable_does_not_stop_the_step
     let first = team.invited(&team.owner, &["admin"]);
     team.world.corrupt_rows();
     let mut seen = team.world.events.events().len();
+    let sent = team.messages().len();
     let answer = team.invite(&team.owner, "user4@example.com", &["member"]);
     assert_eq!(answer.status, 500, "{answer:?}");
     assert_eq!(team.status(&first.id), "canceled");
@@ -528,7 +529,10 @@ fn sto_3_org_3_a_replaced_invitation_that_is_not_readable_does_not_stop_the_step
         invitation_id: second,
     };
     assert_eq!(kinds, [EventKind::InvitationCreated(created)]);
-    let message = team.messages().pop().unwrap();
+    let mut messages = team.messages();
+    assert_eq!(messages.len(), sent + 1);
+    let message = messages.pop().unwrap();
+    assert_eq!(message.to.as_str().to_lowercase(), "user4@example.com");
     let second = Invited {
         id: second.to_string(),
         token: link_token(&message),
