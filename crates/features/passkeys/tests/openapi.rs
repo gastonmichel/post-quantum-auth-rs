@@ -1,5 +1,10 @@
-//! The OpenAPI document of a server with the passkeys (PKY-9, API-10).
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+//! The `OpenAPI` document of a server with the passkeys (PKY-9, API-10).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 mod world;
 
