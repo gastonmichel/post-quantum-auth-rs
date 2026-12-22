@@ -69,8 +69,8 @@ let ac = AccessControl::builder()
 </article>
 
 <article class="decision" id="ACC-2">
-  <header><span class="id">ACC-2</span><span class="chip later">Milestone 3</span><h3>Layers that protect the routes of the application with pqauth roles and permissions</h3></header>
-  <p>You asked for this record on 2026-12-09. In milestone 1, the adapters give extractors for the session (<a href="../08-adapters.html#ADP-3">ADP-3</a>), and the application calls the access engine itself. In milestone 3, the application can put a layer or an extractor on its own routes, and that layer does the check.</p>
+  <header><span class="id">ACC-2</span><span class="chip later">Milestone 2</span><h3>Layers that protect the routes of the application with pqauth roles and permissions</h3></header>
+  <p>You asked for this record on 2026-12-09. On 2026-12-22 you moved it from milestone 3 to milestone 2 (<a href="../10-roadmap.html#RM-4">RM-4</a>). In milestone 1, the adapters give extractors for the session (<a href="../08-adapters.html#ADP-3">ADP-3</a>), and the application calls the access engine itself. In milestone 2, the application can put a layer or an extractor on its own routes, and that layer does the check.</p>
 <pre><code>// a sketch, not a decided API
 Router::new()
     .route("/projects/{id}", delete(delete_project))
