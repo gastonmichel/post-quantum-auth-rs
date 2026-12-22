@@ -1,0 +1,170 @@
+//! `POST /v1/sign-in/email/complete`: a wrong answer to an open challenge records
+//! `challenge_failed`. A request that is not an answer to an open challenge records no
+//! event (PLT-2, QA-7).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use std::sync::atomic::Ordering;
+
+use pqauth_core::Auth;
+use pqauth_core::events::{AuditEvent, EventKind, Outcome};
+use pqauth_core::limits::{Limit, RateLimits};
+use pqauth_core::session::AuthMethod;
+use pqauth_http::{AuthService, ClientAddressSource};
+use pqauth_passwordless::{Passwordless, PasswordlessConfig};
+use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures};
+use pqauth_types::{ChallengeId, UserId};
+use world::held::{Gate, Held};
+use world::{Browser, World, json, problem};
+
+/// A world with an event sink. `same_device` is `false`, thus the code is available.
+fn listening(allow_sign_up: bool) -> (World, MemoryEventSink) {
+    let sink = MemoryEventSink::new();
+    let events = sink.clone();
+    let world = World::with(
+        |mut config| {
+            config.same_device = false;
+            config.allow_sign_up = allow_sign_up;
+            config
+        },
+        |builder| builder.event_sink(events),
+    );
+    (world, sink)
+}
+
+/// A world with an event sink, whose kernel store has the controls of `gate`.
+fn held(gate: &Gate) -> (World, MemoryEventSink) {
+    let ports = TestPorts::new();
+    let sink = MemoryEventSink::new();
+    let mut config = PasswordlessConfig::default();
+    config.same_device = false;
+    let feature = Passwordless::new(config, ports.store.clone());
+    let minute = core::time::Duration::from_mins(1);
+    let auth = Auth::builder_unchecked()
+        .base_url(fixtures::BASE_URL)
+        .unwrap()
+        .store(Held {
+            inner: ports.store.clone(),
+            gate: gate.clone(),
+        })
+        .keyring(fixtures::keyring())
+        .runtime(ports.runtime())
+        .entropy(ports.entropy())
+        .mailer(ports.outbox.clone())
+        .key_value(MemoryKeyValue::new(std::sync::Arc::new(
+            ports.clock.clone(),
+        )))
+        .rate_limits(RateLimits {
+            identifier: Limit::new(1000, minute),
+            recipient: Limit::new(1000, minute),
+            ..RateLimits::default()
+        })
+        .event_sink(sink.clone())
+        .feature(feature)
+        .build()
+        .unwrap();
+    let service = AuthService::builder(auth.clone())
+        .client_address(ClientAddressSource::Socket)
+        .build()
+        .unwrap();
+    let world = World {
+        ports,
+        auth,
+        service,
+    };
+    (world, sink)
+}
+
+/// Asks for a sign-in for `email` in `browser`, and gives the challenge identifier.
+fn ask(world: &World, browser: &mut Browser, email: &str) -> String {
+    let response = browser.ask(world, email);
+    assert_eq!(response.status(), 202);
+    json(&response)["challenge_id"].as_str().unwrap().to_owned()
+}
+
+/// Gives the `challenge_failed` events of `sink`.
+fn failed(sink: &MemoryEventSink) -> Vec<AuditEvent> {
+    sink.events()
+        .into_iter()
+        .filter(|event| matches!(event.kind, EventKind::ChallengeFailed(_)))
+        .collect()
+}
+
+/// Makes sure that `events` is one `challenge_failed` event for `challenge`, with
+/// `method` and `subject`.
+fn assert_one(events: &[AuditEvent], challenge: &str, method: AuthMethod, subject: Option<UserId>) {
+    let challenge: ChallengeId = challenge.parse().unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event.kind, EventKind::ChallengeFailed(challenge));
+    assert_eq!(event.outcome, Outcome::Failure);
+    assert_eq!(event.method, Some(method));
+    assert_eq!(event.subject, subject.map(Into::into));
+}
+
+/// Gives a six-digit code that is not `code`.
+fn wrong(code: &str) -> String {
+    let digit = (code.as_bytes()[0] - b'0' + 1) % 10;
+    format!("{digit}{}", &code[1..])
+}
+
+#[test]
+fn plt_2_a_wrong_email_code_records_challenge_failed() {
+    let (world, sink) = listening(false);
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "user1@example.com");
+    let code = world.last_link().code;
+    let response = browser.type_code(&world, &challenge, &wrong(&code));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_one(
+        &failed(&sink),
+        &challenge,
+        AuthMethod::EmailCode,
+        Some(user),
+    );
+}
+
+#[test]
+fn plt_2_a_wrong_email_code_for_an_address_with_no_account_records_challenge_failed_with_no_subject()
+ {
+    let (world, sink) = listening(false);
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "nobody@example.com");
+    let response = browser.type_code(&world, &challenge, "123456");
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_one(&failed(&sink), &challenge, AuthMethod::EmailCode, None);
+}
+
+#[test]
+fn plt_2_a_wrong_email_code_records_challenge_failed_also_when_the_count_fails() {
+    let gate = Gate::default();
+    let (world, sink) = held(&gate);
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "user1@example.com");
+    let code = world.last_link().code;
+    gate.broken.store(true, Ordering::SeqCst);
+    let response = browser.type_code(&world, &challenge, &wrong(&code));
+    // The error of the count is the reply.
+    assert_eq!(response.status(), 500);
+    assert_eq!(gate.failures.load(Ordering::SeqCst), 1);
+    assert_one(
+        &failed(&sink),
+        &challenge,
+        AuthMethod::EmailCode,
+        Some(user),
+    );
+}
