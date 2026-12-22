@@ -321,6 +321,8 @@ async fn complete_with_link(
     check_open(&challenge, now)?;
     // PWL-2: only the browser that asked for the link completes it.
     if !binding_matches(cx, Some(&pending)) {
+        // PLT-2: the correct link in the wrong browser is a wrong answer to an open challenge.
+        record(cx, failed(&challenge, AuthMethod::EmailLink)).await;
         return Err(AuthError::new(ErrorCode::WrongBrowser));
     }
     let claimed_at = claim(cx, store, &challenge).await?;

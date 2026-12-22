@@ -168,3 +168,32 @@ fn plt_2_a_wrong_email_code_records_challenge_failed_also_when_the_count_fails()
         Some(user),
     );
 }
+
+#[test]
+fn plt_2_a_correct_link_in_the_wrong_browser_records_challenge_failed() {
+    let (world, sink) = listening(false);
+    let user = world.user(1);
+    let mut asked = Browser::default();
+    let challenge = ask(&world, &mut asked, "user1@example.com");
+    let mut other = Browser::default();
+    let response = other.open_link(&world, &world.link_token());
+    assert_eq!(problem(&response), (403, String::from("wrong_browser")));
+    assert_one(
+        &failed(&sink),
+        &challenge,
+        AuthMethod::EmailLink,
+        Some(user),
+    );
+}
+
+#[test]
+fn plt_2_a_correct_link_in_the_wrong_browser_for_an_address_with_no_account_records_challenge_failed_with_no_subject()
+ {
+    let (world, sink) = listening(true);
+    let mut asked = Browser::default();
+    let challenge = ask(&world, &mut asked, "nobody@example.com");
+    let mut other = Browser::default();
+    let response = other.open_link(&world, &world.link_token());
+    assert_eq!(problem(&response), (403, String::from("wrong_browser")));
+    assert_one(&failed(&sink), &challenge, AuthMethod::EmailLink, None);
+}
