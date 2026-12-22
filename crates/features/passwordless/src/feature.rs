@@ -92,6 +92,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::RateLimited,
                 ],
             )
+            .runs_hooks()
             .issues_session()
         },
     },
@@ -136,6 +137,7 @@ static ROUTES: [Route; 8] = [
                     ErrorCode::HookUnavailable,
                 ],
             )
+            .runs_hooks()
             .issues_session()
         },
     },

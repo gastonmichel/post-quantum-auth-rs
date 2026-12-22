@@ -176,6 +176,42 @@ mod tests {
     }
 
     #[test]
+    fn arc_8_each_refusal_of_a_hook_gives_the_problem_document_of_its_code() {
+        use pqauth_core::hooks::Refusal;
+        let cases = [
+            (
+                Refusal::PermissionDenied("Rule.".into()),
+                "permission_denied",
+                403,
+            ),
+            (
+                Refusal::ValidationFailed("Data.".into()),
+                "validation_failed",
+                422,
+            ),
+            (
+                Refusal::SignUpNotPermitted("Person.".into()),
+                "sign_up_not_permitted",
+                403,
+            ),
+            (
+                Refusal::AccountDisabled("Account.".into()),
+                "account_disabled",
+                403,
+            ),
+        ];
+        for (refusal, code, status) in cases {
+            let detail = refusal.detail().to_owned();
+            let response = response(&refusal.into(), "https://app.example/problems/", "req_1");
+            assert_eq!(response.status().as_u16(), status, "{code}");
+            let body = json(&response);
+            assert_eq!(body["code"], code);
+            assert_eq!(body["status"], status);
+            assert_eq!(body["detail"], detail.as_str());
+        }
+    }
+
+    #[test]
     fn api_3_a_problem_document_has_the_type_the_code_the_fields_and_the_request_id() {
         let error = AuthError::new(ErrorCode::ValidationFailed)
             .with_field(FieldError::new("password", "too_short"));

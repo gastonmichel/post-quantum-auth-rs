@@ -259,6 +259,15 @@ kernel.complete_sign_in(cx, Authenticated { user_id, method, strength }).await -
   <p><strong>When a hook fails.</strong> Decided on 2026-12-07. A hook is an async function, and it can call other services. Each hook has a time limit. The default limit is 2 seconds, and the application can change it.</p>
   <p>If a hook returns an error or does not answer in the time limit, the operation stops. The server sends a 503 problem response with the code <code>hook_unavailable</code>, and it emits an event.</p>
   <p>Thus a broken service behind a hook stops sign-in and sign-up until it operates again. But a hook failure never lets a user in. The time limit uses the <code>Timer</code> port.</p>
+  <p><strong>When a hook refuses</strong> (decided on 2026-12-22). A refusal is a decision of the application, and it is not a failure. A hook can refuse only with one of four codes:</p>
+  <ul>
+    <li><code>permission_denied</code>, for a rule of the application.</li>
+    <li><code>validation_failed</code>, for data of the user that the application does not accept.</li>
+    <li><code>sign_up_not_permitted</code>, for a person who cannot have an account.</li>
+    <li><code>account_disabled</code>, for an account that the application blocks.</li>
+  </ul>
+  <p>The refusal is an enum type with these four values, and the hook also gives the detail text. Thus a hook cannot give a different code. Each route that runs a hook declares the four codes and <code>hook_unavailable</code> (<a href="06-http-api.html#API-10">API-10</a>). The response is the problem document of the code, with its usual status.</p>
+  <p class="alt"><b>Rejected</b> (2026-12-22) One code <code>hook_refused</code>. Codes that the application defines. Two codes. A separate list for each hook.</p>
   <p><strong>When a listener fails</strong> (decided on 2026-12-14). A listener of a kernel event (<a href="#ARC-5">ARC-5</a>) runs after the rows are written. If a listener fails, the kernel still runs the other listeners, emits one alert event for each failure, and returns the success response. Thus the response agrees with the database. A function that must be able to stop an operation is a hook, which runs before the write.</p>
   <p class="alt"><b>Rejected</b> A mode for each hook, which the application sets to "necessary" or "advisory". Hooks that are plain functions and cannot wait for a network call.</p>
   <p><strong>Events of a stopped sign-in</strong> (confirmed on 2026-12-11). When a hook stops a sign-in, the kernel emits two events (<a href="features/platform.html#PLT-2">PLT-2</a>): <code>hook_failed</code> first, and then a failed <code>sign_in</code> with the user and the method.</p>

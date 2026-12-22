@@ -118,6 +118,9 @@ pub struct OperationDoc {
     pub oauth_errors: bool,
     /// `true` when the client sends an access token of the OAuth provider (OAP-13).
     pub access_token: bool,
+    /// `true` when the operation runs a hook. The operation then can also give each code of
+    /// [`HOOK_ERRORS`](crate::hooks::HOOK_ERRORS) (ARC-8, API-10).
+    pub runs_hooks: bool,
 }
 
 impl OperationDoc {
@@ -133,7 +136,16 @@ impl OperationDoc {
             redirects: false,
             oauth_errors: false,
             access_token: false,
+            runs_hooks: false,
         }
+    }
+
+    /// Declares that the operation runs a hook. The operation then also declares each code of
+    /// [`HOOK_ERRORS`](crate::hooks::HOOK_ERRORS) (ARC-8, API-10).
+    #[must_use]
+    pub fn runs_hooks(mut self) -> Self {
+        self.runs_hooks = true;
+        self
     }
 
     /// Declares that the operation can create or replace a session for a client with the body transport (API-4).

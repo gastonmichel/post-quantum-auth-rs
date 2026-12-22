@@ -20,13 +20,12 @@ use pqauth_codec::form::Form;
 use pqauth_codec::origin::{Origin, TrustedOrigins};
 use pqauth_core::events::{Actor, EventKind, Outcome};
 use pqauth_core::hooks::{
-    HookDecision, HookError, Hooks, SignInCompleting, UserCreating, UserCreatingChanges,
+    HookDecision, HookError, Hooks, Refusal, SignInCompleting, UserCreating, UserCreatingChanges,
 };
 use pqauth_core::ports::{BoxFuture, HttpClientError, OutboundMethod, OutboundResponse, UrlSource};
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::user::User;
 use pqauth_core::users::{SignUpMode, SignUpSource};
-use pqauth_core::{AuthError, ErrorCode};
 use pqauth_crypto::digest::pkce_s256;
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
@@ -870,7 +869,7 @@ impl Hooks for TestHooks {
         user: &'a UserCreating,
     ) -> BoxFuture<'a, Result<HookDecision<UserCreatingChanges>, HookError>> {
         self.users.lock().unwrap().push(user.clone());
-        let refused = AuthError::new(ErrorCode::PermissionDenied);
+        let refused = Refusal::PermissionDenied("No account.".into());
         let changes = UserCreatingChanges {
             name: Some("Hook".into()),
         };
@@ -888,7 +887,7 @@ impl Hooks for TestHooks {
     ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
         self.sign_ins.lock().unwrap().push(sign_in.clone());
         let decision = if self.refuse_sign_in {
-            HookDecision::Refuse(AuthError::new(ErrorCode::PermissionDenied))
+            HookDecision::Refuse(Refusal::PermissionDenied("No sign-in.".into()))
         } else {
             HookDecision::Continue(())
         };
