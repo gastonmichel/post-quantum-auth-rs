@@ -15,6 +15,7 @@ use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::UserStore as _;
 use pqauth_core::{Auth, ErrorCode};
 use pqauth_crypto::seal::Sealed;
+use pqauth_oauth_provider::store::OAuthProviderStore as _;
 use pqauth_store_d1::D1Store;
 use pqauth_store_sqlite::list::{Columns, List, Query, Row, Statement, Value};
 use pqauth_testkit::{MemoryEventSink, MemoryKeyValue, TestPorts, fixtures};
@@ -591,6 +592,215 @@ pub(crate) async fn sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends
             let set = store.set_device_skip(user, device, sign_in, until).await;
             equal(&set, &Ok(false))?;
         }
+    }
+    Ok(())
+}
+
+/// Integers that are not a deny mark. A different program can write them (STO-3). D1 gives each
+/// of them back with no change (STO-4).
+const CORRUPT_MARKS: [i64; 2] = [2, -1];
+
+/// Writes the sign-in challenge `n` of the user 1 with the deny mark `mark`, which is not 0 or 1.
+async fn write_corrupt_mark(
+    context: &Context,
+    store: &D1Store,
+    n: u8,
+    mark: i64,
+) -> Check<ChallengeId> {
+    let challenge = Challenge {
+        id: ChallengeId::new(at(0)?, [40 + n; 10]).map_err(text)?,
+        purpose: ChallengePurpose::SignInPending,
+        user_id: Some(user_id(1)?),
+        secret_digest: Some(digest(140 + n)),
+        attempts: 0,
+        max_attempts: 5,
+        created_at: at(0)?,
+        expires_at: at(600 * SECOND)?,
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    equal(&store.create_challenge(&challenge).await, &Ok(()))?;
+    // One batch has one connection. Thus the pragma applies to the update.
+    let mut batch = Batch::default();
+    let off = include_str!("../../../storage/sqlite/tests/sql/check_constraints_off.sql");
+    batch.add(off, []);
+    let write = include_str!("../../../storage/sqlite/tests/sql/challenge_mark_write.sql");
+    let id = Parameter::Text(challenge.id.to_string());
+    batch.add(write, [Parameter::Integer(mark), id]);
+    let on = include_str!("../../../storage/sqlite/tests/sql/check_constraints_on.sql");
+    batch.add(on, []);
+    batch.run(&context.db).await?;
+    equal(&read_mark(context, challenge.id).await?, &Some(mark))?;
+    Ok(challenge.id)
+}
+
+/// Reads the deny mark of the challenge `id`.
+async fn read_mark(context: &Context, id: ChallengeId) -> Check<Option<i64>> {
+    let sql = include_str!("../../../storage/sqlite/tests/sql/challenge_mark.sql");
+    let rows = query(&context.db, sql, [Parameter::Text(id.to_string())]).await?;
+    let row = rows.first().ok_or("the challenge has no row")?;
+    Ok(row
+        .get("denied_after_sign_in")
+        .and_then(serde_json::Value::as_i64))
+}
+
+/// SES-11: the deny writes 1 for a corrupt mark. Thus the result is a deny after the sign-in.
+pub(crate) async fn sto_3_ses_11_deny_challenge_with_a_corrupt_mark_gives_a_deny_after_the_sign_in(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(CORRUPT_MARKS) {
+        let id = write_corrupt_mark(&context, &store, n, mark).await?;
+        let denied = store.deny_challenge(id, at(SECOND)?).await;
+        equal(&denied, &Ok(Some(true)))?;
+        equal(&read_mark(&context, id).await?, &Some(1))?;
+    }
+    Ok(())
+}
+
+/// SES-11: the store reads a corrupt mark of a pending sign-in as a deny. Thus the link "this was
+/// not me" does the full deny, and a claim gives no session. The SQLite test `corrupt_rows` gives
+/// the same results through the kernel.
+pub(crate) async fn ses_11_sto_3_find_pending_sign_in_with_a_corrupt_mark_gives_a_deny(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(CORRUPT_MARKS) {
+        let (_, id) = write_skip_and_sign_in(&store, n).await?;
+        let mut batch = Batch::default();
+        let off = include_str!("../../../storage/sqlite/tests/sql/check_constraints_off.sql");
+        batch.add(off, []);
+        let write = include_str!("../../../storage/sqlite/tests/sql/challenge_mark_write.sql");
+        batch.add(
+            write,
+            [Parameter::Integer(mark), Parameter::Text(id.to_string())],
+        );
+        let on = include_str!("../../../storage/sqlite/tests/sql/check_constraints_on.sql");
+        batch.add(on, []);
+        batch.run(&context.db).await?;
+        equal(&read_mark(&context, id).await?, &Some(mark))?;
+        let found = store.find_pending_sign_in(id).await.map_err(text)?;
+        let (challenge, _) = found.ok_or("no sign-in")?;
+        equal(&challenge.denied_after_sign_in, &Some(true))?;
+        equal(
+            &store.deny_challenge(id, at(SECOND)?).await,
+            &Ok(Some(true)),
+        )?;
+        equal(&read_mark(&context, id).await?, &Some(1))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn sto_3_ses_11_deny_sign_ins_with_a_corrupt_mark_writes_1(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(CORRUPT_MARKS) {
+        let id = write_corrupt_mark(&context, &store, n, mark).await?;
+        equal(
+            &store.deny_sign_ins(user_id(1)?, at(SECOND)?).await,
+            &Ok(()),
+        )?;
+        equal(&read_mark(&context, id).await?, &Some(1))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn sto_3_ses_11_set_user_email_with_a_corrupt_mark_writes_the_address(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(CORRUPT_MARKS) {
+        let id = write_corrupt_mark(&context, &store, n, mark).await?;
+        let email = Email::new(format!("new{n}@example.com"));
+        let set = store.set_user_email(user_id(1)?, &email, at(SECOND)?).await;
+        equal(&set.map(|replaced| replaced.is_some()), &Ok(true))?;
+        let found = store.find_user(user_id(1)?).await.map_err(text)?;
+        let address = found.and_then(|user| user.email);
+        equal(&address, &Some(email))?;
+        equal(&read_mark(&context, id).await?, &Some(1))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn sto_3_ses_11_delete_user_with_a_corrupt_mark_deletes_the_user(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(CORRUPT_MARKS) {
+        let id = write_corrupt_mark(&context, &store, n, mark).await?;
+        equal(
+            &store.delete_user(user_id(1)?, at(SECOND)?).await,
+            &Ok(true),
+        )?;
+        equal(&store.find_user(user_id(1)?).await, &Ok(None))?;
+        equal(&read_mark(&context, id).await?, &Some(1))?;
+        // The next mark needs a user that is not deleted.
+        equal(&store.restore_user(user_id(1)?).await, &Ok(true))?;
+    }
+    Ok(())
+}
+
+/// Deny marks on a challenge with no `consumed_at`. pqauth never writes such a row, because a
+/// deny also consumes the challenge. A different program can write it (SES-11, STO-3).
+const MARKS_OF_AN_OPEN_CHALLENGE: [i64; 2] = [2, 0];
+
+/// SES-11: a claim of a challenge with a deny mark fails, also with no `consumed_at`.
+pub(crate) async fn sto_3_ses_11_claim_challenge_with_a_mark_and_no_consumed_at_fails(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(MARKS_OF_AN_OPEN_CHALLENGE) {
+        let id = write_corrupt_mark(&context, &store, n, mark).await?;
+        let claimed = store.claim_challenge(id, at(SECOND)?).await;
+        equal(&claimed, &Ok(false))?;
+        equal(&read_mark(&context, id).await?, &Some(mark))?;
+    }
+    Ok(())
+}
+
+/// SES-11, OAP-14: a logout request whose challenge has a deny mark ends no session, also with
+/// no `consumed_at`.
+pub(crate) async fn sto_3_ses_11_oap_14_a_logout_confirmation_with_a_mark_and_no_consumed_at_ends_no_session(
+    context: Context,
+) -> Check {
+    let store = given(&context).await?;
+    for (n, mark) in (1..).zip(MARKS_OF_AN_OPEN_CHALLENGE) {
+        let challenge = Challenge {
+            id: ChallengeId::new(at(0)?, [60 + n; 10]).map_err(text)?,
+            purpose: ChallengePurpose::OAuthLogoutRequest,
+            user_id: None,
+            secret_digest: None,
+            attempts: 0,
+            max_attempts: 1,
+            created_at: at(0)?,
+            expires_at: at(600 * SECOND)?,
+            consumed_at: None,
+            denied_after_sign_in: None,
+        };
+        let request = pqauth_oauth_provider::store::LogoutRequest {
+            has_hint: false,
+            session_id: None,
+            client_id: None,
+            post_logout_redirect_uri: None,
+            state: None,
+            binding_digest: digest(160 + n),
+        };
+        let created = store.create_logout_request(&challenge, &request).await;
+        equal(&created, &Ok(()))?;
+        let mut batch = Batch::default();
+        let off = include_str!("../../../storage/sqlite/tests/sql/check_constraints_off.sql");
+        batch.add(off, []);
+        let write = include_str!("../../../storage/sqlite/tests/sql/challenge_mark_write.sql");
+        let id = Parameter::Text(challenge.id.to_string());
+        batch.add(write, [Parameter::Integer(mark), id]);
+        let on = include_str!("../../../storage/sqlite/tests/sql/check_constraints_on.sql");
+        batch.add(on, []);
+        batch.run(&context.db).await?;
+        equal(&read_mark(&context, challenge.id).await?, &Some(mark))?;
+        let confirmed = store.confirm_logout_request(challenge.id, None, at(SECOND)?);
+        let gone = pqauth_oauth_provider::store::LogoutConfirmed::Gone;
+        equal(&confirmed.await, &Ok(gone))?;
     }
     Ok(())
 }

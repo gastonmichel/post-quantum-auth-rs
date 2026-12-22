@@ -1769,8 +1769,13 @@ dependencies = [
 name = "pqauth-passkeys"
 version = "0.0.0"
 dependencies = [
+ "pqauth-codec",
  "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-testkit",
  "pqauth-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

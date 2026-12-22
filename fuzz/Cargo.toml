@@ -2,7 +2,8 @@
 # This package has its own workspace. Thus the stable build of the main workspace does not include it.
 # The corpus of a codec target is in crates/foundation/codec/fuzz-corpus/<target>, and the corpus of a
 # jose_* target is in crates/foundation/jose/fuzz-corpus/<target>. The corpus of the timestamp target is in
-# crates/foundation/types/fuzz-corpus/timestamp. Give it to each run:
+# crates/foundation/types/fuzz-corpus/timestamp. The corpus of a passkey_* target is in
+# crates/features/passkeys/fuzz-corpus/<target>. Give it to each run:
 #   cargo +nightly fuzz run <target> <new-input directory> ../crates/foundation/codec/fuzz-corpus/<target> -- -max_total_time=60
 [package]
 name = "pqauth-fuzz"
@@ -19,6 +20,7 @@ libfuzzer-sys = "0.4.13"
 pqauth-codec = { path = "../crates/foundation/codec" }
 pqauth-crypto = { path = "../crates/foundation/crypto" }
 pqauth-jose = { path = "../crates/foundation/jose" }
+pqauth-passkeys = { path = "../crates/features/passkeys" }
 pqauth-rt = { path = "../crates/foundation/rt" }
 pqauth-types = { path = "../crates/foundation/types" }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
@@ -70,6 +72,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cbor"
+path = "fuzz_targets/cbor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "jose_compact_jws"
 path = "fuzz_targets/jose_compact_jws.rs"
 test = false
@@ -93,6 +102,34 @@ bench = false
 [[bin]]
 name = "timestamp"
 path = "fuzz_targets/timestamp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passkey_client_data"
+path = "fuzz_targets/passkey_client_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passkey_authenticator_data"
+path = "fuzz_targets/passkey_authenticator_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passkey_cose_key"
+path = "fuzz_targets/passkey_cose_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passkey_attestation_object"
+path = "fuzz_targets/passkey_attestation_object.rs"
 test = false
 doc = false
 bench = false

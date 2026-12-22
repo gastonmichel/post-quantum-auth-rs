@@ -14,7 +14,7 @@ use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::password::Verdict;
 use pqauth_crypto::token;
-use pqauth_types::{ChallengeId, Email, MessageId, Secret};
+use pqauth_types::{ChallengeId, Email, MessageId, Secret, UserId};
 use serde::Deserialize;
 
 use crate::config::CredentialsConfig;
@@ -73,7 +73,10 @@ pub async fn sign_in(
     limits::limit_identifier(cx, email.as_str()).await?;
     let user = store.find_user_by_email(&email).await?;
     let user_id = user.as_ref().map(|user| user.id);
-    limits::check_password_lock(cx, email.as_str(), user_id).await?;
+    if let Err(error) = limits::check_password_lock(cx, email.as_str(), user_id).await {
+        record_failure(cx, user_id).await;
+        return Err(error);
+    }
     let stored = match &user {
         Some(user) => store.find_password(user.id).await?,
         None => None,
@@ -82,16 +85,23 @@ pub async fn sign_in(
     let (Some(user), Some(stored)) = (user, stored) else {
         // CRY-9, QA-7: an unknown user costs one password hash, as a known user does.
         hash_password(cx.auth(), config.argon2, &Secret::new(String::from(DUMMY))).await?;
-        limits::count_password_failure(cx, email.as_str(), user_id).await?;
+        // ARC-7, PLT-2: the count comes before the sink. A slow sink does not delay the lock.
+        let counted = limits::count_password_failure(cx, email.as_str(), user_id).await;
+        record_failure(cx, user_id).await;
+        counted?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     let verdict = verify_password(cx.auth(), config.argon2, &stored.hash, &password).await;
     let Verdict::Match { needs_rehash } = verdict else {
-        limits::count_password_failure(cx, email.as_str(), user_id).await?;
+        // ARC-7, PLT-2: the count comes before the sink. A slow sink does not delay the lock.
+        let counted = limits::count_password_failure(cx, email.as_str(), user_id).await;
+        record_failure(cx, user_id).await;
+        counted?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     };
     // SES-11: until the reset, a correct password gets the same generic error.
     if stored.reset_required_at.is_some() {
+        record_failure(cx, user_id).await;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     // The hash that this request verified. A rehash in this request does not change it.
@@ -154,12 +164,24 @@ pub async fn sign_in(
             sign_in_reply(cx, outcome)
         }
         Err(error) if error.code() == ErrorCode::EmailNotVerified => {
+            // PLT-2: the event comes before the message. An error of the message keeps it.
+            record_failure(cx, Some(user.id)).await;
             // SES-11, CRD-4: after a correct password, the link comes again.
             send_verification(cx, config, store, &user).await?;
             Err(error)
         }
         Err(error) => Err(error),
     }
+}
+
+/// Records a failed password sign-in about `user`, or with no subject for an address with
+/// no account (PLT-2). The event contains no address and no password of the request.
+async fn record_failure(cx: &Cx<'_>, user: Option<UserId>) {
+    let mut failed = Event::new(EventKind::SignIn, Outcome::Failure).method(AuthMethod::Password);
+    if let Some(user) = user {
+        failed = failed.subject(user);
+    }
+    record(cx, failed).await;
 }
 
 /// Sends a new verification link for the address of the existing user `user`, in the

@@ -63,6 +63,13 @@ pub(crate) fn flag(value: i64) -> Result<bool, StoreError> {
     }
 }
 
+/// Reads the deny mark of a challenge (SES-11, STO-3). A mark that is not 0 is `true`. A
+/// different program can write a corrupt mark. Then the kernel reads a deny, and no sign-in
+/// completes with the challenge.
+pub(crate) fn deny_mark(value: i64) -> bool {
+    value != 0
+}
+
 /// Reads a small number from an INTEGER column.
 pub(crate) fn small(value: i64) -> Result<u8, StoreError> {
     u8::try_from(value).map_err(|_| StoreError::InvalidRow)

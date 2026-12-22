@@ -19,7 +19,7 @@ use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 
 use crate::challenges::{claim, insert_challenge};
 use crate::convert::{
-    count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
+    count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::list::{List, ListStore, Query, changes_one, row, statement};
 use crate::sessions::{insert_session, rotate_session_row, session_columns};
@@ -122,7 +122,7 @@ macro_rules! challenge_from_row {
             created_at: timestamp($row.created_at)?,
             expires_at: timestamp($row.expires_at)?,
             consumed_at: optional_timestamp($row.consumed_at)?,
-            denied_after_sign_in: $row.denied_after_sign_in.map(flag).transpose()?,
+            denied_after_sign_in: $row.denied_after_sign_in.map(deny_mark),
         }
     };
 }

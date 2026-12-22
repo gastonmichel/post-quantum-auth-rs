@@ -128,13 +128,15 @@ impl Signature {
 pub enum SigContext {
     /// A compact JWS (RFC 9964): the empty context string (CRY-8).
     Jws,
+    /// A WebAuthn assertion with an ML-DSA passkey (RFC 9964): the empty context string (PKY-2).
+    WebAuthn,
 }
 
 impl SigContext {
     /// Gives the FIPS 204 context string of this use.
     fn bytes(self) -> &'static [u8] {
         match self {
-            Self::Jws => b"",
+            Self::Jws | Self::WebAuthn => b"",
         }
     }
 }

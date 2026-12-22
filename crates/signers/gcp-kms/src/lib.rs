@@ -267,9 +267,11 @@ impl Signer for GcpKmsSigner {
         Box::pin(async move {
             let name = key_name(key)?;
             // The service gives no field for the context string, and it uses the empty string.
-            // The signer must refuse a new context that is not empty.
+            // The signer must refuse a new context that is not empty. A service key never signs
+            // a WebAuthn assertion (CRY-8).
             match input.context() {
                 SigContext::Jws => {}
+                SigContext::WebAuthn => return Err(SignerError::Refused),
             }
             if input.message().len() > MAX_MESSAGE {
                 return Err(SignerError::Refused);

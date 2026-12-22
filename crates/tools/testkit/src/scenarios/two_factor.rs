@@ -396,9 +396,10 @@ pub async fn tfa_1_scenario_a_deny_ends_the_pending_challenge<
 
 /// TFA-7, SES-11: the user has a pending second-factor challenge on a known device. A
 /// different person with the password starts a sign-in in an unknown browser. The deny of
-/// that pending device confirmation does not end the challenge of the user. A valid code
-/// in the browser of the challenge gives a session.
-pub async fn tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_challenge<
+/// that pending device confirmation also ends the challenge of the user, because the two
+/// sign-ins possibly used the same password. A valid code in the browser of the challenge
+/// gives no session.
+pub async fn tfa_7_scenario_a_deny_of_a_pending_password_sign_in_ends_a_different_challenge<
     S: Store + CredentialStore + TwoFactorStore + Clone,
 >(
     store: S,
@@ -425,8 +426,8 @@ pub async fn tfa_7_scenario_a_deny_of_a_pending_confirmation_keeps_a_different_c
     let result = world
         .answer(&mut enrolled.browser, id, FactorKind::Totp, &code)
         .await;
-    assert!(result.is_ok(), "{result:?}");
-    assert!(enrolled.browser.session.is_some());
+    assert_eq!(result, Err(ErrorCode::ChallengeConsumed));
+    assert!(enrolled.browser.session.is_none());
 }
 
 /// TFA-1, STO-19: the deletion of the user ends the pending second-factor challenge.

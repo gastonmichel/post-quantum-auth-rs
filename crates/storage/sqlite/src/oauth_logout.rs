@@ -8,7 +8,7 @@ use pqauth_store_sql::rules::purpose_from_text;
 use pqauth_types::{ChallengeId, SessionId, Timestamp, UserId};
 
 use crate::challenges::insert_challenge;
-use crate::convert::{count, digest, flag, id, optional_timestamp, text, timestamp};
+use crate::convert::{count, deny_mark, digest, flag, id, optional_timestamp, text, timestamp};
 use crate::list::{List, ListStore, row, statement};
 use crate::maintenance::{counted, write_counted};
 use crate::oauth_authorization::challenge_from_row;

@@ -167,6 +167,31 @@ fn cry_8_ml_dsa_65_wycheproof_verify_with_the_jws_context() {
     assert_eq!(count, 203);
 }
 
+/// PKY-2: a WebAuthn assertion also uses pure ML-DSA with the empty context string
+/// (RFC 9964, section 5). Thus the vectors with an empty context verify.
+#[test]
+fn pky_2_ml_dsa_65_wycheproof_verify_with_the_webauthn_context() {
+    let file = parse(include_str!("vectors/wycheproof/mldsa_65_verify_test.json"));
+    let mut count = 0;
+    for (group, test) in tests(&file) {
+        if test.get("ctx").is_some_and(|ctx| ctx != "") {
+            continue;
+        }
+        let valid = test["result"] == "valid";
+        let result = VerifyingKey::from_bytes(&bytes(group, "publicKey")).and_then(|key| {
+            sig::verify(
+                &key,
+                SigContext::WebAuthn,
+                &bytes(test, "msg"),
+                &Signature::from_bytes(&bytes(test, "sig")),
+            )
+        });
+        assert_eq!(result.is_ok(), valid, "tcId {}", id(test));
+        count += 1;
+    }
+    assert_eq!(count, 203);
+}
+
 /// CRY-4: each signature is hedged and uses 32 new random bytes.
 #[test]
 fn cry_4_each_signature_uses_32_new_random_bytes() {
