@@ -14,7 +14,7 @@
 <main>
 
 <header class="page-head">
-  <p class="eyebrow">Feature · pqauth-passkeys · milestone 2</p>
+  <p class="eyebrow">Feature · pqauth-passkeys</p>
   <h1>Passkeys</h1>
   <p class="lede">This feature is a small first-party WebAuthn relying party in milestone 2. It asks for ML-DSA credentials first. It accepts classical credentials only as a second factor, never alone.</p>
 </header>
@@ -143,7 +143,10 @@
     <li>The purpose is <code>passkey_registration</code>. The store holds only the digest of the 32 bytes, as for each other challenge.</li>
     <li>The challenge belongs to the user who asked for it. A new request ends the earlier challenge of the user.</li>
     <li>The two routes must have a fresh session of this user. Thus the flow has no cookie of its own, and it does not change the cookie of a pending sign-in.</li>
-    <li>The server first does all the checks of the response. Then it claims the challenge, and then it writes the passkey. One challenge can create a maximum of one passkey.</li>
+    <li>The server first does all the checks of the response. Then one batch claims the challenge and writes the passkey. One challenge can create a maximum of one passkey.</li>
+    <li>If the batch does not write the passkey, it also does not claim the challenge.</li>
+    <li>A deny, a password change, a password reset and the deletion of the user end the open challenge. Because of the one batch, no passkey comes after such an end.</li>
+    <li>The batch examines the expiry at the time of the write, not at the start of the request.</li>
   </ul>
   <p><strong>The response of the browser:</strong></p>
   <ul>
@@ -189,8 +192,8 @@
 <tbody>
 <tr><td><code>POST /v1/passkeys/registration/options</code></td><td>fresh session</td><td>The creation options as JSON</td></tr>
 <tr><td><code>POST /v1/passkeys/registration/verify</code></td><td>fresh session</td><td>The stored passkey record</td></tr>
-<tr><td><code>POST /v1/sign-in/passkey/options</code></td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
-<tr><td><code>POST /v1/sign-in/passkey/verify</code></td><td>none</td><td>A sign-in result</td></tr>
+<tr><td><code>POST /v1/sign-in/passkey/options</code> (milestone 2)</td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
+<tr><td><code>POST /v1/sign-in/passkey/verify</code> (milestone 2)</td><td>none</td><td>A sign-in result</td></tr>
 <tr><td><code>GET /v1/passkeys</code></td><td>session</td><td>A list with id, name, algorithm, strength, backed up, created, last used</td></tr>
 <tr><td><code>PATCH /v1/passkeys/{id}</code></td><td>session</td><td>Changes the name</td></tr>
 <tr><td><code>DELETE /v1/passkeys/{id}</code></td><td>fresh session</td><td><code>204</code>. The server refuses the request if the passkey is the last sign-in method.</td></tr>
