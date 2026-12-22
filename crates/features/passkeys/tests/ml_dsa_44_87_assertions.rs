@@ -17,7 +17,11 @@ const CHALLENGE: [u8; 32] = [0x02; 32];
 fn vectors() -> Vec<Value> {
     let file: Value =
         serde_json::from_str(include_str!("vectors/ml_dsa_44_87_assertions.json")).unwrap();
-    file["assertions"].as_array().unwrap().clone()
+    let assertions = file["assertions"].as_array().unwrap().clone();
+    // One assertion of ML-DSA-44 and one of ML-DSA-87. A `zip` stops at the shorter list, thus a
+    // file with fewer assertions must not pass.
+    assert_eq!(assertions.len(), 2);
+    assertions
 }
 
 fn hex(vector: &Value, field: &str) -> Vec<u8> {
