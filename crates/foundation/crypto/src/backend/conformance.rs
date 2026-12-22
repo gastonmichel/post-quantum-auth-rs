@@ -235,3 +235,71 @@ pub(crate) fn ml_dsa_65_wycheproof_verify<B: Backend>() {
     }
     assert_eq!(count, 210);
 }
+
+/// NIST ACVP, ML-DSA sigVer (FIPS 204), ML-DSA-44 and ML-DSA-87, the external interface with
+/// pure ML-DSA (PKY-2). The backend verifies these sets only for a passkey.
+pub(crate) fn ml_dsa_44_and_87_acvp_sig_ver<B: Backend>() {
+    for (verify, set, file) in [
+        (
+            B::ml_dsa_44_verify as fn(&[u8], &[u8], &[u8], &[u8]) -> Result<(), Invalid>,
+            "ML-DSA-44",
+            include_str!("../../tests/vectors/acvp/ML-DSA-44-sigVer-FIPS204.json"),
+        ),
+        (
+            B::ml_dsa_87_verify,
+            "ML-DSA-87",
+            include_str!("../../tests/vectors/acvp/ML-DSA-87-sigVer-FIPS204.json"),
+        ),
+    ] {
+        let file = parse(file);
+        let mut count = 0;
+        for (group, test) in tests(&file) {
+            assert_eq!(group["parameterSet"], set);
+            assert_eq!(group["preHash"], "pure");
+            let result = verify(
+                &bytes(test, "pk"),
+                &bytes(test, "context"),
+                &bytes(test, "message"),
+                &bytes(test, "signature"),
+            );
+            let passed = test["testPassed"].as_bool().unwrap();
+            assert_eq!(result.is_ok(), passed, "{set} tcId {}", id(test));
+            count += 1;
+        }
+        assert_eq!(count, 15, "{set}");
+    }
+}
+
+/// Wycheproof, ML-DSA-44 and ML-DSA-87 verification (PKY-2): malformed signatures, boundary
+/// hints, incorrect lengths and incorrect contexts.
+pub(crate) fn ml_dsa_44_and_87_wycheproof_verify<B: Backend>() {
+    for (verify, file, expected) in [
+        (
+            B::ml_dsa_44_verify as fn(&[u8], &[u8], &[u8], &[u8]) -> Result<(), Invalid>,
+            include_str!("../../tests/vectors/wycheproof/mldsa_44_verify_test.json"),
+            180,
+        ),
+        (
+            B::ml_dsa_87_verify,
+            include_str!("../../tests/vectors/wycheproof/mldsa_87_verify_test.json"),
+            241,
+        ),
+    ] {
+        let file = parse(file);
+        let mut count = 0;
+        for (group, test) in tests(&file) {
+            let ctx = test
+                .get("ctx")
+                .map_or_else(Vec::new, |_| bytes(test, "ctx"));
+            let result = verify(
+                &bytes(group, "publicKey"),
+                &ctx,
+                &bytes(test, "msg"),
+                &bytes(test, "sig"),
+            );
+            assert_eq!(result.is_ok(), valid(test), "tcId {}", id(test));
+            count += 1;
+        }
+        assert_eq!(count, expected);
+    }
+}
