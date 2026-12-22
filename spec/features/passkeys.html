@@ -34,7 +34,7 @@
   <header><span class="id">PKY-7</span><span class="chip agreed">Agreed</span><h3>Passkeys are not in milestone 1 and come in milestone 2</h3></header>
   <p>Milestone 1 does not build <code>pqauth-passkeys</code> or <code>pqauth-interop-classical-webauthn</code>. Thus milestone 1 contains no classical verification code. Milestone 1 uses device confirmation against phishing instead (<a href="sessions.html#SES-10">SES-10</a>).</p>
   <p><strong>History.</strong> Passkeys were first in milestone 1. Then they moved to a later release with no date, because they were usable only if the server accepted classical credentials. When you examined the phishing gap again, you put them back in milestone 2 with the restriction in <a href="#PKY-8">PKY-8</a>.</p>
-  <p><strong>The milestone 1 kernel keeps these items. Thus the new feature changes no code that exists:</strong> the <code>passkey</code> method name in session records, and the <code>FactorVerifier</code> contract.</p>
+  <p><strong>The milestone 1 kernel keeps this item. Thus the new feature changes little code that exists:</strong> the <code>FactorVerifier</code> contract.</p>
   <p>The kernel has no challenge purpose for a passkey yet. Each ceremony adds its own purpose (corrected on 2026-12-22, <a href="#PKY-9">PKY-9</a>).</p>
 </article>
 
@@ -172,6 +172,60 @@
   <p><strong>The last sign-in method.</strong> A passkey is a sign-in method only when the server has the sign-in routes for it. Thus one change adds the sign-in with a passkey and the rule that refuses the deletion of the last sign-in method.</p>
 </article>
 
+<article class="decision" id="PKY-10">
+  <header><span class="id">PKY-10</span><span class="chip agreed">Agreed</span><h3>The sign-in with a passkey</h3></header>
+  <p>These details are from 2026-12-22. They are for an ML-DSA passkey.</p>
+  <p><strong>The options and the browser:</strong></p>
+  <ul>
+    <li>The purpose of the challenge is <code>passkey_sign_in</code>. The challenge has no user, and the store holds only its digest.</li>
+    <li>The options contain the challenge, the relying-party id, the time limit of five minutes and the setting for user verification. The list of credentials is empty.</li>
+    <li>A browser gets the challenge also in the cookie <code>__Host-pqauth.passkey</code> (<code>Strict</code>, <code>HttpOnly</code>). The verify route compares the cookie with the challenge of the response. Thus a different site cannot sign the browser in to an account of an attacker.</li>
+    <li>The flow does not use the cookie <code>__Host-pqauth.challenge</code>. A sign-in page can ask for the options when it loads, for the autofill of the browser. This request must not end a pending sign-in of a different tab.</li>
+    <li>A client with the body transport gets no cookie, and the server compares no cookie.</li>
+    <li>The options route has the usual limit for each client address. The maintenance call deletes the expired challenges.</li>
+  </ul>
+  <p><strong>The verification:</strong></p>
+  <ul>
+    <li>The server finds the passkey by its credential id. The user handle must be present, and it must be the user of the passkey.</li>
+    <li>The server does all the checks and verifies the signature. Then it claims the challenge, and then it records the use of the passkey.</li>
+    <li>An unknown credential, a different user handle, a wrong signature and a deleted user all give <code>invalid_credentials</code>. The response does not tell which check failed.</li>
+    <li>A challenge that is unknown, used or expired gives <code>invalid_token</code>. A missing or different cookie gives <code>wrong_browser</code>, and the challenge stays open.</li>
+    <li>A counter that goes backward emits the event <code>passkey_clone_suspected</code> with the user as the subject. By default, the sign-in then fails with <code>invalid_credentials</code>. If the application permits it, the sign-in continues, and the stored counter does not change.</li>
+  </ul>
+  <p><strong>The session:</strong></p>
+  <ul>
+    <li>The method is <code>passkey</code>, and the strength is <code>post_quantum</code>. With user verification, the assurance is 2, and the second-factor gate does not ask for a second factor.</li>
+    <li>Without user verification, the assurance is 1, and the gate operates as after a password.</li>
+    <li>A passkey sign-in is exempt from the device confirmation, because the signature is bound to the origin of the site (<a href="sessions.html#SES-11">SES-11</a>). The browser becomes known.</li>
+    <li>A failed passkey sign-in does not count as a password failure, and a lock of the password sign-in does not stop it. Nobody can guess a signature (<a href="../05-architecture.html#ARC-7">ARC-7</a>).</li>
+    <li>A banned user and each other gate of the kernel give the same results as for the other methods.</li>
+    <li>After the server writes the session, it reads the passkey again. If the passkey is gone, the server deletes the session, and the sign-in fails with <code>invalid_credentials</code>.</li>
+  </ul>
+  <p><strong>The passkey as a sign-in method:</strong></p>
+  <ul>
+    <li>A user with an ML-DSA passkey has a sign-in method. Thus the user can unlink the last provider, and the invitation of an administrator sends no link for a first password (<a href="admin.html#ADM-4">ADM-4</a>).</li>
+    <li>The server refuses the deletion of the last sign-in method with <code>last_sign_in_method</code>, as <a href="oauth-client.html#OAC-5">OAC-5</a> does for a provider. The statement that deletes a passkey examines the other passkeys of the user.</li>
+    <li>Cost to know: two requests of the same user can delete the last passkey and the last provider at the same time. The user can then use an email link or a password reset.</li>
+    <li><code>GET /v1/user/sign-in-methods</code> gives the number of the passkeys that can sign in.</li>
+  </ul>
+</article>
+
+<article class="decision" id="PKY-11">
+  <header><span class="id">PKY-11</span><span class="chip agreed">Agreed</span><h3>A deny deletes the new passkeys, and a password reset keeps all passkeys</h3></header>
+  <p>You decided this on 2026-12-22. An attacker who gets a session can add a passkey, and this passkey can sign in alone.</p>
+  <ul>
+    <li>The option "this was not me" after a completed sign-in deletes each passkey that was added after the start of the denied sign-in. The start is the time of its challenge (<a href="sessions.html#SES-11">SES-11</a>).</li>
+    <li>A deny of a sign-in that did not complete deletes no passkey, because the attacker got no session. The sessions of the user stay for the same reason.</li>
+    <li>The rule is the same for a denied provider sign-in (<a href="sessions.html#SES-12">SES-12</a>).</li>
+    <li>The older passkeys stay. The deletion occurs also if the passkey is the last sign-in method.</li>
+    <li>The deny first ends the open registrations, then it deletes the passkeys, and then it deletes the sessions. Each step is safe to repeat.</li>
+    <li>Each deletion emits <code>passkey_deleted</code> and sends <code>PasskeyChanged</code> (<a href="#PKY-9">PKY-9</a>).</li>
+    <li>A password reset and a password change keep all passkeys. The message <code>PasswordChanged</code> gives the number of the passkeys. The user can then delete a passkey that the user does not know.</li>
+  </ul>
+  <p><strong>Cost to know.</strong> An attacker who has the session for a long time can add a passkey, and no deny comes for that sign-in. The notice of the new passkey is the protection for this case.</p>
+  <p class="rej"><b>Rejected</b> To keep all passkeys with only a notice, as for API keys. To delete all passkeys at each reset and each deny.</p>
+</article>
+
 <article class="decision" id="PKY-5">
   <header><span class="id">PKY-5</span><span class="chip agreed">Agreed</span><h3>pqauth decodes CBOR with its own strict decoder for a subset</h3></header>
   <p>For WebAuthn, pqauth must decode two small maps. It must also find the end of one CBOR item in the authenticator data. A decoder of about 200 lines in <code>pqauth-codec</code> does this. It accepts only definite-length, canonical forms and the types that WebAuthn uses (unsigned and negative integers, byte strings, text strings, arrays, maps). It rejects all other input, and this includes duplicate map keys and trailing bytes. No other part of pqauth uses CBOR.</p>
@@ -192,8 +246,8 @@
 <tbody>
 <tr><td><code>POST /v1/passkeys/registration/options</code></td><td>fresh session</td><td>The creation options as JSON</td></tr>
 <tr><td><code>POST /v1/passkeys/registration/verify</code></td><td>fresh session</td><td>The stored passkey record</td></tr>
-<tr><td><code>POST /v1/sign-in/passkey/options</code> (milestone 2)</td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
-<tr><td><code>POST /v1/sign-in/passkey/verify</code> (milestone 2)</td><td>none</td><td>A sign-in result</td></tr>
+<tr><td><code>POST /v1/sign-in/passkey/options</code></td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
+<tr><td><code>POST /v1/sign-in/passkey/verify</code></td><td>none</td><td>A sign-in result</td></tr>
 <tr><td><code>GET /v1/passkeys</code></td><td>session</td><td>A list with id, name, algorithm, strength, backed up, created, last used</td></tr>
 <tr><td><code>PATCH /v1/passkeys/{id}</code></td><td>session</td><td>Changes the name</td></tr>
 <tr><td><code>DELETE /v1/passkeys/{id}</code></td><td>fresh session</td><td><code>204</code>. The server refuses the request if the passkey is the last sign-in method.</td></tr>
