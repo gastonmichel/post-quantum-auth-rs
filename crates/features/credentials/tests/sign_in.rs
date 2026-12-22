@@ -646,3 +646,26 @@ fn crd_6_ses_11_a_confirmation_that_starts_during_a_change_gives_no_session() {
     assert_ne!(confirmed.status(), 200, "{}", world::text(&confirmed));
     assert_eq!(world.ports.store.session_count(user), 0);
 }
+
+#[test]
+fn crd_6_ses_11_a_failed_read_after_a_change_keeps_no_session() {
+    let world = World::with_store(|memory| {
+        let mut store = world::Hooked::new(memory, |_, _| {});
+        let fail_reads = Arc::clone(&store.fail_password_reads);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        // The change comes after the first read of the password, one time. Then the second
+        // read of the password fails.
+        store.after_find_password = Box::new(move |store, user| {
+            if !done.swap(true, Ordering::SeqCst) {
+                change_password_in_store(store, user);
+                fail_reads.store(true, Ordering::SeqCst);
+            }
+        });
+        store
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_ne!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}

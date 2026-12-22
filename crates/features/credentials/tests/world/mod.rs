@@ -429,10 +429,14 @@ impl SecondRequest {
 ///
 /// While `fail_password_writes` is `true`, each write of a password gives
 /// `StoreError::Unavailable` and writes no row, as a database that stops does.
+///
+/// While `fail_password_reads` is `true`, each read of a password gives
+/// `StoreError::Unavailable` and runs no hook.
 pub struct Hooked {
     pub inner: pqauth_testkit::MemoryStore,
     pub after_find_password: PasswordHook,
     pub fail_password_writes: Arc<AtomicBool>,
+    pub fail_password_reads: Arc<AtomicBool>,
     pub second_request: SecondRequest,
 }
 
@@ -445,6 +449,7 @@ impl Hooked {
             inner,
             after_find_password: Box::new(hook),
             fail_password_writes: Arc::new(AtomicBool::new(false)),
+            fail_password_reads: Arc::new(AtomicBool::new(false)),
             second_request: SecondRequest::default(),
         }
     }
@@ -463,6 +468,7 @@ impl Hooked {
             inner,
             after_find_password: Box::new(|_, _| {}),
             fail_password_writes: switch,
+            fail_password_reads: Arc::new(AtomicBool::new(false)),
             second_request: SecondRequest::default(),
         }
     }
@@ -559,6 +565,9 @@ impl CredentialStore for Hooked {
         &self,
         user: UserId,
     ) -> BoxFuture<'_, Result<Option<StoredPassword>, StoreError>> {
+        if self.fail_password_reads.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
         let found = now_or_never(self.inner.find_password(user)).unwrap();
         (self.after_find_password)(&self.inner, user);
         Box::pin(async move { found })

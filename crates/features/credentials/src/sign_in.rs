@@ -112,7 +112,19 @@ pub async fn sign_in(
             // CRD-6, SES-11: a password change keeps the known devices. Thus the feature reads
             // the password again after the write of the session. A change before this read
             // removes the sign-in here. A change after it deletes the session itself.
-            let current = store.find_password(user.id).await?;
+            let current = match store.find_password(user.id).await {
+                Ok(current) => current,
+                Err(error) => {
+                    // Fail closed: the feature does not know the password row.
+                    undo_sign_in(cx, user.id, &outcome, now(cx.auth())?)
+                        .await
+                        .or_else(|undone| match undone.code() {
+                            ErrorCode::ChallengeConsumed => Ok(()),
+                            _ => Err(undone),
+                        })?;
+                    return Err(error.into());
+                }
+            };
             if current.is_none_or(|row| row.hash != verified) {
                 let undone = undo_sign_in(cx, user.id, &outcome, now(cx.auth())?).await;
                 return match undone {
