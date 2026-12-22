@@ -42,6 +42,8 @@ pub enum ChallengePurpose {
     OAuthAuthorizationCode,
     /// A logout request of a client of the OAuth provider that waits for the user (OAP-14).
     OAuthLogoutRequest,
+    /// The registration of a passkey that waits for the response of the browser (PKY-9).
+    PasskeyRegistration,
 }
 
 impl ChallengePurpose {
@@ -62,6 +64,7 @@ impl ChallengePurpose {
             Self::OAuthAuthorizationRequest => "oauth_authorization_request",
             Self::OAuthAuthorizationCode => "oauth_authorization_code",
             Self::OAuthLogoutRequest => "oauth_logout_request",
+            Self::PasskeyRegistration => "passkey_registration",
         }
     }
 }
@@ -186,7 +189,8 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge
     /// of `user` with the purpose `sign_in_pending`, `device_confirmation`,
-    /// `email_sign_in` (PWL-1), `handoff` (PWL-7) or `step_up` (SES-5).
+    /// `email_sign_in` (PWL-1), `handoff` (PWL-7), `step_up` (SES-5) or
+    /// `passkey_registration` (PKY-9).
     ///
     /// There is one difference: the statement also marks a claimed challenge
     /// after its expiry, because its sign-in can still be in progress. An

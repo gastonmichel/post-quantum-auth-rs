@@ -13,7 +13,8 @@
     feature = "api-keys",
     feature = "organizations",
     feature = "admin",
-    feature = "oauth-provider"
+    feature = "oauth-provider",
+    feature = "passkeys"
 ))]
 
 use pqauth::prelude::*;
@@ -71,4 +72,9 @@ fn sto_2_the_method_admin_accepts_the_d1_store() {
 fn sto_2_the_method_oauth_provider_accepts_the_d1_store() {
     let _: fn(Builder, pqauth::oauth_provider::OAuthProviderConfig) -> Builder =
         OAuthProviderExt::oauth_provider;
+}
+
+#[test]
+fn sto_2_the_method_passkeys_accepts_the_d1_store() {
+    let _: fn(Builder, pqauth::passkeys::PasskeysConfig) -> Builder = PasskeysExt::passkeys;
 }

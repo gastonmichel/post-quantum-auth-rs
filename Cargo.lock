@@ -1425,6 +1425,7 @@ dependencies = [
  "pqauth-oauth-client",
  "pqauth-oauth-provider",
  "pqauth-organizations",
+ "pqauth-passkeys",
  "pqauth-passwordless",
  "pqauth-store-d1",
  "pqauth-store-postgres",
@@ -1769,9 +1770,11 @@ dependencies = [
 name = "pqauth-passkeys"
 version = "0.0.0"
 dependencies = [
+ "http 1.6.0",
  "pqauth-codec",
  "pqauth-core",
  "pqauth-crypto",
+ "pqauth-http",
  "pqauth-testkit",
  "pqauth-types",
  "serde",
@@ -1922,6 +1925,7 @@ version = "0.0.0"
 dependencies = [
  "pqauth-admin",
  "pqauth-api-keys",
+ "pqauth-codec",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
@@ -3260,6 +3264,7 @@ dependencies = [
  "pqauth-oauth-client",
  "pqauth-oauth-provider",
  "pqauth-organizations",
+ "pqauth-passkeys",
  "pqauth-passwordless",
  "pqauth-store-postgres",
  "pqauth-store-sqlite",

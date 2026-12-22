@@ -21,6 +21,7 @@ pqauth-admin.workspace = true
 pqauth-api-keys.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-http = { path = "../../kernel/http" }
+pqauth-passkeys.workspace = true
 pqauth-passwordless.workspace = true
 pqauth-testkit.workspace = true
 

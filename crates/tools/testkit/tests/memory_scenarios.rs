@@ -53,3 +53,7 @@ pqauth_testkit::oauth_client_scenarios! { harness;
     #[test] fn oac_6_scenario_two_refreshes_at_the_same_time;
     #[test] fn ses_5_scenario_a_provider_makes_a_session_fresh;
 }
+
+pqauth_testkit::passkeys_scenarios! { harness;
+    #[test] fn pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted;
+}

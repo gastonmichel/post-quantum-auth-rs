@@ -14,7 +14,7 @@
 //! ```
 //!
 //! At this time, the facade has these features. The other features of WS-3, for example
-//! `webauthn`, come in a later change.
+//! `sso`, come in a later change.
 //!
 //! | Feature | Adds | Path |
 //! |---|---|---|
@@ -27,6 +27,7 @@
 //! | `organizations` | `pqauth-organizations` | `pqauth::organizations` |
 //! | `admin` | `pqauth-admin` | `pqauth::admin` |
 //! | `oauth-provider` | `pqauth-oauth-provider` | `pqauth::oauth_provider` |
+//! | `passkeys` | `pqauth-passkeys` (milestone 2) | `pqauth::passkeys` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //! | `d1` | `pqauth-store-d1`, with the SQL of each enabled feature | `pqauth::store::d1` |
@@ -122,6 +123,10 @@ pub use pqauth_tokens as tokens;
 /// The API keys (cargo feature `api-keys`).
 #[cfg(feature = "api-keys")]
 pub use pqauth_api_keys as api_keys;
+
+/// The passkeys: the registration in the account and the list (cargo feature `passkeys`).
+#[cfg(feature = "passkeys")]
+pub use pqauth_passkeys as passkeys;
 
 /// The organizations, the members, the roles and the invitations (cargo feature `organizations`).
 #[cfg(feature = "organizations")]
@@ -326,6 +331,38 @@ where
     }
 }
 
+/// The method of the passkeys on the builder (cargo feature `passkeys`, ARC-4).
+///
+/// Rust does not let the facade add a method to the builder of the kernel. Thus the
+/// facade gives the method with this trait. [`prelude`] exports it.
+#[cfg(feature = "passkeys")]
+pub trait PasskeysExt: Sized {
+    /// Adds the registration of a passkey in the account, and the list, the new name and the
+    /// deletion of the passkeys (PKY-9).
+    ///
+    /// The relying-party id and the origins have defaults from the base URL. The feature uses
+    /// the store of the builder. Thus the store must also implement the repository trait of
+    /// the feature (STO-2). The facade enables the SQL of the feature in the selected store
+    /// crate (WS-3). The builder must also have a mailer.
+    ///
+    /// A passkey is not a sign-in method in this version. Thus the application must also add a
+    /// feature of [`SIGN_IN_FEATURES`].
+    #[must_use]
+    fn passkeys(self, config: passkeys::PasskeysConfig) -> Self;
+}
+
+#[cfg(feature = "passkeys")]
+impl<T> PasskeysExt for AuthBuilder<BaseUrl, WithStore<T>>
+where
+    T: passkeys::store::PasskeyStore + Clone + 'static,
+{
+    fn passkeys(self, config: passkeys::PasskeysConfig) -> Self {
+        let store = self.store_value().clone();
+        let feature = passkeys::PasskeysFeature::new(config, self.base_url_value(), store);
+        self.feature(feature)
+    }
+}
+
 /// The method of the organizations on the builder (cargo feature `organizations`, ARC-4).
 ///
 /// Rust does not let the facade add a method to the builder of the kernel. Thus the
@@ -435,6 +472,8 @@ pub mod prelude {
     pub use crate::OAuthProviderExt;
     #[cfg(feature = "organizations")]
     pub use crate::OrganizationsExt;
+    #[cfg(feature = "passkeys")]
+    pub use crate::PasskeysExt;
     #[cfg(feature = "passwordless")]
     pub use crate::PasswordlessExt;
     #[cfg(feature = "tokens")]

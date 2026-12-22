@@ -74,6 +74,12 @@ impl Describe for String {
     }
 }
 
+impl Describe for i32 {
+    fn describe() -> Schema {
+        Schema::Integer
+    }
+}
+
 impl Describe for u8 {
     fn describe() -> Schema {
         Schema::Integer
@@ -103,6 +109,7 @@ described_as_string!(
     pqauth_types::OAuthClientId,
     pqauth_types::OAuthResourceId,
     pqauth_types::OAuthConsentId,
+    pqauth_types::PasskeyId,
     pqauth_types::PrincipalId,
     pqauth_types::PrincipalKind,
     pqauth_types::Timestamp

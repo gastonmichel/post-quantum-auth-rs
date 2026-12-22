@@ -16,9 +16,9 @@ use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeliveryError,
     DeviceConfirmation, Email, EmailChangeApprove, EmailChangeVerify, EmailChanged,
     ForcedPasswordReset, LinkedProviderChanged, Mailer, MessageId, OrganizationInvitation,
-    OutboundEmail, PasswordChanged, PasswordReset, PasswordResetUnavailable, ReauthenticationLink,
-    RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged, SecondFactorCode,
-    SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
+    OutboundEmail, PasskeyChanged, PasswordChanged, PasswordReset, PasswordResetUnavailable,
+    ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChanged,
+    SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked, VerifyEmail,
 };
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -234,6 +234,10 @@ pub trait EmailRenderer: MaybeSend + MaybeSync {
     fn linked_provider_changed(&self, m: &LinkedProviderChanged) -> RenderedEmail {
         default_text::linked_provider_changed(m)
     }
+    /// Renders a [`PasskeyChanged`] message.
+    fn passkey_changed(&self, m: &PasskeyChanged) -> RenderedEmail {
+        default_text::passkey_changed(m)
+    }
 }
 
 /// Renders `message` with the function of its type.
@@ -268,6 +272,7 @@ pub fn render<R: EmailRenderer + ?Sized>(
         OutboundEmail::ApiKeyExpiring(m) => renderer.api_key_expiring(m),
         OutboundEmail::ApiKeyCreated(m) => renderer.api_key_created(m),
         OutboundEmail::LinkedProviderChanged(m) => renderer.linked_provider_changed(m),
+        OutboundEmail::PasskeyChanged(m) => renderer.passkey_changed(m),
         _ => return None,
     })
 }
@@ -321,7 +326,8 @@ impl Envelope {
             SetPasswordInvitation,
             ApiKeyExpiring,
             ApiKeyCreated,
-            LinkedProviderChanged
+            LinkedProviderChanged,
+            PasskeyChanged
         );
         Some(Self {
             to: to.clone(),
@@ -430,7 +436,7 @@ mod tests {
         }
         subjects.sort_unstable();
         subjects.dedup();
-        assert_eq!(subjects.len(), 23);
+        assert_eq!(subjects.len(), 24);
     }
 
     #[test]
@@ -448,6 +454,7 @@ mod tests {
                     | OutboundEmail::ApiKeyExpiring(_)
                     | OutboundEmail::ApiKeyCreated(_)
                     | OutboundEmail::LinkedProviderChanged(_)
+                    | OutboundEmail::PasskeyChanged(_)
                     | OutboundEmail::SecondFactorCode(_)
             );
             assert_eq!(
@@ -576,6 +583,32 @@ mod tests {
                 .unwrap();
             assert!(advice.contains("unlink"), "{text}");
             assert!(advice.contains("reset your password"), "{text}");
+        }
+    }
+
+    #[test]
+    fn pky_9_the_text_of_a_passkey_change_names_the_passkey_and_the_change() {
+        use pqauth_core::mail::PasskeyAction::{Added, Deleted};
+        let changed = one_message_of_each_type()
+            .into_iter()
+            .find_map(|message| match message {
+                OutboundEmail::PasskeyChanged(message) => Some(message),
+                _ => None,
+            })
+            .unwrap();
+        for (change, what) in [
+            (Added, "was added to your account"),
+            (Deleted, "was deleted from your account"),
+        ] {
+            let message = PasskeyChanged {
+                change,
+                ..changed.clone()
+            };
+            let text = DefaultRenderer.passkey_changed(&message).text;
+            assert!(text.contains(sample::PASSKEY), "{text}");
+            assert!(text.contains(what), "{text}");
+            assert!(text.contains(&changed.occurred_at.to_string()), "{text}");
+            assert!(text.contains("If you did not make this change"), "{text}");
         }
     }
 

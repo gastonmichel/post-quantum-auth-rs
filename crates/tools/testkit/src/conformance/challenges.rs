@@ -447,6 +447,28 @@ pub async fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user<S: Co
     }
 }
 
+/// PKY-9, SES-11: a deny of the sign-ins ends the open passkey registration of the user. The
+/// deny of the email sign-ins keeps it.
+pub async fn pky_9_deny_sign_ins_ends_an_open_passkey_registration<S: ConformanceStore>(case: S) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    for (n, user) in [(1, ada.id), (2, bob.id)] {
+        let registration = Challenge {
+            purpose: ChallengePurpose::PasskeyRegistration,
+            max_attempts: 1,
+            ..challenge(n, Some(user))
+        };
+        store.replace_challenge(&registration).await.unwrap();
+    }
+    assert_eq!(store.deny_email_sign_ins(ada.id, at(5)).await, Ok(()));
+    assert_eq!(store.deny_sign_ins(bob.id, at(5)).await, Ok(()));
+    let ended = super::fixtures::challenge_id(2);
+    assert_eq!(store.claim_challenge(ended, at(6)).await, Ok(false));
+    let kept = super::fixtures::challenge_id(1);
+    assert_eq!(store.claim_challenge(kept, at(6)).await, Ok(true));
+}
+
 /// SES-11: a sign-in can claim its challenge immediately before the expiry. A deny after the
 /// expiry marks that challenge, because the sign-in can still be in progress. A challenge
 /// that expired and that no one claimed stays.

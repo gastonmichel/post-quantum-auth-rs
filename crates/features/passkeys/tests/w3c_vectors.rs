@@ -5,6 +5,7 @@
 //! gives the error for an algorithm that is not ML-DSA.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use pqauth_crypto::digest::sha256;
 use pqauth_passkeys::client_data::{self, Expected};
 use pqauth_passkeys::{Ceremony, PasskeyError, attestation_object, authenticator_data, cose_key};
 use serde_json::Value;
@@ -131,7 +132,7 @@ fn pky_4_each_w3c_client_data_passes_with_its_challenge_and_its_origin() {
         for (ceremony, json, challenge) in client_data(&vector) {
             let expected = Expected {
                 ceremony,
-                challenge: &challenge,
+                challenge_digest: &sha256(&challenge),
                 origins: &ORIGINS,
             };
             let result = client_data::verify(&json, &expected);
@@ -157,24 +158,25 @@ fn pky_4_a_w3c_client_data_is_refused_for_the_other_ceremony_and_a_different_cha
             continue;
         }
         let [(_, create, create_challenge), (_, get, get_challenge)] = client_data(&vector);
-        let expected = |ceremony, challenge| Expected {
+        let create_digest = sha256(&create_challenge);
+        let expected = |ceremony, challenge_digest| Expected {
             ceremony,
-            challenge,
+            challenge_digest,
             origins: &ORIGINS,
         };
         assert_eq!(
-            client_data::verify(&create, &expected(Ceremony::Assertion, &create_challenge)),
+            client_data::verify(&create, &expected(Ceremony::Assertion, &create_digest)),
             Err(PasskeyError::WrongClientDataType),
             "{section}"
         );
         assert_eq!(
-            client_data::verify(&get, &expected(Ceremony::Assertion, &create_challenge)),
+            client_data::verify(&get, &expected(Ceremony::Assertion, &create_digest)),
             Err(PasskeyError::WrongChallenge),
             "{section}"
         );
         let other = Expected {
             ceremony: Ceremony::Assertion,
-            challenge: &get_challenge,
+            challenge_digest: &sha256(&get_challenge),
             origins: &["https://example.com"],
         };
         assert_eq!(

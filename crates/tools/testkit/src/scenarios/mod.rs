@@ -18,11 +18,13 @@
 
 mod credentials;
 mod oauth_client;
+mod passkeys;
 mod passwordless;
 mod two_factor;
 
 pub use credentials::*;
 pub use oauth_client::*;
+pub use passkeys::*;
 pub use passwordless::*;
 pub use two_factor::*;
 
@@ -46,6 +48,11 @@ pub const PASSWORDLESS_SCENARIOS: &[&str] = &[
     "pwl_7_scenario_a_handoff_gives_a_session_to_a_second_client",
     "ses_5_scenario_an_email_link_makes_a_session_fresh",
 ];
+
+/// The name of each case of the passkeys feature. A store crate with the cargo feature
+/// `passkeys` must run each one.
+pub const PASSKEYS_SCENARIOS: &[&str] =
+    &["pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted"];
 
 /// The name of each case of the two-factor feature. A store crate with the two-factor
 /// feature must run each one.

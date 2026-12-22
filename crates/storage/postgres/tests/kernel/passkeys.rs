@@ -3,13 +3,14 @@
 
 use std::collections::BTreeSet;
 
-use pqauth_core::store::StoreError;
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_passkeys::store::{
     DEFAULT_MAX_PASSKEYS, PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey,
 };
 use pqauth_store_postgres::PgStore;
-use pqauth_types::{PasskeyId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use sqlx::types::time::OffsetDateTime;
 
@@ -22,6 +23,8 @@ const LOCK_USER: &str = include_str!("../../sql/passkeys/user_lock.sql");
 const MARK_DELETED: &str = include_str!("../sql/user_mark_deleted.sql");
 const LOCK_PASSKEY: &str = include_str!("../sql/passkey_row_lock.sql");
 const LOCK_WAITS: &str = include_str!("../sql/lock_waits.sql");
+const DENY_USER: &str = include_str!("../../sql/kernel/challenges_deny_user.sql");
+const COUNT_PASSKEYS: &str = include_str!("../sql/passkeys_count.sql");
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -284,5 +287,148 @@ fn sto_3_a_passkey_row_that_pqauth_cannot_read_gives_an_invalid_row() {
         let found = store.find_passkey(&[1; 32]).await;
         assert_eq!(found, Err(StoreError::InvalidRow));
         assert_eq!(store.list_passkeys(user).await, Err(StoreError::InvalidRow));
+    });
+}
+
+/// Writes an open registration challenge of `user`, and gives its identifier (PKY-9).
+async fn given_registration(store: &PgStore, user: UserId) -> ChallengeId {
+    let challenge = Challenge {
+        id: ChallengeId::new(at(0), [4; 10]).unwrap(),
+        purpose: ChallengePurpose::PasskeyRegistration,
+        user_id: Some(user),
+        secret_digest: Some(TokenDigest::from_bytes([4; 32])),
+        attempts: 0,
+        max_attempts: 1,
+        created_at: at(0),
+        expires_at: at(600),
+        consumed_at: None,
+        denied_after_sign_in: None,
+    };
+    store.replace_challenge(&challenge).await.unwrap();
+    challenge.id
+}
+
+/// Starts a transaction that wrote a passkey with the credential of [`passkey`], and did not
+/// commit. A registration of this credential waits for it in the insert of the passkey, after
+/// its claim.
+async fn hold_the_credential(
+    pool: &sqlx::PgPool,
+    user: UserId,
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut hold = pool.begin().await.unwrap();
+    let written = sqlx::query(CREATE_PASSKEY)
+        .bind(uuid(PasskeyId::new(at(0), [8; 10]).unwrap()))
+        .bind(uuid(user))
+        .bind(vec![1_u8; 32])
+        .bind(vec![2_u8; 1952])
+        .bind(-49_i16)
+        .bind(0_i64)
+        .bind(true)
+        .bind(false)
+        .bind(false)
+        .bind(vec![3_u8; 16])
+        .bind("Hold")
+        .bind(time(at(0)))
+        .bind(None::<OffsetDateTime>)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    assert_eq!(written.rows_affected(), 1);
+    hold
+}
+
+/// A deny that started before the registration holds the challenge row. The batch of the
+/// registration waits for the deny, and then it does not claim the challenge. Thus it writes no
+/// passkey (PKY-9, SES-11).
+#[test]
+fn pky_9_a_registration_that_waits_for_a_deny_writes_nothing() {
+    let database = TestDatabase::migrated("pky_9_deny_first");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let challenge = given_registration(&store, user).await;
+        // The deny marked the challenges of the user, and it did not commit.
+        let mut deny = pool.begin().await.unwrap();
+        let marked = sqlx::query(DENY_USER).bind(uuid(user)).bind(time(at(1)));
+        assert_eq!(marked.execute(&mut *deny).await.unwrap().rows_affected(), 1);
+        let other = store.clone();
+        let batch = tokio::spawn(async move {
+            let written = passkey(1, user);
+            let created = other.register_passkey(&written, DEFAULT_MAX_PASSKEYS, challenge, at(2));
+            created.await
+        });
+        commit_when_a_connection_waits(&pool, deny, &batch).await;
+        assert_eq!(
+            batch.await.unwrap(),
+            Ok(PasskeyCreated::ChallengeNotClaimed)
+        );
+        assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()));
+    });
+}
+
+/// The batch of the registration claimed the challenge, and it waits before the commit. A deny
+/// that starts at this point waits for the batch. Then a later statement of the deny sees the
+/// new passkey (PKY-9, SES-11).
+#[test]
+fn pky_9_a_deny_that_waits_for_a_registration_sees_the_passkey() {
+    let database = TestDatabase::migrated("pky_9_registration_first");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let challenge = given_registration(&store, user).await;
+        let hold = hold_the_credential(&pool, user).await;
+        let other = store.clone();
+        let batch = tokio::spawn(async move {
+            let written = passkey(1, user);
+            let created = other.register_passkey(&written, DEFAULT_MAX_PASSKEYS, challenge, at(2));
+            created.await
+        });
+        assert!(!wait_for_locks(&pool, 1, &batch).await);
+        let deny_pool = pool.clone();
+        let deny = tokio::spawn(async move {
+            let mut deny = deny_pool.begin().await.unwrap();
+            let marked = sqlx::query(DENY_USER).bind(uuid(user)).bind(time(at(3)));
+            let marked = marked.execute(&mut *deny).await.unwrap().rows_affected();
+            let count = sqlx::query_scalar::<_, i64>(COUNT_PASSKEYS).bind(uuid(user));
+            let count = count.fetch_one(&mut *deny).await.unwrap();
+            deny.commit().await.unwrap();
+            (marked, count)
+        });
+        assert!(!wait_for_locks(&pool, 2, &deny).await);
+        hold.rollback().await.unwrap();
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyCreated::Created));
+        // The deny marks the claimed challenge, and it counts the new passkey.
+        assert_eq!(deny.await.unwrap(), (1, 1));
+        let secret = TokenDigest::from_bytes([4; 32]);
+        let found = store.find_registration_challenge(&secret).await.unwrap();
+        let found = found.unwrap();
+        assert_eq!(found.consumed_at, Some(at(2)));
+        assert_eq!(found.denied_after_sign_in, Some(true));
+    });
+}
+
+/// The batch of the registration locks the principal, and it waits before the commit. A
+/// deletion of the user that starts at this point waits for the batch, with no deadlock
+/// (PKY-9, STO-19).
+#[test]
+fn sto_19_a_deletion_that_starts_during_a_registration_waits_for_it() {
+    let database = TestDatabase::migrated("sto_19_delete_during_registration");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let challenge = given_registration(&store, user).await;
+        let hold = hold_the_credential(&pool, user).await;
+        let other = store.clone();
+        let batch = tokio::spawn(async move {
+            let written = passkey(1, user);
+            let created = other.register_passkey(&written, DEFAULT_MAX_PASSKEYS, challenge, at(2));
+            created.await
+        });
+        assert!(!wait_for_locks(&pool, 1, &batch).await);
+        let other = store.clone();
+        let deleted = tokio::spawn(async move { other.delete_user(user, at(3)).await });
+        assert!(!wait_for_locks(&pool, 2, &deleted).await);
+        hold.rollback().await.unwrap();
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyCreated::Created));
+        assert_eq!(deleted.await.unwrap(), Ok(true));
+        assert_eq!(store.restore_user(user).await, Ok(true));
+        assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
     });
 }

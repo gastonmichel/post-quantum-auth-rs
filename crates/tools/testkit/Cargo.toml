@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pqauth-codec.workspace = true
 pqauth-core.workspace = true
 pqauth-credentials.workspace = true
 # The fixtures of the credentials feature use the password hash (WS-3).

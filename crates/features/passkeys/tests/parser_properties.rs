@@ -259,7 +259,7 @@ fn pky_1_qa_2_generated_client_data_with_unknown_members_passes() {
             let json = generator.client_data(kind);
             let expected = Expected {
                 ceremony,
-                challenge: &CHALLENGE,
+                challenge_digest: &sha256(&CHALLENGE),
                 origins: &ORIGINS,
             };
             let parsed = client_data::verify(&json, &expected)

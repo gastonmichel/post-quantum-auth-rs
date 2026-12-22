@@ -1,14 +1,19 @@
 //! `PasskeyStore` on Postgres (PKY-4, STO-3, STO-11, STO-15).
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits};
-use pqauth_types::{PasskeyId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
-use crate::convert::{id, optional_time, optional_timestamp, time, timestamp, uuid};
+use pqauth_store_sql::rules::purpose_from_text;
+
+use crate::challenges::claim as claim_challenge;
+use crate::convert::{count, digest, id, optional_time, optional_timestamp, time, timestamp, uuid};
 use crate::error::store_error;
+use crate::sessions::lock_user_sessions;
 use crate::store::PgStore;
 
 /// The columns of the find statement and of the list statement. Each row has one transport.
@@ -64,77 +69,17 @@ impl PasskeyStore for PgStore {
         passkey: &'a StoredPasskey,
         max: u32,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
-        Box::pin(async move {
-            // An incorrect value comes before each other result (STO-13).
-            if !passkey.fits_the_columns() {
-                return Err(StoreError::Constraint);
-            }
-            // One batch: the lock of the user, the credential, the count, the passkey, then its
-            // transports (PKY-4, STO-3).
-            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
-            let locked =
-                sqlx::query_file_scalar!("sql/passkeys/user_lock.sql", uuid(passkey.user_id)?)
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if locked.is_none() {
-                return Err(StoreError::Deleted);
-            }
-            let free =
-                sqlx::query_file_scalar!("sql/passkeys/credential_free.sql", passkey.credential_id)
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|e| store_error(&e))?;
-            if free.is_none() {
-                return Ok(PasskeyCreated::CredentialTaken);
-            }
-            let below = sqlx::query_file_scalar!(
-                "sql/passkeys/passkeys_below_max.sql",
-                uuid(passkey.user_id)?,
-                i64::from(max),
-            )
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if below.is_none() {
-                return Ok(PasskeyCreated::LimitReached);
-            }
-            // A value outside i16 is also outside the CHECK of the column (STO-13).
-            let algorithm = i16::try_from(passkey.algorithm).map_err(|_| StoreError::Constraint)?;
-            let result = sqlx::query_file!(
-                "sql/passkeys/passkey_create.sql",
-                uuid(passkey.id)?,
-                uuid(passkey.user_id)?,
-                passkey.credential_id,
-                passkey.public_key,
-                algorithm,
-                i64::from(passkey.sign_count),
-                passkey.user_verified_at_registration,
-                passkey.backup_eligible,
-                passkey.backed_up,
-                passkey.aaguid.as_slice(),
-                passkey.name,
-                time(passkey.created_at)?,
-                optional_time(passkey.last_used_at)?,
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            if result.rows_affected() != 1 {
-                return Ok(PasskeyCreated::CredentialTaken);
-            }
-            let transports: Vec<String> = passkey.transports.iter().cloned().collect();
-            sqlx::query_file!(
-                "sql/passkeys/passkey_transports_create.sql",
-                uuid(passkey.id)?,
-                &transports,
-            )
-            .execute(&mut *transaction)
-            .await
-            .map_err(|e| store_error(&e))?;
-            transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(PasskeyCreated::Created)
-        })
+        Box::pin(create(self, passkey, max, None))
+    }
+
+    fn register_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+        max: u32,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
+        Box::pin(create(self, passkey, max, Some((challenge, now))))
     }
 
     fn find_passkey<'a>(
@@ -242,6 +187,34 @@ impl PasskeyStore for PgStore {
             Ok(PasskeyUse::Accepted)
         })
     }
+
+    fn find_registration_challenge<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        Box::pin(async move {
+            let secret = secret.as_bytes().as_slice();
+            let row = sqlx::query_file!("sql/passkeys/registration_challenge_find.sql", secret)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(Challenge {
+                    id: id(row.id)?,
+                    purpose: purpose_from_text(&row.purpose)?,
+                    user_id: row.user_id.map(id).transpose()?,
+                    secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                    attempts: count(row.attempts)?,
+                    max_attempts: count(row.max_attempts)?,
+                    created_at: timestamp(row.created_at)?,
+                    expires_at: timestamp(row.expires_at)?,
+                    consumed_at: optional_timestamp(row.consumed_at)?,
+                    denied_after_sign_in: row.denied_after_sign_in,
+                })
+            })
+            .transpose()
+        })
+    }
 }
 
 /// Counts the passkeys of the deleted user `user` and their transports (STO-19).
@@ -257,4 +230,94 @@ pub(crate) async fn count_purge(store: &PgStore, user: UserId) -> Result<(i64, i
             .await
             .map_err(|e| store_error(&e))?;
     Ok((passkeys, transports))
+}
+
+/// Writes the passkey `passkey` in one batch (PKY-4, PKY-9, STO-3). With `claim`, the batch
+/// also claims the challenge at the time, after the lock of the user.
+///
+/// The sequence of the locks is the principal row, the user row, then the challenge row. A
+/// deletion of the user locks the principal row and then the user row (`user_delete.sql`). A
+/// batch that marks the challenges of the user locks the user row first
+/// (`user_sessions_lock.sql`), and `deny_sign_ins` locks only the challenge rows. Thus no batch
+/// waits for this batch in a cycle. A batch that waits for this batch runs its next statements
+/// after the commit, and these statements see the new passkey.
+async fn create(
+    store: &PgStore,
+    passkey: &StoredPasskey,
+    max: u32,
+    claim: Option<(ChallengeId, Timestamp)>,
+) -> Result<PasskeyCreated, StoreError> {
+    // An incorrect value comes before each other result (STO-13).
+    if !passkey.fits_the_columns() {
+        return Err(StoreError::Constraint);
+    }
+    // One batch: the lock of the user, the claim, the credential, the count, the passkey,
+    // then its transports (PKY-4, PKY-9, STO-3).
+    let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
+    let locked = sqlx::query_file_scalar!("sql/passkeys/user_lock.sql", uuid(passkey.user_id)?)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    if locked.is_none() {
+        return Err(StoreError::Deleted);
+    }
+    if let Some((challenge, now)) = claim {
+        lock_user_sessions(&mut *transaction, passkey.user_id).await?;
+        if !claim_challenge(&mut *transaction, challenge, now).await? {
+            return Ok(PasskeyCreated::ChallengeNotClaimed);
+        }
+    }
+    let free = sqlx::query_file_scalar!("sql/passkeys/credential_free.sql", passkey.credential_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    if free.is_none() {
+        return Ok(PasskeyCreated::CredentialTaken);
+    }
+    let below = sqlx::query_file_scalar!(
+        "sql/passkeys/passkeys_below_max.sql",
+        uuid(passkey.user_id)?,
+        i64::from(max),
+    )
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    if below.is_none() {
+        return Ok(PasskeyCreated::LimitReached);
+    }
+    // A value outside i16 is also outside the CHECK of the column (STO-13).
+    let algorithm = i16::try_from(passkey.algorithm).map_err(|_| StoreError::Constraint)?;
+    let result = sqlx::query_file!(
+        "sql/passkeys/passkey_create.sql",
+        uuid(passkey.id)?,
+        uuid(passkey.user_id)?,
+        passkey.credential_id,
+        passkey.public_key,
+        algorithm,
+        i64::from(passkey.sign_count),
+        passkey.user_verified_at_registration,
+        passkey.backup_eligible,
+        passkey.backed_up,
+        passkey.aaguid.as_slice(),
+        passkey.name,
+        time(passkey.created_at)?,
+        optional_time(passkey.last_used_at)?,
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    if result.rows_affected() != 1 {
+        return Ok(PasskeyCreated::CredentialTaken);
+    }
+    let transports: Vec<String> = passkey.transports.iter().cloned().collect();
+    sqlx::query_file!(
+        "sql/passkeys/passkey_transports_create.sql",
+        uuid(passkey.id)?,
+        &transports,
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|e| store_error(&e))?;
+    transaction.commit().await.map_err(|e| store_error(&e))?;
+    Ok(PasskeyCreated::Created)
 }

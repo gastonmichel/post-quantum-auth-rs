@@ -433,6 +433,31 @@ macro_rules! passwordless_scenarios {
     };
 }
 
+/// Runs each case of the passkeys feature of [`scenarios`] with `$harness`, and checks that
+/// the list names each case (QA-4).
+///
+/// `$harness` takes a function that gets the store and gives a future.
+#[macro_export]
+macro_rules! passkeys_scenarios {
+    ($harness:path; $(#[test] fn $name:ident;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                $harness(|store| $crate::scenarios::$name(store));
+            }
+        )+
+
+        #[test]
+        fn qa_4_the_store_runs_each_scenario_of_the_passkeys_feature() {
+            let mut listed = vec![$(stringify!($name)),+];
+            listed.sort_unstable();
+            let mut cases = $crate::scenarios::PASSKEYS_SCENARIOS.to_vec();
+            cases.sort_unstable();
+            assert_eq!(listed, cases);
+        }
+    };
+}
+
 /// Runs each provider sign-in case of [`scenarios`] with `$harness`, and checks that the list
 /// names each case (QA-4).
 ///
