@@ -124,6 +124,8 @@ identifiers! {
     OAuthConsentId;
     /// The identifier of a grant of the OAuth provider: the tokens of one code (OAP-12).
     OAuthGrantId;
+    /// The identifier of a passkey row (PKY-4).
+    PasskeyId;
 }
 
 /// The identifier of a user is the identifier of its principal (STO-20).
@@ -290,6 +292,12 @@ mod tests {
     fn aky_1_an_api_key_identifier_is_an_identifier_with_a_text_form() {
         assert_text_round_trip(0x5EED_4001, ApiKeyId::new);
         assert_json_round_trip(0x5EED_4002, ApiKeyId::new);
+    }
+
+    #[test]
+    fn pky_4_a_passkey_identifier_is_an_identifier_with_a_text_form() {
+        assert_text_round_trip(0x5EED_7001, PasskeyId::new);
+        assert_json_round_trip(0x5EED_7002, PasskeyId::new);
     }
 
     #[test]

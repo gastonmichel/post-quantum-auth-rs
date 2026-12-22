@@ -1,7 +1,8 @@
-//! The WebAuthn relying party of pqauth for ML-DSA passkeys (PKY-1).
+//! Passkeys for pqauth: a small WebAuthn relying party that asks for ML-DSA credentials first
+//! (PKY-1 to PKY-8).
 //!
-//! This crate parses and checks the items of the two ceremonies. The functions are pure: they
-//! read no clock, no entropy and no store.
+//! The parsers and the checks of the two ceremonies are pure functions: they read no clock, no
+//! entropy and no store. The module [`store`] has the repository trait.
 #![cfg_attr(
     test,
     allow(
@@ -18,6 +19,7 @@ pub mod authenticator_data;
 pub mod client_data;
 pub mod cose_key;
 mod error;
+pub mod store;
 
 pub use error::PasskeyError;
 

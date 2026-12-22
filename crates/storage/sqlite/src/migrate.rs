@@ -203,6 +203,8 @@ mod tests {
         "admin",
         #[cfg(feature = "oauth-provider")]
         "oauth_provider",
+        #[cfg(feature = "passkeys")]
+        "passkeys",
     ];
 
     #[test]
@@ -252,6 +254,7 @@ mod tests {
             disabled("oauth_provider"),
             !cfg!(feature = "oauth-provider")
         );
+        assert_eq!(disabled("passkeys"), !cfg!(feature = "passkeys"));
     }
 
     #[test]

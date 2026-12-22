@@ -321,6 +321,8 @@ async fn complete_with_link(
     check_open(&challenge, now)?;
     // PWL-2: only the browser that asked for the link completes it.
     if !binding_matches(cx, Some(&pending)) {
+        // PLT-2: the correct link in the wrong browser is a wrong answer to an open challenge.
+        record(cx, failed(&challenge, AuthMethod::EmailLink)).await;
         return Err(AuthError::new(ErrorCode::WrongBrowser));
     }
     let claimed_at = claim(cx, store, &challenge).await?;
@@ -366,8 +368,11 @@ async fn complete_with_code(
     limits::limit_identifier(cx, pending.email.as_str()).await?;
     let message = code_message(challenge.id, code)?;
     if mac::verify(auth.keyring(), MacPurpose::Otp, &message, &tag).is_err() {
-        // CRY-7, PWL-1: the fifth wrong code closes the challenge.
-        auth.store().count_failure(challenge.id, now).await?;
+        // CRY-7, PWL-1: the fifth wrong code closes the challenge. PLT-2: the server counts
+        // the failure first, and records the event also when the count fails.
+        let counted = auth.store().count_failure(challenge.id, now).await;
+        record(cx, failed(&challenge, AuthMethod::EmailCode)).await;
+        counted?;
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
     let claimed_at = claim(cx, store, &challenge).await?;
@@ -381,6 +386,18 @@ async fn complete_with_code(
         claimed_at,
     )
     .await
+}
+
+/// The event of a wrong answer to an open challenge (PLT-2). It has the user of the
+/// challenge, or no subject for an address with no account. It has no address, no code and
+/// no token.
+pub(crate) fn failed(challenge: &Challenge, method: AuthMethod) -> Event {
+    let event =
+        Event::new(EventKind::ChallengeFailed(challenge.id), Outcome::Failure).method(method);
+    match challenge.user_id {
+        Some(user) => event.subject(user),
+        None => event,
+    }
 }
 
 /// Claims the challenge with one conditional update (ARC-6), and gives the time of the

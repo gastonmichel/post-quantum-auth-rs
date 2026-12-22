@@ -15,8 +15,8 @@ use crate::database::{clean, message};
 use crate::{
     adapter, adapter_fetch, adapter_mail, adapter_ports, adapter_scenarios, adapter_send_email,
     admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
-    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passwordless,
-    races, runner, service, tokens, two_factor,
+    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passkeys,
+    passwordless, races, runner, service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -438,6 +438,36 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         aky_1_one_of_the_uses_at_the_same_time_writes_the_last_use,
         arc_6_one_of_the_claims_of_a_notice_at_the_same_time_wins,
         sto_9_the_cleanups_at_the_same_time_count_each_expired_key_one_time,
+    }
+    passkeys {
+        qa_3_d1_runs_each_case_of_the_passkeys_suite,
+        pky_4_create_passkey_then_find_and_list_give_the_same_passkey,
+        sto_18_a_passkey_with_null_columns_reads_back_with_none,
+        sto_13_a_counter_of_32_bits_reads_back_exactly,
+        pky_4_a_credential_that_exists_gives_its_own_result_and_writes_nothing,
+        pky_4_concurrent_creations_of_one_credential_write_one_passkey,
+        pky_4_create_passkey_stops_at_the_maximum_count_of_the_user,
+        pky_4_a_credential_that_exists_gives_credential_taken_also_at_the_maximum,
+        pky_4_concurrent_creations_do_not_pass_the_maximum_count,
+        sto_3_a_passkey_that_breaks_a_constraint_writes_nothing,
+        pky_4_a_passkey_with_more_than_16_transports_writes_nothing,
+        sto_13_a_name_or_a_transport_with_a_nul_character_is_a_constraint_error,
+        sto_3_an_incorrect_value_comes_before_each_other_result,
+        sto_19_create_passkey_refuses_a_deleted_and_an_unknown_user,
+        pky_4_list_passkeys_gives_the_passkeys_of_the_user_from_the_first,
+        pky_4_rename_passkey_changes_only_a_passkey_of_the_user,
+        pky_4_delete_passkey_deletes_a_passkey_of_the_user_and_its_transports,
+        pky_4_a_counter_that_goes_forward_is_stored,
+        pky_4_two_counters_at_zero_are_accepted,
+        pky_4_a_counter_that_goes_back_is_not_stored,
+        pky_4_concurrent_uses_with_one_counter_give_one_acceptance,
+        pky_4_record_passkey_use_of_an_unknown_passkey_gives_not_found,
+        sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user,
+        sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports,
+        sto_19_count_purge_counts_the_passkeys_and_their_transports,
+        pky_4_one_of_the_creations_of_one_credential_at_the_same_time_writes_it,
+        pky_4_one_of_the_uses_with_one_counter_at_the_same_time_is_accepted,
+        sto_3_a_passkey_row_that_pqauth_cannot_read_gives_an_invalid_row,
     }
     oauth_client {
         qa_3_d1_runs_each_case_of_the_oauth_client_suite,
@@ -990,6 +1020,9 @@ async fn fetch(request: Request, env: Env, _: worker::Context) -> Result<Respons
         }
         ["call", index, operation, number] if operation.starts_with(organizations::PREFIX) => {
             organizations::call(database(&env, index)?, operation, number).await
+        }
+        ["call", index, operation, number] if operation.starts_with(passkeys::PREFIX) => {
+            passkeys::call(database(&env, index)?, operation, number).await
         }
         ["call", index, operation, number] if operation.starts_with(passwordless::PREFIX) => {
             passwordless::call(database(&env, index)?, operation, number).await

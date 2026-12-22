@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the transport rows of the passkeys that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"transports!: i64\"\nFROM pqauth_passkey_transports AS t\nJOIN pqauth_passkeys AS p ON p.id = t.passkey_id\nWHERE p.user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "transports!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e7f833555a3832a0bce7ebf82fe834a0b87aa3271d83016de08c64435f31f577"
+}

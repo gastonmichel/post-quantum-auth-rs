@@ -80,6 +80,12 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         sql: include_str!("../migrations/oauth_provider/0001_init.sql"),
     },
+    #[cfg(feature = "passkeys")]
+    Migration {
+        namespace: "passkeys",
+        version: 1,
+        sql: include_str!("../migrations/passkeys/0001_init.sql"),
+    },
 ];
 
 /// The namespace of each feature of this crate, also when its cargo feature is off (STO-2, STO-7).
@@ -93,6 +99,7 @@ const FEATURE_NAMESPACES: &[&str] = &[
     "organizations",
     "admin",
     "oauth_provider",
+    "passkeys",
 ];
 
 /// Gives `true` if this crate knows `namespace` but its cargo feature is off. The runner
@@ -451,6 +458,8 @@ mod tests {
         "admin",
         #[cfg(feature = "oauth-provider")]
         "oauth_provider",
+        #[cfg(feature = "passkeys")]
+        "passkeys",
     ];
 
     #[test]
@@ -500,6 +509,7 @@ mod tests {
             disabled("oauth_provider"),
             !cfg!(feature = "oauth-provider")
         );
+        assert_eq!(disabled("passkeys"), !cfg!(feature = "passkeys"));
     }
 
     #[test]

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the passkey rows that a purge of a user removes (STO-2, STO-19).\n-- The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: ? the identifier of the user.\nSELECT count(*) AS \"passkeys!: i64\" FROM pqauth_passkeys WHERE user_id = ?\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "passkeys!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b52d952ee1f4d7fc08d3e0237b514ece5c3254f8adbfb6230945854dfffe73e7"
+}

@@ -1,0 +1,288 @@
+//! Calls of `PasskeyStore` at the same time on Postgres, and a passkey row that pqauth cannot
+//! read (PKY-4, STO-3).
+
+use std::collections::BTreeSet;
+
+use pqauth_core::store::StoreError;
+use pqauth_core::user::{User, UserStore as _};
+use pqauth_passkeys::store::{
+    DEFAULT_MAX_PASSKEYS, PasskeyCreated, PasskeyStore as _, PasskeyUse, StoredPasskey,
+};
+use pqauth_store_postgres::PgStore;
+use pqauth_types::{PasskeyId, Timestamp, UserId};
+use sqlx::types::Uuid;
+use sqlx::types::time::OffsetDateTime;
+
+use crate::support::{
+    TestDatabase, commit_when_a_connection_waits, commit_when_connections_wait, run,
+};
+
+const CREATE_PASSKEY: &str = include_str!("../../sql/passkeys/passkey_create.sql");
+const LOCK_USER: &str = include_str!("../../sql/passkeys/user_lock.sql");
+const MARK_DELETED: &str = include_str!("../sql/user_mark_deleted.sql");
+const LOCK_PASSKEY: &str = include_str!("../sql/passkey_row_lock.sql");
+const LOCK_WAITS: &str = include_str!("../sql/lock_waits.sql");
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
+}
+
+fn time(at: Timestamp) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(at.unix_micros()) * 1_000).unwrap()
+}
+
+fn uuid(id: impl core::fmt::Display) -> Uuid {
+    id.to_string().parse().unwrap()
+}
+
+fn passkey(n: u8, user: UserId) -> StoredPasskey {
+    StoredPasskey {
+        id: PasskeyId::new(at(0), [n; 10]).unwrap(),
+        user_id: user,
+        credential_id: vec![1; 32],
+        public_key: vec![2; 1952],
+        algorithm: -49,
+        sign_count: 7,
+        user_verified_at_registration: true,
+        backup_eligible: true,
+        backed_up: false,
+        aaguid: [3; 16],
+        name: format!("Passkey {n}"),
+        transports: BTreeSet::from(["internal".to_owned()]),
+        created_at: at(0),
+        last_used_at: None,
+    }
+}
+
+/// Gives a store on a migrated database, with one user.
+async fn given_store(database: &TestDatabase) -> (PgStore, sqlx::PgPool, UserId) {
+    let pool = database.pool().await;
+    let store = PgStore::new(pool.clone());
+    let user = UserId::new(at(0), [9; 10]).unwrap();
+    let row = User {
+        id: user,
+        email: None,
+        email_verified_at: None,
+        name: None,
+    };
+    store.create_user(&row, at(0)).await.unwrap();
+    (store, pool, user)
+}
+
+#[test]
+fn pky_4_one_of_two_creations_of_one_credential_at_the_same_time_writes_it() {
+    let database = TestDatabase::migrated("pky_4_create");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        // The lock of the principal holds the two batches at their start.
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query(include_str!("../sql/principal_update_lock.sql"))
+            .bind(uuid(user))
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let tasks = [1, 2].map(|n| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                store
+                    .create_passkey(&passkey(n, user), DEFAULT_MAX_PASSKEYS)
+                    .await
+            })
+        });
+        commit_when_connections_wait(&pool, lock, 2, &tasks).await;
+        let mut found = Vec::new();
+        for task in tasks {
+            found.push(task.await.unwrap());
+        }
+        let created = found.iter().filter(|r| **r == Ok(PasskeyCreated::Created));
+        assert_eq!(created.count(), 1, "{found:?}");
+        let taken = found
+            .iter()
+            .filter(|r| **r == Ok(PasskeyCreated::CredentialTaken));
+        assert_eq!(taken.count(), 1, "{found:?}");
+        assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn pky_4_a_creation_that_waits_for_a_creation_counts_its_passkey() {
+    let database = TestDatabase::migrated("pky_4_count");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        // The first batch wrote its passkey, and it did not commit.
+        let mut first = pool.begin().await.unwrap();
+        let lock = sqlx::query(LOCK_USER).bind(uuid(user));
+        lock.execute(&mut *first).await.unwrap();
+        let written = sqlx::query(CREATE_PASSKEY)
+            .bind(uuid(passkey(1, user).id))
+            .bind(uuid(user))
+            .bind(vec![5_u8; 32])
+            .bind(vec![2_u8; 1952])
+            .bind(-49_i16)
+            .bind(0_i64)
+            .bind(true)
+            .bind(false)
+            .bind(false)
+            .bind(vec![3_u8; 16])
+            .bind("First")
+            .bind(time(at(0)))
+            .bind(None::<OffsetDateTime>)
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        assert_eq!(written.rows_affected(), 1);
+        let other = store.clone();
+        let batch = tokio::spawn(async move { other.create_passkey(&passkey(2, user), 1).await });
+        commit_when_a_connection_waits(&pool, first, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyCreated::LimitReached));
+        assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn pky_4_one_of_two_uses_with_one_counter_at_the_same_time_is_accepted() {
+    let database = TestDatabase::migrated("pky_4_use");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query(include_str!("../sql/passkey_row_lock.sql"))
+            .bind(uuid(written.id))
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let tasks = [1, 2].map(|n| {
+            let store = store.clone();
+            let id = written.id;
+            tokio::spawn(async move { store.record_passkey_use(id, 8, true, at(n)).await })
+        });
+        commit_when_connections_wait(&pool, lock, 2, &tasks).await;
+        let mut found = Vec::new();
+        for task in tasks {
+            found.push(task.await.unwrap());
+        }
+        found.sort_by_key(|result| format!("{result:?}"));
+        let expected = [Ok(PasskeyUse::Accepted), Ok(PasskeyUse::PossibleClone)];
+        assert_eq!(found, expected);
+        let found = store.find_passkey(&written.credential_id).await.unwrap();
+        assert_eq!(found.map(|found| found.sign_count), Some(8));
+    });
+}
+
+/// Waits until `count` connections wait for a lock, or until `task` ends. Gives `true` if the
+/// task ended.
+async fn wait_for_locks<T>(
+    pool: &sqlx::PgPool,
+    count: i64,
+    task: &tokio::task::JoinHandle<T>,
+) -> bool {
+    loop {
+        if task.is_finished() {
+            return true;
+        }
+        let waits: i64 = sqlx::query_scalar(LOCK_WAITS)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if waits >= count {
+            return false;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Gives the signature counter of `passkey` after a restore of its user.
+async fn counter_after_restore(store: &PgStore, user: UserId, passkey: &StoredPasskey) -> u32 {
+    assert_eq!(store.restore_user(user).await, Ok(true));
+    let found = store.find_passkey(&passkey.credential_id).await.unwrap();
+    found.unwrap().sign_count
+}
+
+/// A deletion that started before the batch of the use locks the principal. The batch waits for
+/// the deletion, and the deleted user keeps an unchanged passkey (STO-19).
+#[test]
+fn sto_19_a_use_that_waits_for_the_deletion_of_the_user_changes_nothing() {
+    let database = TestDatabase::migrated("sto_19_use_after_delete");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        // The deletion marked the principal, and it did not commit.
+        let mut deletion = pool.begin().await.unwrap();
+        let mark = sqlx::query(MARK_DELETED).bind(uuid(user)).bind(time(at(1)));
+        mark.execute(&mut *deletion).await.unwrap();
+        let other = store.clone();
+        let id = written.id;
+        let batch = tokio::spawn(async move { other.record_passkey_use(id, 8, true, at(2)).await });
+        commit_when_a_connection_waits(&pool, deletion, &batch).await;
+        assert_eq!(batch.await.unwrap(), Ok(PasskeyUse::NotFound));
+        assert_eq!(counter_after_restore(&store, user, &written).await, 7);
+    });
+}
+
+/// The batch of the use locks the principal, and then it waits for the passkey row. A deletion
+/// that starts at this point waits for the batch. Thus the use comes before the deletion, and it
+/// is correct to accept it (STO-19).
+#[test]
+fn sto_19_a_deletion_that_starts_during_a_use_waits_for_the_use() {
+    let database = TestDatabase::migrated("sto_19_delete_during_use");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        let mut lock = pool.begin().await.unwrap();
+        let row = sqlx::query(LOCK_PASSKEY).bind(uuid(written.id));
+        row.execute(&mut *lock).await.unwrap();
+        let other = store.clone();
+        let id = written.id;
+        let batch = tokio::spawn(async move { other.record_passkey_use(id, 8, true, at(2)).await });
+        assert!(!wait_for_locks(&pool, 1, &batch).await);
+        let other = store.clone();
+        let deleted = tokio::spawn(async move { other.delete_user(user, at(1)).await });
+        let deleted_first = wait_for_locks(&pool, 2, &deleted).await;
+        lock.commit().await.unwrap();
+        let result = batch.await.unwrap();
+        assert_eq!(deleted.await.unwrap(), Ok(true));
+        let counter = counter_after_restore(&store, user, &written).await;
+        // A use after the deletion must change nothing.
+        assert!(
+            !deleted_first,
+            "the deletion did not wait: {result:?}, counter {counter}"
+        );
+        assert_eq!(result, Ok(PasskeyUse::Accepted));
+        assert_eq!(counter, 8);
+    });
+}
+
+/// Only a different program can write such a row (STO-3). The read gives the error of the row.
+#[test]
+fn sto_3_a_passkey_row_that_pqauth_cannot_read_gives_an_invalid_row() {
+    let database = TestDatabase::migrated("sto_3_passkey");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        // A UUID of the version 4. pqauth writes only the version 7.
+        let corrupt: Uuid = "0193a5e2-7c3b-4d4e-8f1a-2b3c4d5e6f70".parse().unwrap();
+        let row = sqlx::query(CREATE_PASSKEY)
+            .bind(corrupt)
+            .bind(uuid(user))
+            .bind(vec![1_u8; 32])
+            .bind(vec![2_u8; 1952])
+            .bind(-49_i16)
+            .bind(0_i64)
+            .bind(true)
+            .bind(false)
+            .bind(false)
+            .bind(vec![3_u8; 16])
+            .bind("Corrupt")
+            .bind(time(at(0)))
+            .bind(None::<OffsetDateTime>);
+        row.execute(&pool).await.unwrap();
+        let found = store.find_passkey(&[1; 32]).await;
+        assert_eq!(found, Err(StoreError::InvalidRow));
+        assert_eq!(store.list_passkeys(user).await, Err(StoreError::InvalidRow));
+    });
+}

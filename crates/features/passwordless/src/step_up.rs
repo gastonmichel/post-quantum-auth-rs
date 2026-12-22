@@ -19,7 +19,7 @@ use pqauth_types::{ChallengeId, MessageId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::config::PasswordlessConfig;
-use crate::email::{RequestStatus, check_open};
+use crate::email::{RequestStatus, check_open, failed};
 use crate::store::PasswordlessStore;
 use crate::support::{SecretText, after, new_id, new_token, now, send_mail};
 
@@ -177,6 +177,11 @@ pub async fn complete_email_step_up(
     let digest = token::digest(&link_token);
     let (challenge, asked) = store.find_step_up(&digest).await?.ok_or_else(invalid)?;
     if asked != resolved.session.id {
+        // PLT-2: the correct link of an open challenge in a different session is a wrong answer.
+        // An error of the clock records no event and does not change the reply.
+        if now(cx.auth()).is_ok_and(|at| check_open(&challenge, at).is_ok()) {
+            record(cx, failed(&challenge, AuthMethod::EmailLink)).await;
+        }
         return Err(AuthError::new(ErrorCode::WrongBrowser));
     }
     // A new password also ends the link. Thus the account check comes before the state of the

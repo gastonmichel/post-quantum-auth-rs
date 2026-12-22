@@ -1,6 +1,6 @@
 [package]
 name = "pqauth-passkeys"
-description = "The WebAuthn relying party of pqauth for ML-DSA passkeys."
+description = "Passkeys for pqauth: a small WebAuthn relying party that asks for ML-DSA credentials first."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,9 @@ repository.workspace = true
 
 [dependencies]
 pqauth-codec.workspace = true
+pqauth-core.workspace = true
 pqauth-crypto.workspace = true
+pqauth-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

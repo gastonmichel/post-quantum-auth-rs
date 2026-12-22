@@ -4,8 +4,8 @@ use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
 use ml_dsa::{
-    EncodedVerifyingKey, ExpandedSigningKey, Keypair, MlDsa65, Seed, Signature, SigningKey,
-    VerifyingKey,
+    EncodedVerifyingKey, ExpandedSigningKey, Keypair, MlDsa44, MlDsa65, MlDsa87, MlDsaParams, Seed,
+    Signature, SigningKey, VerifyingKey,
 };
 use sha2::{Digest, Sha256};
 
@@ -62,6 +62,24 @@ impl Backend for RustCrypto {
         }
     }
 
+    fn ml_dsa_44_verify(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Invalid> {
+        verify::<MlDsa44>(public_key, ctx, msg, signature)
+    }
+
+    fn ml_dsa_87_verify(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Invalid> {
+        verify::<MlDsa87>(public_key, ctx, msg, signature)
+    }
+
     fn ml_dsa_65_external_mu(
         public_key: &[u8],
         ctx: &[u8],
@@ -78,6 +96,22 @@ impl Backend for RustCrypto {
             )
             .map(Into::into)
             .map_err(|_| Invalid)
+    }
+}
+
+/// Verifies a pure ML-DSA signature of the parameter set `P` (FIPS 204, algorithm 3).
+fn verify<P: MlDsaParams>(
+    public_key: &[u8],
+    ctx: &[u8],
+    msg: &[u8],
+    signature: &[u8],
+) -> Result<(), Invalid> {
+    let encoded = EncodedVerifyingKey::<P>::try_from(public_key).map_err(|_| Invalid)?;
+    let signature = Signature::<P>::try_from(signature).map_err(|_| Invalid)?;
+    if VerifyingKey::<P>::decode(&encoded).verify_with_context(msg, ctx, &signature) {
+        Ok(())
+    } else {
+        Err(Invalid)
     }
 }
 
@@ -196,6 +230,16 @@ mod tests {
     #[test]
     fn cry_2_ml_dsa_65_wycheproof_verify() {
         conformance::ml_dsa_65_wycheproof_verify::<RustCrypto>();
+    }
+
+    #[test]
+    fn pky_2_ml_dsa_44_and_87_acvp_sig_ver() {
+        conformance::ml_dsa_44_and_87_acvp_sig_ver::<RustCrypto>();
+    }
+
+    #[test]
+    fn pky_2_ml_dsa_44_and_87_wycheproof_verify() {
+        conformance::ml_dsa_44_and_87_wycheproof_verify::<RustCrypto>();
     }
 
     /// NIST ACVP, ML-DSA sigGen (FIPS 204), ML-DSA-65, the external interface

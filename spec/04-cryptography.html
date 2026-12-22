@@ -78,6 +78,8 @@ pub mod sig {                                     // ML-DSA only
     pub fn generate(entropy: &amp;dyn Entropy) -&gt; Result&lt;SigningKey, EntropyError&gt;;
     pub fn sign(key: &amp;SigningKey, ctx: SigContext, msg: &amp;[u8], entropy: &amp;dyn Entropy) -&gt; Result&lt;Signature, EntropyError&gt;;
     pub fn verify(key: &amp;VerifyingKey, ctx: SigContext, msg: &amp;[u8], sig: &amp;Signature) -&gt; Result&lt;(), Invalid&gt;;
+    pub enum PasskeyAlgorithm { MlDsa44, MlDsa65, MlDsa87 } // closed: only to verify a passkey (PKY-2)
+    pub fn verify_passkey(alg: PasskeyAlgorithm, public_key: &amp;[u8], msg: &amp;[u8], sig: &amp;[u8]) -&gt; Result&lt;(), Invalid&gt;;
 }
 pub mod seal {                                    // authenticated encryption at rest
     pub fn seal(ring: &amp;Keyring, purpose: SealPurpose, aad: &amp;[u8], plaintext: &amp;[u8]) -&gt; Sealed;
@@ -96,7 +98,7 @@ pub mod password {
     pub fn verify(hash: &amp;PasswordHash, password: &amp;Secret&lt;String&gt;) -&gt; Verdict; // Match { needs_rehash } | Mismatch
 }
 pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
-<p><code>SealPurpose</code>, <code>MacPurpose</code>, <code>SigContext</code> and <code>TokenKind</code> are closed enums. To add a use, you must add a variant. Thus, you can review all uses of key material in one file.</p>
+<p><code>SealPurpose</code>, <code>MacPurpose</code>, <code>SigContext</code>, <code>PasskeyAlgorithm</code> and <code>TokenKind</code> are closed enums. To add a use, you must add a variant. Thus, you can review all uses of key material in one file.</p>
 <p>The context of a WebAuthn assertion is a use of its own, and its context string is empty (RFC 9964). pqauth only verifies with it. A <code>Signer</code> for a key management service refuses this context, because a service key never signs an assertion.</p>
 <p>Each function that takes entropy returns a <code>Result</code>. The entropy source of the system can fail, and pqauth has no panics outside tests (<a href="01-principles.html#POL-8">POL-8</a>). If the source fails, the request stops with a server error, and pqauth issues no key, token or signature. The earlier draft showed these functions without an error.</p>
 

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the principal of the user of a passkey, if the user is not deleted (PKY-4, STO-19,\n-- STO-20). The batch of record_passkey_use runs it first, before passkey_use_lock.sql. Thus a\n-- deletion of the user waits for the batch, and a deleted user keeps its passkey. The principal\n-- comes before the passkey in the sequence of the locks, as in the batch of create_passkey.\n-- Parameters: $1 the passkey.\nSELECT 1 AS \"user!\"\nFROM pqauth_principals AS pr\nWHERE pr.id = (SELECT p.user_id FROM pqauth_passkeys AS p WHERE p.id = $1)\n    AND pr.deleted_at IS NULL\nFOR SHARE OF pr\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "738cf21b099fbd6f79fcc7b1b70b260387225a11878f3c05673d90ab833da1a6"
+}

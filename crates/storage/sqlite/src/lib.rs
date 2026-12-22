@@ -49,6 +49,9 @@
 //! The cargo feature `oauth-provider` adds the SQL of the clients and the resources of the OAuth
 //! provider in the same way: the `OAuthProviderStore` implementation and the migration
 //! namespace `oauth_provider`.
+//!
+//! The cargo feature `passkeys` adds the SQL of the passkeys in the same way: the `PasskeyStore`
+//! implementation and the migration namespace `passkeys`.
 #![cfg_attr(
     test,
     allow(
@@ -122,6 +125,10 @@ pub mod oauth_token;
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]
 pub mod organizations;
+#[cfg(feature = "passkeys")]
+#[doc(hidden)]
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub mod passkeys;
 #[cfg(feature = "passwordless")]
 #[doc(hidden)]
 #[allow(missing_docs, clippy::missing_errors_doc)]

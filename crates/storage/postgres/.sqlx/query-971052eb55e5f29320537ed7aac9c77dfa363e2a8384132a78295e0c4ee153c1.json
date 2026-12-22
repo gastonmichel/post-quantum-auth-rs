@@ -1,0 +1,184 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Lists the passkeys of a user with their transports, one row for each transport, with one\n-- join (PKY-4, STO-15). A passkey with no transport gives one row with a null transport. The\n-- first registered passkey is first. A passkey of a deleted user does not come back (STO-19,\n-- STO-20).\n-- Parameters: $1 the user.\nSELECT\n    p.id, p.user_id, p.credential_id, p.public_key, p.algorithm, p.sign_count,\n    p.user_verified_at_registration, p.backup_eligible, p.backed_up, p.aaguid, p.name,\n    p.created_at, p.last_used_at, t.transport AS \"transport?\"\nFROM pqauth_passkeys AS p\nJOIN pqauth_principals AS pr ON pr.id = p.user_id\nLEFT JOIN pqauth_passkey_transports AS t ON t.passkey_id = p.id\nWHERE p.user_id = $1 AND pr.deleted_at IS NULL\nORDER BY p.created_at, p.id, t.transport\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "credential_id",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "credential_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "algorithm",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "sign_count",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "sign_count"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "user_verified_at_registration",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "user_verified_at_registration"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "backup_eligible",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "backup_eligible"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "backed_up",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "backed_up"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "aaguid",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "aaguid"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkeys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "transport?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pqauth_passkey_transports",
+            "name": "transport"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "971052eb55e5f29320537ed7aac9c77dfa363e2a8384132a78295e0c4ee153c1"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a passkey of a user (PKY-4). A passkey with the same credential identifier stops the\n-- write with no error. Then the statement changes no row. A duplicate identifier and a value\n-- that a CHECK refuses are errors.\n-- Parameters: ? the passkey, ? the user, ? the credential identifier, ? the COSE public key,\n-- ? the COSE algorithm, ? the signature counter, ? the user verification at the registration,\n-- ? the backup-eligible flag, ? the backed-up flag, ? the AAGUID, ? the name, ? the time of\n-- creation, ? the time of the last use or null.\nINSERT INTO pqauth_passkeys (\n    id, user_id, credential_id, public_key, algorithm, sign_count, user_verified_at_registration,\n    backup_eligible, backed_up, aaguid, name, created_at, last_used_at\n)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\nON CONFLICT (credential_id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "df1889df86cc6965087e07b3216a0e9372f4dd8e70c4aa96b93e731e7789d244"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Locks the principal of a user that is not deleted (PKY-4, STO-19, STO-20). The batch of\n-- create_passkey runs it first. Thus two creations for one user run one after the other, and\n-- the second one counts the passkey of the first one. A deletion of the user waits for the\n-- batch, and a user that a deletion removed gives no row.\n-- Parameters: $1 the user.\nSELECT 1 AS \"user!\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = $1 AND pr.deleted_at IS NULL\nFOR NO KEY UPDATE OF pr\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "be78e5da26005329d3c2f2003a88dfa1b685123a80d0bc3062a313541bf0bac3"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a passkey of a user that is not deleted (PKY-4, STO-19, STO-20). The transports go\n-- with it (STO-14).\n-- Parameters: ? the passkey, ? the user.\nDELETE FROM pqauth_passkeys\nWHERE id = ? AND user_id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkeys.user_id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c2009bd7e9b798b4b322b103a73f8ec9b4c89470c6e46d98ef485a62da964d00"
+}

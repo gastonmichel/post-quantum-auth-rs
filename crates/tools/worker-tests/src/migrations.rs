@@ -32,6 +32,7 @@ pub const FILES: &[File] = files![
     "organizations/0001_init.sql",
     "admin/0001_init.sql",
     "oauth_provider/0001_init.sql",
+    "passkeys/0001_init.sql",
 ];
 
 /// Splits a migration file into its statements. A semicolon in a comment or in a text does not

@@ -7,8 +7,8 @@
 //! functions are always there: the users, the sessions, the challenges, the known devices, the
 //! attempt counters and the maintenance. Each feature has a cargo feature with its name:
 //! `admin`, `api-keys`, `credentials`, `oauth-client`, `oauth-provider`, `organizations`,
-//! `passwordless`, `tokens` and `two-factor`. A native build is empty, because D1 exists only in a
-//! Worker.
+//! `passkeys`, `passwordless`, `tokens` and `two-factor`. A native build is empty, because D1
+//! exists only in a Worker.
 //!
 //! The store also has the migration runner (STO-7). `D1Store::migrate` applies the migration files
 //! of the SQLite store, and one batch has one file and its record. Migrations never run without

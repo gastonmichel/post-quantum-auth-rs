@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Gives a row if the user has fewer passkeys than the maximum (PKY-4). The batch of\n-- create_passkey locks the user first. Thus the count stays correct until the commit.\n-- Parameters: $1 the user, $2 the maximum count of passkeys.\nSELECT 1 AS \"below!\"\nWHERE (SELECT count(*) FROM pqauth_passkeys WHERE user_id = $1) < $2::bigint\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "below!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "47b7b0c5fb379a31086178c2a271df62d6c077eae1e2f018b4797468ecdf9f44"
+}

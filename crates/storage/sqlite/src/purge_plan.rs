@@ -50,6 +50,10 @@ row! { MembershipsRow {
 } }
 #[cfg(feature = "admin")]
 row! { AdminRow { global_roles: i64, bans: i64 } }
+#[cfg(feature = "passkeys")]
+row! { PasskeysRow { passkeys: i64 } }
+#[cfg(feature = "passkeys")]
+row! { TransportsRow { transports: i64 } }
 #[cfg(feature = "oauth-provider")]
 row! { AuthorizationsRow {
     codes: i64,
@@ -142,6 +146,14 @@ pub async fn count_purge(
     #[cfg(feature = "oauth-provider")]
     let grants =
         list.read(statement!("sql/oauth_provider/grants_count_purge.sql" => GrantsRow, text(user)));
+    #[cfg(feature = "passkeys")]
+    let passkeys =
+        list.read(statement!("sql/passkeys/passkeys_count_purge.sql" => PasskeysRow, text(user)));
+    #[cfg(feature = "passkeys")]
+    let transports = list.read(statement!(
+        "sql/passkeys/passkey_transports_count_purge.sql" => TransportsRow,
+        text(user)
+    ));
     list.run(store, |mut results| {
         let Some(kernel) = results.first(&kernel)? else {
             return Ok(None);
@@ -261,6 +273,13 @@ pub async fn count_purge(
             // The purge keeps the logout requests, with no session (OAP-14).
             #[cfg(feature = "oauth-provider")]
             ("pqauth_oauth_logout_requests", 0),
+            #[cfg(feature = "passkeys")]
+            ("pqauth_passkeys", one(&mut results, &passkeys)?.passkeys),
+            #[cfg(feature = "passkeys")]
+            (
+                "pqauth_passkey_transports",
+                one(&mut results, &transports)?.transports,
+            ),
         ];
         rows.into_iter()
             .map(|(table, rows)| {

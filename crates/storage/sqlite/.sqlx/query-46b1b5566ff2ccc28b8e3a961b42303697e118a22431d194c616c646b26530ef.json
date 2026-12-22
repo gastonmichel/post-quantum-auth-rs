@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the name of a passkey of a user that is not deleted (PKY-4, STO-19, STO-20).\n-- Parameters: ? the name, ? the passkey, ? the user.\nUPDATE pqauth_passkeys SET name = ?\nWHERE id = ? AND user_id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkeys.user_id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "46b1b5566ff2ccc28b8e3a961b42303697e118a22431d194c616c646b26530ef"
+}

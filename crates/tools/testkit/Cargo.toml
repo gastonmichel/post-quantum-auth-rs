@@ -20,6 +20,7 @@ pqauth-tokens.workspace = true
 pqauth-api-keys.workspace = true
 pqauth-admin.workspace = true
 pqauth-organizations.workspace = true
+pqauth-passkeys.workspace = true
 pqauth-types.workspace = true
 pqauth-two-factor.workspace = true
 serde_json.workspace = true

@@ -240,6 +240,11 @@ impl UserStore for PgStore {
                 Some(_) => crate::oauth_token::count_purge(self, user).await?,
                 None => [0; 5],
             };
+            #[cfg(feature = "passkeys")]
+            let (passkeys, passkey_transports) = match row {
+                Some(_) => crate::passkeys::count_purge(self, user).await?,
+                None => (0, 0),
+            };
             row.map(|row| {
                 let rows = [
                     ("pqauth_principals", 1),
@@ -313,6 +318,10 @@ impl UserStore for PgStore {
                     // The purge keeps the logout requests, with no session (OAP-14).
                     #[cfg(feature = "oauth-provider")]
                     ("pqauth_oauth_logout_requests", 0),
+                    #[cfg(feature = "passkeys")]
+                    ("pqauth_passkeys", passkeys),
+                    #[cfg(feature = "passkeys")]
+                    ("pqauth_passkey_transports", passkey_transports),
                 ];
                 rows.into_iter()
                     .map(|(table, rows)| {

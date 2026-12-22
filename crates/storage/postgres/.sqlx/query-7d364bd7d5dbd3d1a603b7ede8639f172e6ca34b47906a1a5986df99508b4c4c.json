@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Writes a passkey of a user (PKY-4). A passkey with the same credential identifier stops the\n-- write with no error. Then the statement changes no row. A duplicate identifier and a value\n-- that a CHECK refuses are errors.\n-- Parameters: $1 the passkey, $2 the user, $3 the credential identifier, $4 the COSE public\n-- key, $5 the COSE algorithm, $6 the signature counter, $7 the user verification at the\n-- registration, $8 the backup-eligible flag, $9 the backed-up flag, $10 the AAGUID, $11 the\n-- name, $12 the time of creation, $13 the time of the last use or null.\nINSERT INTO pqauth_passkeys (\n    id, user_id, credential_id, public_key, algorithm, sign_count, user_verified_at_registration,\n    backup_eligible, backed_up, aaguid, name, created_at, last_used_at\n)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)\nON CONFLICT (credential_id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Int2",
+        "Int8",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bytea",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7d364bd7d5dbd3d1a603b7ede8639f172e6ca34b47906a1a5986df99508b4c4c"
+}

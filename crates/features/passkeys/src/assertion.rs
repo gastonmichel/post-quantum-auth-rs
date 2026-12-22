@@ -3,7 +3,7 @@
 //! The signed message is `authenticatorData || SHA-256(clientDataJSON)`. An ML-DSA passkey signs
 //! it with pure ML-DSA and the empty context string (RFC 9964, section 5).
 
-use pqauth_crypto::sig::{self, SigContext, Signature, VerifyingKey};
+use pqauth_crypto::sig::{self, PasskeyAlgorithm};
 
 use crate::PasskeyError;
 use crate::cose_key::{Algorithm, PublicKey};
@@ -15,7 +15,6 @@ use crate::cose_key::{Algorithm, PublicKey};
 ///
 /// # Errors
 ///
-/// [`PasskeyError::NoVerifierForAlgorithm`] for ML-DSA-44 and ML-DSA-87.
 /// [`PasskeyError::InvalidSignature`] if the signature is not correct.
 pub fn verify(
     key: &PublicKey<'_>,
@@ -23,26 +22,21 @@ pub fn verify(
     client_data_digest: &[u8; 32],
     signature: &[u8],
 ) -> Result<(), PasskeyError> {
-    if key.algorithm() != Algorithm::MlDsa65 {
-        return Err(PasskeyError::NoVerifierForAlgorithm);
-    }
-    let public =
-        VerifyingKey::from_bytes(key.public_key()).map_err(|_| PasskeyError::InvalidSignature)?;
+    let algorithm = match key.algorithm() {
+        Algorithm::MlDsa44 => PasskeyAlgorithm::MlDsa44,
+        Algorithm::MlDsa65 => PasskeyAlgorithm::MlDsa65,
+        Algorithm::MlDsa87 => PasskeyAlgorithm::MlDsa87,
+    };
     let message = [authenticator_data, client_data_digest].concat();
-    sig::verify(
-        &public,
-        SigContext::WebAuthn,
-        &message,
-        &Signature::from_bytes(signature),
-    )
-    .map_err(|_| PasskeyError::InvalidSignature)
+    sig::verify_passkey(algorithm, key.public_key(), &message, signature)
+        .map_err(|_| PasskeyError::InvalidSignature)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cose_key;
-    use pqauth_crypto::sig::SigningKey;
+    use pqauth_crypto::sig::{SigContext, SigningKey};
     use pqauth_testkit::FakeEntropy;
 
     const AUTHENTICATOR_DATA: [u8; 37] = [0x5a; 37];
@@ -130,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn pky_2_ml_dsa_44_and_ml_dsa_87_have_no_verifier_yet() {
+    fn pky_2_ml_dsa_44_and_ml_dsa_87_keys_go_to_their_verifier() {
         for (alg, len) in [(0x2f, 1312), (0x31, 2592)] {
             let mut bytes = vec![0xa3, 0x01, 0x07, 0x03, 0x38, alg, 0x20, 0x59];
             bytes.extend(u16::try_from(len).unwrap().to_be_bytes());
@@ -138,7 +132,7 @@ mod tests {
             let public = cose_key::parse(&bytes).unwrap();
             assert_eq!(
                 verify(&public, &AUTHENTICATOR_DATA, &DIGEST, &[0; 2420]),
-                Err(PasskeyError::NoVerifierForAlgorithm)
+                Err(PasskeyError::InvalidSignature)
             );
         }
     }

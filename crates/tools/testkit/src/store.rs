@@ -34,6 +34,7 @@ mod oauth_logout;
 mod oauth_provider;
 mod oauth_token;
 mod organizations;
+mod passkeys;
 mod passwordless;
 mod snapshot;
 mod tokens;
@@ -143,6 +144,8 @@ struct State {
     session_organizations: BTreeMap<SessionId, pqauth_types::OrganizationId>,
     /// The clients and the resources of the OAuth provider (OAP-11).
     oauth_provider: oauth_provider::Tables,
+    /// The passkeys of the users with their transports (PKY-4, STO-11).
+    passkeys: BTreeMap<pqauth_types::PasskeyId, pqauth_passkeys::store::StoredPasskey>,
 }
 
 impl State {
@@ -214,6 +217,7 @@ impl State {
         self.email_changes.remove(&user);
         self.totp.remove(&user);
         self.recovery_codes.retain(|_, row| row.user_id != user);
+        self.passkeys.retain(|_, row| row.user_id != user);
         self.identities
             .retain(|_, row| row.identity.user_id != user);
         self.oauth_provider.authorizations.delete_user(user);
@@ -742,6 +746,7 @@ impl UserStore for MemoryStore {
             challenges(challenge) || pending.known_device.as_ref().is_some_and(devices)
         });
         let (members, member_roles, session_organizations) = state.count_memberships_of(id);
+        let (passkeys, passkey_transports) = state.passkey_counts(id);
         let [codes, code_scopes, consents, consent_scopes] = state.count_authorizations(id);
         let [
             grants,
@@ -848,6 +853,8 @@ impl UserStore for MemoryStore {
             ("pqauth_oauth_access_token_scopes", count(access_scopes)),
             // The purge keeps the logout requests, with no session (OAP-14).
             ("pqauth_oauth_logout_requests", 0),
+            ("pqauth_passkeys", count(passkeys)),
+            ("pqauth_passkey_transports", count(passkey_transports)),
         ];
         ready(Ok(Some(
             rows.map(|(table, rows)| TableRows { table, rows }).to_vec(),

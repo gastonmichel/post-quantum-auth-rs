@@ -10,7 +10,7 @@
 //!
 //! These modules run the conformance suite on the D1 store: `admin`, `kernel_cases`,
 //! `counter_cases`, `credential_cases`, `two_factor`, `oauth_client`, `oauth_provider`,
-//! `organizations`, `passwordless`, `tokens` and `api_keys`. The module `kernel` has their
+//! `organizations`, `passkeys`, `passwordless`, `tokens` and `api_keys`. The module `kernel` has their
 //! fixtures. The modules `kernel_races` and `credential_races` have the calls of the functions at
 //! the same time, and the module `lists` has the tests of the lists. The module `runner` has the
 //! tests of the migration runner. The D1 store has all
@@ -79,6 +79,8 @@ mod oauth_provider;
 mod object;
 #[cfg(target_arch = "wasm32")]
 mod organizations;
+#[cfg(target_arch = "wasm32")]
+mod passkeys;
 #[cfg(target_arch = "wasm32")]
 mod passwordless;
 #[cfg(target_arch = "wasm32")]

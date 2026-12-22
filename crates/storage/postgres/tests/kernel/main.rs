@@ -39,6 +39,8 @@ mod oauth_provider;
 mod organizations;
 #[cfg(feature = "organizations")]
 mod organizations_conformance;
+#[cfg(feature = "passkeys")]
+mod passkeys;
 #[cfg(feature = "passwordless")]
 mod passwordless_scenarios;
 mod profile;

@@ -70,6 +70,40 @@ pub(crate) trait Backend {
         signature: &[u8],
     ) -> Result<(), Invalid>;
 
+    /// Verifies a pure ML-DSA-44 signature (FIPS 204, algorithm 3).
+    ///
+    /// pqauth uses ML-DSA-44 only to verify a passkey (CRY-2, PKY-2). The trait has no
+    /// function that signs with this set.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the public key or the signature has an incorrect
+    /// length or encoding, if `ctx` is longer than 255 bytes, or if the
+    /// signature is not correct.
+    fn ml_dsa_44_verify(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Invalid>;
+
+    /// Verifies a pure ML-DSA-87 signature (FIPS 204, algorithm 3).
+    ///
+    /// pqauth uses ML-DSA-87 only to verify a passkey (CRY-2, PKY-2). The trait has no
+    /// function that signs with this set.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if the public key or the signature has an incorrect
+    /// length or encoding, if `ctx` is longer than 255 bytes, or if the
+    /// signature is not correct.
+    fn ml_dsa_87_verify(
+        public_key: &[u8],
+        ctx: &[u8],
+        msg: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Invalid>;
+
     /// Calculates the external mu of a message for pure ML-DSA-65 (FIPS 204, algorithm 2,
     /// step 6, and CRY-13).
     ///
