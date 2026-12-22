@@ -34,9 +34,9 @@ pqauth-oauth-client.workspace = true
 pqauth-oauth-provider.workspace = true
 pqauth-organizations.workspace = true
 pqauth-passwordless.workspace = true
-pqauth-store-d1 = { path = "../../storage/d1", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passwordless", "tokens", "two-factor", "test-support"] }
+pqauth-store-d1 = { path = "../../storage/d1", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passkeys", "passwordless", "tokens", "two-factor", "test-support"] }
 pqauth-store-sql.workspace = true
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passwordless", "tokens", "two-factor"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passkeys", "passwordless", "tokens", "two-factor"] }
 pqauth-tokens.workspace = true
 pqauth-two-factor.workspace = true
 pqauth-types.workspace = true
@@ -48,7 +48,7 @@ worker = { workspace = true, features = ["d1"] }
 
 # The unit tests compare the list of the migration files with the list of the SQLite store.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passwordless", "tokens", "two-factor"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passkeys", "passwordless", "tokens", "two-factor"] }
 
 [lints]
 workspace = true

@@ -18,6 +18,7 @@ pqauth-credentials = { workspace = true, optional = true }
 pqauth-oauth-client = { workspace = true, optional = true }
 pqauth-oauth-provider = { workspace = true, optional = true }
 pqauth-organizations = { workspace = true, optional = true }
+pqauth-passkeys = { workspace = true, optional = true }
 pqauth-passwordless = { workspace = true, optional = true }
 pqauth-tokens = { workspace = true, optional = true }
 pqauth-two-factor = { workspace = true, optional = true }
@@ -40,6 +41,7 @@ credentials = ["dep:pqauth-credentials"]
 oauth-client = ["dep:pqauth-oauth-client"]
 oauth-provider = ["dep:pqauth-oauth-provider"]
 organizations = ["dep:pqauth-organizations"]
+passkeys = ["dep:pqauth-passkeys"]
 passwordless = ["dep:pqauth-passwordless"]
 tokens = ["dep:pqauth-tokens"]
 two-factor = ["dep:pqauth-two-factor"]

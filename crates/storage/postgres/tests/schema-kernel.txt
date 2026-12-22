@@ -192,6 +192,21 @@ column pqauth_organizations.name text not null default none
 column pqauth_organizations.owner_count bigint not null default none
 column pqauth_organizations.slug text not null default none
 column pqauth_organizations.updated_at timestamp with time zone not null default none
+column pqauth_passkey_transports.passkey_id uuid not null default none
+column pqauth_passkey_transports.transport text not null default none
+column pqauth_passkeys.aaguid bytea not null default none
+column pqauth_passkeys.algorithm smallint not null default none
+column pqauth_passkeys.backed_up boolean not null default none
+column pqauth_passkeys.backup_eligible boolean not null default none
+column pqauth_passkeys.created_at timestamp with time zone not null default none
+column pqauth_passkeys.credential_id bytea not null default none
+column pqauth_passkeys.id uuid not null default none
+column pqauth_passkeys.last_used_at timestamp with time zone null default none
+column pqauth_passkeys.name text not null default none
+column pqauth_passkeys.public_key bytea not null default none
+column pqauth_passkeys.sign_count bigint not null default none
+column pqauth_passkeys.user_id uuid not null default none
+column pqauth_passkeys.user_verified_at_registration boolean not null default none
 column pqauth_pending_sign_ins.binding_digest bytea not null default none
 column pqauth_pending_sign_ins.challenge_id uuid not null default none
 column pqauth_pending_sign_ins.factors text not null default none
@@ -430,6 +445,18 @@ constraint pqauth_organizations.pqauth_organizations_owner_count_check CHECK ((o
 constraint pqauth_organizations.pqauth_organizations_pkey PRIMARY KEY (id)
 constraint pqauth_organizations.pqauth_organizations_slug_check CHECK (((length(slug) >= 3) AND (length(slug) <= 48)))
 constraint pqauth_organizations.pqauth_organizations_slug_key UNIQUE (slug)
+constraint pqauth_passkey_transports.pqauth_passkey_transports_passkey_id_fkey FOREIGN KEY (passkey_id) REFERENCES pqauth_passkeys(id) ON DELETE CASCADE
+constraint pqauth_passkey_transports.pqauth_passkey_transports_pkey PRIMARY KEY (passkey_id, transport)
+constraint pqauth_passkey_transports.pqauth_passkey_transports_transport_check CHECK (((char_length(transport) >= 1) AND (char_length(transport) <= 32)))
+constraint pqauth_passkeys.pqauth_passkeys_aaguid_check CHECK ((octet_length(aaguid) = 16))
+constraint pqauth_passkeys.pqauth_passkeys_algorithm_check CHECK ((algorithm = ANY (ARRAY['-49'::integer, '-50'::integer, '-48'::integer, '-8'::integer, '-7'::integer])))
+constraint pqauth_passkeys.pqauth_passkeys_credential_id_check CHECK (((octet_length(credential_id) >= 16) AND (octet_length(credential_id) <= 1023)))
+constraint pqauth_passkeys.pqauth_passkeys_credential_id_key UNIQUE (credential_id)
+constraint pqauth_passkeys.pqauth_passkeys_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64)))
+constraint pqauth_passkeys.pqauth_passkeys_pkey PRIMARY KEY (id)
+constraint pqauth_passkeys.pqauth_passkeys_public_key_check CHECK (((octet_length(public_key) >= 1) AND (octet_length(public_key) <= 4096)))
+constraint pqauth_passkeys.pqauth_passkeys_sign_count_check CHECK (((sign_count >= 0) AND (sign_count <= '4294967295'::bigint)))
+constraint pqauth_passkeys.pqauth_passkeys_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_binding_digest_check CHECK ((octet_length(binding_digest) = 32))
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES pqauth_challenges(id) ON DELETE CASCADE
 constraint pqauth_pending_sign_ins.pqauth_pending_sign_ins_factors_check CHECK ((factors <> ''::text))
@@ -521,6 +548,7 @@ index CREATE INDEX pqauth_oauth_states_sealed_key_version ON pqauth_oauth_states
 index CREATE INDEX pqauth_oauth_states_session_id ON pqauth_oauth_states USING btree (session_id)
 index CREATE INDEX pqauth_oauth_states_user_id ON pqauth_oauth_states USING btree (user_id)
 index CREATE INDEX pqauth_organizations_id_kind ON pqauth_organizations USING btree (id, kind)
+index CREATE INDEX pqauth_passkeys_user_id ON pqauth_passkeys USING btree (user_id)
 index CREATE INDEX pqauth_pending_sign_ins_known_device_id ON pqauth_pending_sign_ins USING btree (known_device_id)
 index CREATE INDEX pqauth_principals_deleted ON pqauth_principals USING btree (id) WHERE (deleted_at IS NOT NULL)
 index CREATE INDEX pqauth_recovery_codes_user_id ON pqauth_recovery_codes USING btree (user_id)
@@ -575,6 +603,9 @@ index CREATE UNIQUE INDEX pqauth_oauth_state_scopes_pkey ON pqauth_oauth_state_s
 index CREATE UNIQUE INDEX pqauth_oauth_states_pkey ON pqauth_oauth_states USING btree (challenge_id)
 index CREATE UNIQUE INDEX pqauth_organizations_pkey ON pqauth_organizations USING btree (id)
 index CREATE UNIQUE INDEX pqauth_organizations_slug_key ON pqauth_organizations USING btree (slug)
+index CREATE UNIQUE INDEX pqauth_passkey_transports_pkey ON pqauth_passkey_transports USING btree (passkey_id, transport)
+index CREATE UNIQUE INDEX pqauth_passkeys_credential_id_key ON pqauth_passkeys USING btree (credential_id)
+index CREATE UNIQUE INDEX pqauth_passkeys_pkey ON pqauth_passkeys USING btree (id)
 index CREATE UNIQUE INDEX pqauth_pending_sign_ins_pkey ON pqauth_pending_sign_ins USING btree (challenge_id)
 index CREATE UNIQUE INDEX pqauth_principals_id_kind_key ON pqauth_principals USING btree (id, kind)
 index CREATE UNIQUE INDEX pqauth_principals_pkey ON pqauth_principals USING btree (id)

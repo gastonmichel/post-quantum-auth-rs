@@ -27,8 +27,8 @@ pqauth-testkit.workspace = true
 # The workspace tests run the store crates with the cargo features of the feature crates
 # on (STO-2).
 [dev-dependencies]
-pqauth-store-postgres = { path = "../../storage/postgres", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passwordless", "tokens", "two-factor"] }
-pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passwordless", "tokens", "two-factor"] }
+pqauth-store-postgres = { path = "../../storage/postgres", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passkeys", "passwordless", "tokens", "two-factor"] }
+pqauth-store-sqlite = { path = "../../storage/sqlite", features = ["admin", "api-keys", "credentials", "oauth-client", "oauth-provider", "organizations", "passkeys", "passwordless", "tokens", "two-factor"] }
 
 [lints]
 workspace = true
