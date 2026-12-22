@@ -6,7 +6,7 @@ use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::route::RateClass;
-use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply};
+use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in};
 use pqauth_core::user::User;
 use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
@@ -92,6 +92,8 @@ pub async fn sign_in(
     if stored.reset_required_at.is_some() {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
+    // The hash that this request verified. A rehash in this request does not change it.
+    let mut verified = stored.hash.clone();
     // CRY-9, CRD-2: weaker stored parameters get a new hash in the same request.
     if needs_rehash {
         let row = StoredPassword {
@@ -100,11 +102,26 @@ pub async fn sign_in(
             reset_required_at: None,
             updated_at: now(cx.auth())?,
         };
-        store.rehash_password(user.id, &stored.hash, &row).await?;
+        if store.rehash_password(user.id, &stored.hash, &row).await? {
+            verified = row.hash;
+        }
     }
     let attempt = Authenticated::new(user.id).persistent(input.remember_me);
     match complete_sign_in(cx, attempt).await {
-        Ok(outcome) => sign_in_reply(cx, outcome),
+        Ok(outcome) => {
+            // CRD-6, SES-11: a password change keeps the known devices. Thus the feature reads
+            // the password again after the write of the session. A change before this read
+            // removes the sign-in here. A change after it deletes the session itself.
+            let current = store.find_password(user.id).await?;
+            if current.is_none_or(|row| row.hash != verified) {
+                let undone = undo_sign_in(cx, user.id, &outcome, now(cx.auth())?).await;
+                return match undone {
+                    Err(error) if error.code() != ErrorCode::ChallengeConsumed => Err(error),
+                    _ => Err(AuthError::new(ErrorCode::InvalidCredentials)),
+                };
+            }
+            sign_in_reply(cx, outcome)
+        }
         Err(error) if error.code() == ErrorCode::EmailNotVerified => {
             // SES-11, CRD-4: after a correct password, the link comes again.
             send_verification(cx, config, store, &user).await?;

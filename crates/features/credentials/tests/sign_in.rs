@@ -592,3 +592,57 @@ fn crd_6_ses_11_a_sign_in_with_the_old_password_during_a_change_keeps_no_session
     // CRD-6: a password change keeps the known devices.
     assert_eq!(world.ports.store.devices(user).len(), 1);
 }
+
+#[test]
+fn crd_6_crd_2_a_rehash_in_the_same_request_is_not_a_password_change() {
+    let world = World::with(
+        |mut config| {
+            config.argon2 = Argon2Params {
+                memory_kib: 16,
+                iterations: 1,
+                lanes: 1,
+            };
+            config
+        },
+        |builder| builder,
+    );
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let after = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(after.hash.as_str().contains("m=16,"));
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn crd_6_ses_11_a_confirmation_that_starts_during_a_change_gives_no_session() {
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let world = World::with_store({
+        let done = Arc::clone(&done);
+        move |memory| {
+            // The change comes after the first read of the password, one time.
+            world::Hooked::new(memory, move |store, user| {
+                if !done.swap(true, Ordering::SeqCst) {
+                    change_password_in_store(store, user);
+                }
+            })
+        }
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(done.load(Ordering::SeqCst));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // The link of the confirmation that the sign-in sent gives no session.
+    let (challenge, token) = world::confirmation_link(&world);
+    let confirmed = world::confirm_device(&world, &mut browser, &challenge, &token);
+    assert_ne!(confirmed.status(), 200, "{}", world::text(&confirmed));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
