@@ -5,7 +5,7 @@
 -- also gets the mark after its expiry. Its sign-in can still be in progress.
 -- Parameters: ? the time now, ? the user, ? the time now.
 UPDATE pqauth_challenges
-SET denied_after_sign_in = COALESCE(denied_after_sign_in, consumed_at IS NOT NULL),
+SET denied_after_sign_in = COALESCE(denied_after_sign_in <> 0, consumed_at IS NOT NULL),
     consumed_at = COALESCE(consumed_at, ?)
 WHERE user_id = ?
     AND (

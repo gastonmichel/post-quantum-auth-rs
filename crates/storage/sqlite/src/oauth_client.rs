@@ -18,7 +18,7 @@ use pqauth_types::{Email, IdentityId, Timestamp, UserId};
 
 use crate::challenges::insert_challenge;
 use crate::convert::{
-    count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
+    count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::list::{List, ListStore, changes_one, row, statement, write};
 use crate::users::insert_user;
@@ -194,7 +194,7 @@ pub async fn find_flow(
             created_at: timestamp(row.created_at)?,
             expires_at: timestamp(row.expires_at)?,
             consumed_at: optional_timestamp(row.consumed_at)?,
-            denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
+            denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
         };
         let (link, step_up) = match (row.link_user_id, row.link_session_id) {
             (Some(user), Some(session)) => {

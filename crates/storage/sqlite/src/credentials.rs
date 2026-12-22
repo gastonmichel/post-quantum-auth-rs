@@ -19,7 +19,7 @@ use pqauth_types::{ChallengeId, Email, SessionId, Timestamp, UserId};
 pub use crate::challenges::replace_challenge as replace_user_challenge;
 use crate::challenges::{claim, deny_user_sign_ins, expire_user_challenges, insert_challenge};
 use crate::convert::{
-    count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
+    count, deny_mark, digest, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::devices::delete_user_devices;
 use crate::list::{
@@ -107,7 +107,7 @@ macro_rules! challenge {
             created_at: timestamp($row.created_at)?,
             expires_at: timestamp($row.expires_at)?,
             consumed_at: optional_timestamp($row.consumed_at)?,
-            denied_after_sign_in: $row.denied_after_sign_in.map(flag).transpose()?,
+            denied_after_sign_in: $row.denied_after_sign_in.map(deny_mark),
         }
     };
 }

@@ -1014,3 +1014,264 @@ fn crd_6_ses_11_a_deny_during_a_sign_in_that_must_confirm_the_device_denies_its_
     assert!(confirmation.denied_after_sign_in.is_some());
     assert_eq!(world.ports.store.session_count(user), 0);
 }
+
+/// A world with a memory event sink (PLT-2).
+fn world_with_sink() -> (World, pqauth_testkit::MemoryEventSink) {
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let sink = sink.clone();
+        move |builder| builder.event_sink(sink)
+    });
+    (world, sink)
+}
+
+/// The `sign_in` events after the first `from` events of `sink`, as (outcome, subject, method).
+fn sign_ins_after(
+    sink: &pqauth_testkit::MemoryEventSink,
+    from: usize,
+) -> Vec<(
+    pqauth_core::events::Outcome,
+    Option<pqauth_core::events::Principal>,
+    Option<pqauth_core::session::AuthMethod>,
+)> {
+    sink.events()
+        .into_iter()
+        .skip(from)
+        .filter(|event| event.kind == pqauth_core::events::EventKind::SignIn)
+        .map(|event| (event.outcome, event.subject, event.method))
+        .collect()
+}
+
+/// Examines that the events after the first `from` events contain exactly one failed
+/// password sign-in about `subject`, and no address or password of the request (PLT-2).
+fn assert_one_failed_sign_in(
+    sink: &pqauth_testkit::MemoryEventSink,
+    from: usize,
+    subject: Option<pqauth_types::UserId>,
+    email: &str,
+    password: &str,
+) {
+    use pqauth_core::events::Outcome;
+    use pqauth_core::session::AuthMethod;
+    let sign_ins = sign_ins_after(sink, from);
+    assert_eq!(
+        sign_ins,
+        [(
+            Outcome::Failure,
+            subject.map(Into::into),
+            Some(AuthMethod::Password)
+        )],
+        "{sign_ins:?}"
+    );
+    let text = format!("{:?}", sink.events());
+    assert!(!text.contains(email), "{text}");
+    assert!(!text.contains(password), "{text}");
+}
+
+const WRONG: &str = "a wrong password, but long";
+
+#[test]
+fn plt_2_a_wrong_password_records_one_failed_sign_in() {
+    let (world, sink) = world_with_sink();
+    let user = world.password_user(1, GOOD);
+    let response = sign_in_from(&world, 1, "user1@example.com", WRONG);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", WRONG);
+}
+
+#[test]
+fn plt_2_an_unknown_address_records_one_failed_sign_in_with_no_subject() {
+    let (world, sink) = world_with_sink();
+    let response = sign_in_from(&world, 1, "nobody@example.com", GOOD);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_one_failed_sign_in(&sink, 0, None, "nobody@example.com", GOOD);
+}
+
+#[test]
+fn plt_2_an_account_with_no_password_records_one_failed_sign_in() {
+    let (world, sink) = world_with_sink();
+    let user = world.user(1);
+    let response = sign_in_from(&world, 1, "user1@example.com", GOOD);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
+}
+
+#[test]
+fn plt_2_a_locked_account_records_one_failed_sign_in() {
+    let (world, sink) = world_with_sink();
+    let user = world.password_user(1, GOOD);
+    for n in 1..=10 {
+        sign_in_from(&world, n, "user1@example.com", WRONG);
+    }
+    world.ports.clock.advance(Duration::from_mins(2));
+    let from = sink.events().len();
+    let response = sign_in_from(&world, 20, "user1@example.com", GOOD);
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    assert_one_failed_sign_in(&sink, from, Some(user), "user1@example.com", GOOD);
+}
+
+#[test]
+fn plt_2_a_password_with_the_forced_reset_mark_records_one_failed_sign_in() {
+    let (world, sink) = world_with_sink();
+    let user = world.user(1);
+    let row = pqauth_credentials::store::StoredPassword {
+        hash: password::hash(
+            &world::SMALL,
+            &Secret::new(String::from(GOOD)),
+            None,
+            &world.ports.entropy(),
+        )
+        .unwrap(),
+        pepper_version: None,
+        reset_required_at: Some(world.now()),
+        updated_at: world.now(),
+    };
+    now_or_never(world.ports.store.create_password(user, &row))
+        .unwrap()
+        .unwrap();
+    let mut known = world.known_browser(user, 1);
+    let response = known.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
+}
+
+#[test]
+fn plt_2_a_hook_refusal_records_exactly_one_failed_sign_in() {
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let sink = sink.clone();
+        move |builder| builder.hooks(Refuses).event_sink(sink)
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(problem(&response), (403, String::from("account_disabled")));
+    assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
+}
+
+#[test]
+fn crd_6_plt_2_a_sign_in_that_a_change_refuses_records_exactly_one_failed_sign_in() {
+    use pqauth_core::events::Outcome;
+    let hook = ChangeInHook::default();
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let hook = hook.clone();
+        let sink = sink.clone();
+        move |builder| builder.hooks(hook).event_sink(sink)
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let failures: Vec<_> = sign_ins_after(&sink, 0)
+        .into_iter()
+        .filter(|(outcome, _, _)| *outcome == Outcome::Failure)
+        .collect();
+    assert_eq!(
+        failures,
+        [(
+            Outcome::Failure,
+            Some(user.into()),
+            Some(pqauth_core::session::AuthMethod::Password)
+        )]
+    );
+}
+
+/// An event sink that, while it is silent, never answers for a `sign_in` event. It keeps
+/// each other event (PLT-2).
+#[derive(Clone, Default)]
+struct SilentForSignIn(
+    pqauth_testkit::MemoryEventSink,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+
+impl pqauth_core::events::EventSink for SilentForSignIn {
+    fn record<'a>(
+        &'a self,
+        event: &'a pqauth_core::events::AuditEvent,
+    ) -> BoxFuture<'a, Result<(), pqauth_core::events::SinkError>> {
+        if event.kind == pqauth_core::events::EventKind::SignIn && self.1.load(Ordering::SeqCst) {
+            return Box::pin(core::future::pending());
+        }
+        self.0.record(event)
+    }
+}
+
+fn world_with_silent_sink() -> (World, SilentForSignIn) {
+    let sink = SilentForSignIn::default();
+    let world = World::with(|config| config, {
+        let sink = sink.clone();
+        move |builder| builder.event_sink(sink)
+    });
+    (world, sink)
+}
+
+/// Sends 10 sign-ins for `email` with `password`. The sink does not answer, and the test
+/// drops each request in the call of the sink. Then the lock must refuse the next sign-in
+/// (ARC-7, QA-7, PLT-2).
+fn assert_failures_in_a_silent_sink_start_the_lock(
+    (world, sink): &(World, SilentForSignIn),
+    email: &str,
+    password: &str,
+) {
+    sink.1.store(true, Ordering::SeqCst);
+    for n in 1..=10 {
+        let mut request = Browser::default().request(SIGN_IN, &body(email, password));
+        request
+            .extensions_mut()
+            .insert(PeerAddress(format!("192.0.2.{n}").parse().unwrap()));
+        assert!(now_or_never(world.service.handle(request)).is_none());
+    }
+    sink.1.store(false, Ordering::SeqCst);
+    world.ports.clock.advance(Duration::from_mins(2));
+    let response = sign_in_from(world, 20, email, GOOD);
+    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+}
+
+#[test]
+fn arc_7_plt_2_a_wrong_password_is_counted_before_a_silent_sink() {
+    let world = world_with_silent_sink();
+    world.0.password_user(1, GOOD);
+    assert_failures_in_a_silent_sink_start_the_lock(&world, "user1@example.com", WRONG);
+}
+
+#[test]
+fn arc_7_plt_2_an_unknown_address_is_counted_before_a_silent_sink() {
+    let world = world_with_silent_sink();
+    assert_failures_in_a_silent_sink_start_the_lock(&world, "nobody@example.com", GOOD);
+}
+
+#[test]
+fn arc_7_plt_2_an_account_with_no_password_is_counted_before_a_silent_sink() {
+    let world = world_with_silent_sink();
+    world.0.user(1);
+    assert_failures_in_a_silent_sink_start_the_lock(&world, "user1@example.com", GOOD);
+}
+
+#[test]
+fn plt_2_a_correct_password_for_an_unverified_address_records_one_failed_sign_in() {
+    let (world, sink) = world_with_sink();
+    let user = world.unverified_password_user(1, GOOD);
+    let response = Browser::default().post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (403, String::from("email_not_verified"))
+    );
+    assert_one_failed_sign_in(&sink, 0, Some(user), "user1@example.com", GOOD);
+}

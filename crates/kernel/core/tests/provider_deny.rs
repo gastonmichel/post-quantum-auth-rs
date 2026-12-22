@@ -470,3 +470,19 @@ fn ses_11_ses_12_a_deny_of_a_password_sign_in_locks_and_resets_and_unlinks_nothi
     assert_eq!(messages.len(), 2);
     assert!(matches!(messages[1], OutboundEmail::ForcedPasswordReset(_)));
 }
+
+#[test]
+fn ses_11_tfa_7_a_deny_of_a_social_sign_in_keeps_the_second_factor_challenge_of_a_different_sign_in()
+ {
+    let test = Test::with(true, true);
+    // A password sign-in of the user waits for its second factor.
+    let first = test.start(Authenticated::new(test.user));
+    let token = test.link().1;
+    let second = test.answer(&first, FactorKind::DeviceConfirmation, Some(token));
+    let second = second.unwrap();
+    test.sign_in(false);
+    let link = test.link();
+    assert_eq!(test.deny(&link), Ok(()));
+    assert_eq!(test.answer(&second, FactorKind::Totp, None), None);
+    assert_eq!(test.sessions(), 1);
+}

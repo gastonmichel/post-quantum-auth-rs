@@ -1235,3 +1235,130 @@ fn ses_11_a_change_of_the_address_during_a_sign_in_sends_no_confirmation_link() 
         assert_eq!(open, 0, "{delete}");
     }
 }
+
+#[test]
+fn ses_11_a_deny_of_a_pending_password_sign_in_ends_the_other_device_confirmations() {
+    let world = World::new();
+    let user = world.user(1);
+    let kept = known_browser(&world, user);
+    let mut first = Browser::default();
+    sign_in(&world, &mut first, user).unwrap();
+    let (first_id, first_token) = confirmation_link(&world);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    deny(&world, id, &token).unwrap();
+    let error = confirm(&world, &mut first, first_id, &first_token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert!(first.session.is_none());
+    // The deny of a pending sign-in keeps the sessions and the devices.
+    assert!(kept.session.is_some());
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}
+
+#[test]
+fn ses_11_a_deny_of_a_pending_password_sign_in_ends_a_pending_second_factor_challenge() {
+    let world = World::with(|builder| builder.feature(TwoFactor));
+    let user = world.user(1);
+    let mut owner = Browser::default();
+    sign_in(&world, &mut owner, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let body = confirm(&world, &mut owner, id, &token).unwrap();
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    deny(&world, id, &token).unwrap();
+    let error = second_factor(&world, &mut owner, &body).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    assert!(owner.session.is_none());
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn ses_11_a_repeated_deny_of_a_pending_password_sign_in_gives_the_same_result() {
+    let (world, lock) = locking_world(1);
+    let user = world.user(1);
+    let kept = known_browser(&world, user);
+    let mut first = Browser::default();
+    sign_in(&world, &mut first, user).unwrap();
+    let (first_id, first_token) = confirmation_link(&world);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    // The first deny fails at the lock. The client sends the deny again, and then a third time.
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Unavailable);
+    deny(&world, id, &token).unwrap();
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeExpired);
+    assert_eq!(lock.locked.lock().unwrap().as_slice(), [user]);
+    let error = confirm(&world, &mut first, first_id, &first_token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+    let denied = world.ports.store.challenge(id).unwrap();
+    assert_eq!(denied.denied_after_sign_in, Some(false));
+    assert!(kept.session.is_some());
+    assert_eq!(world.ports.store.session_count(user), 1);
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}
+
+/// A credential lock that starts a password sign-in on a new browser, one time. Thus that
+/// sign-in verified the password before the lock, and it writes its challenge during the lock.
+#[derive(Clone, Default)]
+struct SignInInLock(Arc<Mutex<Option<Auth>>>);
+
+impl CredentialLock for SignInInLock {
+    fn lock<'a>(&'a self, _cx: &'a Cx<'a>, user: UserId) -> BoxFuture<'a, Result<(), AuthError>> {
+        let auth = self.0.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(auth) = auth {
+                let cx = Cx::new(&auth, Browser::default().caller());
+                complete_sign_in(&cx, password(user)).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Feature for SignInInLock {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.credential_lock(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+#[test]
+fn ses_11_a_sign_in_that_starts_its_challenge_during_the_lock_of_a_deny_does_not_stay_open() {
+    use pqauth_core::challenge::ChallengePurpose;
+    let lock = SignInInLock::default();
+    let world = World::with({
+        let lock = lock.clone();
+        move |builder| builder.feature(lock)
+    });
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    *lock.0.lock().unwrap() = Some(world.auth.clone());
+    deny(&world, id, &token).unwrap();
+    assert!(lock.0.lock().unwrap().is_none());
+    let rows = world.ports.store.challenges();
+    let started = rows
+        .iter()
+        .filter(|row| row.purpose == ChallengePurpose::DeviceConfirmation && row.id != id);
+    assert_eq!(started.count(), 1);
+    let open = open_challenges(&world, user, ChallengePurpose::DeviceConfirmation);
+    assert_eq!(open, 0);
+}
