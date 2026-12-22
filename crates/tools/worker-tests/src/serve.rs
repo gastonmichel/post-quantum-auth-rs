@@ -143,6 +143,10 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         sto_3_tfa_8_the_deletion_of_a_factor_with_a_corrupt_status_gives_the_removal,
         sto_3_tfa_4_a_removal_of_a_factor_with_a_corrupt_status_does_each_step,
         sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends_the_sign_ins_and_the_skips,
+        sto_3_ses_11_deny_challenge_with_a_corrupt_mark_gives_a_deny_after_the_sign_in,
+        sto_3_ses_11_deny_sign_ins_with_a_corrupt_mark_writes_1,
+        sto_3_ses_11_set_user_email_with_a_corrupt_mark_writes_the_address,
+        sto_3_ses_11_delete_user_with_a_corrupt_mark_deletes_the_user,
     }
     kernel_cases {
         qa_3_d1_runs_each_case_of_the_kernel_suite,
