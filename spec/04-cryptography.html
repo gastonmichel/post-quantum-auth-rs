@@ -56,6 +56,7 @@
   <tr><td>Bearer secrets</td><td>256 bits from the operating system</td></tr>
   </tbody></table></div>
   <p>A suite is a closed enum, not a configuration struct. Applications cannot mix parameters. Each stored artifact has a one-byte suite tag. Thus a later suite can identify the data that this suite wrote, and no format changes when a second suite comes.</p>
+  <p>The authenticator of the user selects the parameter set of a passkey, not pqauth. Thus pqauth also verifies ML-DSA-44 and ML-DSA-87, only for a passkey (<a href="features/passkeys.html#PKY-2">PKY-2</a>). It never signs with these two sets, and no suite contains them.</p>
   <p><strong>No CNSA 2.0 build</strong> (decided on 2026-12-08). The earlier drafts had a second suite, <code>Suite::Cnsa2</code>, that a cargo feature selected: ML-DSA-87, SHA-384 and AES-256-GCM. You removed it from the scope. pqauth does not plan such a suite.</p>
   <p class="why"><b>Why</b> The CNSA parameters gave no compliance. Argon2id is not on the CNSA list, PKCE and the requests to AWS use SHA-256, and the backend has no validation. The second suite also had these costs:</p>
   <ul>
@@ -96,6 +97,7 @@ pub mod password {
 }
 pub fn ct_eq(a: &amp;[u8], b: &amp;[u8]) -&gt; bool;</code></pre>
 <p><code>SealPurpose</code>, <code>MacPurpose</code>, <code>SigContext</code> and <code>TokenKind</code> are closed enums. To add a use, you must add a variant. Thus, you can review all uses of key material in one file.</p>
+<p>The context of a WebAuthn assertion is a use of its own, and its context string is empty (RFC 9964). pqauth only verifies with it. A <code>Signer</code> for a key management service refuses this context, because a service key never signs an assertion.</p>
 <p>Each function that takes entropy returns a <code>Result</code>. The entropy source of the system can fail, and pqauth has no panics outside tests (<a href="01-principles.html#POL-8">POL-8</a>). If the source fails, the request stops with a server error, and pqauth issues no key, token or signature. The earlier draft showed these functions without an error.</p>
 
 <h2>Keys</h2>
@@ -270,9 +272,9 @@ bytes 30..    ciphertext and tag</code></pre>
   <div class="scroll"><table>
   <thead><tr><th>Parameter set</th><th>Public key</th><th>Signature</th><th>Typical JWT</th><th>JWK <code>pub</code> field</th></tr></thead>
   <tbody>
-  <tr><td>ML-DSA-44</td><td class="num">1,312 B</td><td class="num">2,420 B</td><td class="num">approximately 3.9 KB</td><td class="num">1,750 chars</td></tr>
+  <tr><td>ML-DSA-44 (only to verify passkeys)</td><td class="num">1,312 B</td><td class="num">2,420 B</td><td class="num">approximately 3.9 KB</td><td class="num">1,750 chars</td></tr>
   <tr><td>ML-DSA-65 (the suite)</td><td class="num">1,952 B</td><td class="num">3,309 B</td><td class="num">approximately 5.1 KB</td><td class="num">2,603 chars</td></tr>
-  <tr><td>ML-DSA-87 (not used)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
+  <tr><td>ML-DSA-87 (only to verify passkeys)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
   </tbody></table></div>
   <p>Because of these sizes, sessions are opaque tokens. A signed session does not fit in a 4 KB cookie. JWTs go only in the <code>Authorization</code> header or in a response body.</p>
   <p>You confirmed this record on 2026-12-09. When JOSE registers an ML-KEM algorithm, a new record can add JWE (<a href="#CRY-11">CRY-11</a>).</p>

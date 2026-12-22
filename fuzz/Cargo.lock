@@ -495,6 +495,7 @@ dependencies = [
  "pqauth-codec",
  "pqauth-crypto",
  "pqauth-jose",
+ "pqauth-passkeys",
  "pqauth-rt",
  "pqauth-types",
  "serde_json",
@@ -508,6 +509,16 @@ dependencies = [
  "pqauth-codec",
  "pqauth-crypto",
  "pqauth-rt",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pqauth-passkeys"
+version = "0.0.0"
+dependencies = [
+ "pqauth-codec",
+ "pqauth-crypto",
  "serde",
  "serde_json",
 ]

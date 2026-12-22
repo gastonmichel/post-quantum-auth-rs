@@ -395,6 +395,17 @@ fn cry_13_aws_refuses_a_sealed_key_with_no_request() {
     assert_eq!(http.requests(), []);
 }
 
+#[test]
+fn cry_8_aws_refuses_the_webauthn_context_with_no_request() {
+    let http = signing();
+    let signer = signer(http.clone(), None);
+    let key = public_key();
+    let input = SignInput::new(&key, SigContext::WebAuthn, b"m");
+    let result = now_or_never(signer.sign(SignerKey::External(KEY_ID), input)).unwrap();
+    assert_eq!(result, Err(SignerError::Refused));
+    assert_eq!(http.requests(), []);
+}
+
 // The answer with the public key
 
 /// Gives the result for the usual answer with the field `name` set to `value`.
