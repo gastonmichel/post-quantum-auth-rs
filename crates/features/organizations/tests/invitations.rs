@@ -503,6 +503,44 @@ fn org_3_a_new_invitation_to_the_same_address_stops_the_earlier_link() {
     assert_eq!(accepted.body["roles"], json!(["member"]));
 }
 
+/// STO-3: the store commits the new invitation, but the identifier of the replaced one is not
+/// readable. The server records the creation and sends the message. Then it gives the error.
+#[test]
+fn sto_3_org_3_a_replaced_invitation_that_is_not_readable_does_not_stop_the_steps() {
+    let team = Team::new();
+    let first = team.invited(&team.owner, &["admin"]);
+    team.world.corrupt_rows();
+    let mut seen = team.world.events.events().len();
+    let sent = team.messages().len();
+    let answer = team.invite(&team.owner, "user4@example.com", &["member"]);
+    assert_eq!(answer.status, 500, "{answer:?}");
+    assert_eq!(team.status(&first.id), "canceled");
+    let list = team.owner.get(&team.world, &team.path(""));
+    let items = list.body["items"].as_array().unwrap().iter();
+    let mut pending = items.filter(|item| item["status"] == "pending");
+    let second: InvitationId = pending.next().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let events = team.world.new_events(&mut seen).into_iter();
+    let kinds: Vec<_> = events.map(|event| event.kind).collect();
+    let created = InvitationChange {
+        invitation_id: second,
+    };
+    assert_eq!(kinds, [EventKind::InvitationCreated(created)]);
+    let mut messages = team.messages();
+    assert_eq!(messages.len(), sent + 1);
+    let message = messages.pop().unwrap();
+    assert_eq!(message.to.as_str().to_lowercase(), "user4@example.com");
+    let second = Invited {
+        id: second.to_string(),
+        token: link_token(&message),
+    };
+    let accepted = team.eve.post(&team.world, ACCEPT, &second.by_token());
+    assert_eq!(accepted.body["roles"], json!(["member"]));
+}
+
 #[test]
 fn org_3_an_organization_has_a_maximum_count_of_open_invitations() {
     let team = Team::in_world(World::with(

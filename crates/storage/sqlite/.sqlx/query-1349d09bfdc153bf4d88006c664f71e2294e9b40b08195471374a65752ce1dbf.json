@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Tells which given fields of a user who is not deleted are different from the stored values\n-- (API-9, PLT-2, STO-3). Each column is an integer. Thus pqauth can read the result also when a\n-- stored text is not readable. IS NOT also compares a null value.\n-- Parameters: ? 1 if the name is given, ? the name or null, ? 1 if the image is given, ? the\n-- address of the image or null, ? the user.\nSELECT\n    (? AND u.name IS NOT ?) AS \"name!: i64\",\n    (? AND u.image_url IS NOT ?) AS \"image_url!: i64\"\nFROM pqauth_users AS u\nJOIN pqauth_principals AS pr ON pr.id = u.id\nWHERE u.id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "image_url!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "1349d09bfdc153bf4d88006c664f71e2294e9b40b08195471374a65752ce1dbf"
+}

@@ -161,8 +161,8 @@ pub async fn delete_totp_committed(
     store: &impl ListStore,
     user: UserId,
 ) -> Result<Committed<bool>, StoreError> {
-    // The statements of `end_skips` change rows only while the factor is active. Thus they are
-    // before the deletion (TFA-5, TFA-8).
+    // The statements of `end_skips` change rows only while the factor is not pending. Thus they
+    // are before the deletion (TFA-5, TFA-8).
     let mut list = List::default();
     end_skips(&mut list, user);
     let status = list.read(delete_factor(user));

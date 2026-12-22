@@ -4,7 +4,7 @@
 
 use core::cell::Cell;
 use core::net::IpAddr;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
@@ -16,7 +16,7 @@ use pqauth_core::ports::{BoxFuture, Clock as _};
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::{TableRows, User, UserStore as _};
 use pqauth_core::{Auth, AuthBuilder, BaseUrl, WithStore};
 use pqauth_crypto::token::{self, TokenKind};
@@ -47,6 +47,9 @@ pub struct Racing {
     before_write: Arc<Mutex<Option<Change>>>,
     /// The count of the searches for the open invitations to an address.
     open_searches: Arc<AtomicUsize>,
+    /// If `true`, a creation of an invitation commits, and then gives the error of a row that is
+    /// not readable, as SQLite and D1 do with a corrupt row (STO-3).
+    corrupt_rows: Arc<AtomicBool>,
 }
 
 impl Racing {
@@ -177,7 +180,32 @@ impl OrganizationStore for Racing {
 impl InvitationStore for Racing {
     fn create_invitation<'a>(&'a self, new: &'a NewInvitation<'a>) -> Stored<'a, Invited> {
         self.run_change();
-        self.store.create_invitation(new)
+        Box::pin(async move {
+            let invited = self.store.create_invitation(new).await?;
+            let corrupt = self.corrupt_rows.load(Ordering::SeqCst);
+            match invited {
+                Invited::Done { .. } if corrupt => Err(StoreError::InvalidRow),
+                invited => Ok(invited),
+            }
+        })
+    }
+    fn create_invitation_committed<'a>(
+        &'a self,
+        new: &'a NewInvitation<'a>,
+    ) -> Stored<'a, Committed<Invited>> {
+        self.run_change();
+        Box::pin(async move {
+            let invited = self.store.create_invitation(new).await?;
+            let corrupt = self.corrupt_rows.load(Ordering::SeqCst);
+            Ok(match invited {
+                // The identifier of the replaced invitation is not readable.
+                Invited::Done { .. } if corrupt => Committed::new(
+                    Invited::Done { replaced: None },
+                    Err(StoreError::InvalidRow),
+                ),
+                invited => Committed::readable(invited),
+            })
+        })
     }
     fn list_invitations(
         &self,
@@ -267,6 +295,7 @@ impl World {
             store: ports.store.clone(),
             before_write: Arc::default(),
             open_searches: Arc::default(),
+            corrupt_rows: Arc::default(),
         };
         let many = Limit::new(1_000, Duration::from_mins(1));
         let builder = pqauth_testkit::builder(&ports)
@@ -298,6 +327,12 @@ impl World {
     /// Runs `change` before each change of an organization or a member, after its read.
     pub fn before_write(&self, change: impl FnMut(&MemoryStore) + Send + 'static) {
         *self.racing.before_write.lock().unwrap() = Some(Box::new(change));
+    }
+
+    /// After this call, a creation of an invitation commits, and then gives the error of a row
+    /// that is not readable (STO-3).
+    pub fn corrupt_rows(&self) {
+        self.racing.corrupt_rows.store(true, Ordering::SeqCst);
     }
 
     /// Gives the count of the searches for the open invitations to an address (QA-7).

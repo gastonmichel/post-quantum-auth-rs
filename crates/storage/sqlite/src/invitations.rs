@@ -3,7 +3,7 @@
 //! The macro [`invitation_store!`](crate::invitation_store) makes the implementation of the trait
 //! for a store that runs lists.
 
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 #[doc(hidden)]
 pub use pqauth_organizations::store as types;
 use pqauth_organizations::store::{
@@ -116,6 +116,13 @@ pub async fn create_invitation(
     store: &impl ListStore,
     new: &NewInvitation<'_>,
 ) -> Result<Invited, StoreError> {
+    create_invitation_committed(store, new).await?.into_result()
+}
+
+pub async fn create_invitation_committed(
+    store: &impl ListStore,
+    new: &NewInvitation<'_>,
+) -> Result<Committed<Invited>, StoreError> {
     // Compare the roles, examine the member, cancel the earlier invitation, examine the count,
     // and then write the invitation (ORG-3).
     let organization = new.organization;
@@ -166,10 +173,10 @@ pub async fn create_invitation(
             role.as_str()
         ));
     }
-    list.run(store, |mut results| {
-        let replaced = results.first(&replaced)?;
-        let replaced = replaced.map(|row| id(&row.id)).transpose()?;
-        Ok(Invited::Done { replaced })
+    list.run_committed(store, |results| {
+        let replaced = results.readable(&replaced).pop();
+        let replaced = replaced.and_then(|row| results.keep(id(&row.id)));
+        Invited::Done { replaced }
     })
     .await
 }
@@ -347,7 +354,8 @@ macro_rules! invitation_store {
         const _: () = {
             use $crate::invitations as lists;
             use $crate::invitations::reexport::{
-                BoxFuture, Email, InvitationId, OrganizationId, StoreError, Timestamp, UserId,
+                BoxFuture, Committed, Email, InvitationId, OrganizationId, StoreError, Timestamp,
+                UserId,
             };
             use $crate::invitations::types::{
                 Acceptance, Answered, Authority, InvitationKey, InvitationStore, Invited,
@@ -360,6 +368,13 @@ macro_rules! invitation_store {
                     new: &'a NewInvitation<'a>,
                 ) -> BoxFuture<'a, Result<Invited, StoreError>> {
                     Box::pin(lists::create_invitation(self, new))
+                }
+
+                fn create_invitation_committed<'a>(
+                    &'a self,
+                    new: &'a NewInvitation<'a>,
+                ) -> BoxFuture<'a, Result<Committed<Invited>, StoreError>> {
+                    Box::pin(lists::create_invitation_committed(self, new))
                 }
 
                 fn list_invitations(
@@ -443,7 +458,7 @@ macro_rules! invitation_store {
 #[doc(hidden)]
 pub mod reexport {
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::store::{Committed, StoreError};
     pub use pqauth_types::{Email, InvitationId, OrganizationId, Timestamp, UserId};
 }
 

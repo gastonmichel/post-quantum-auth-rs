@@ -17,7 +17,8 @@ use crate::kernel::now;
 use crate::operation::Reply;
 use crate::route::Requirement;
 use crate::sessions::session_for;
-use crate::user::{ProfileChange, ProfileUpdate, UserProfile};
+use crate::store::StoreError;
+use crate::user::{ProfileUpdate, UserProfile};
 
 /// The maximum length of a name, in characters. It is the limit of the admin feature (ADM-1).
 const MAX_NAME_LEN: usize = 100;
@@ -207,12 +208,16 @@ pub async fn change_user(
     };
     // PLT-2: the store compares the values in the batch of the write. A read before the batch can
     // be old, because a different request can change the user after it.
-    let changed = store.change_user_profile(user, update, now(cx.auth())?);
-    let ProfileChange { profile, fields } = changed.await?.ok_or_else(gone)?;
+    let changed = store.change_user_profile_committed(user, update, now(cx.auth())?);
+    // STO-3: the batch is committed also if a row is not readable. Thus the event comes first.
+    let (changed, rows) = changed.await?.into_parts();
+    let (profile, fields) = changed.ok_or_else(gone)?;
     if !fields.is_empty() {
         let change = EventKind::UserChanged(UserChange { fields });
         record(cx, Event::new(change, Outcome::Success).subject(user)).await;
     }
+    rows?;
+    let profile = profile.ok_or(StoreError::InvalidRow)?;
     Ok(Reply::new(UserOutput::from(profile)))
 }
 

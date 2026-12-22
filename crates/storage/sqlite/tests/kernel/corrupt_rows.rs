@@ -11,13 +11,14 @@ use pqauth_admin::{AdminConfig, AdminFeature, AuthAdmin as _, Change, UserChange
 use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _, PendingSignIn};
 use pqauth_core::contracts::{Contracts, FactorKind, KernelEvent, Listener};
 use pqauth_core::deletion::remove_factors;
-use pqauth_core::device::DeviceStore as _;
+use pqauth_core::device::{DeviceStore as _, KnownDevice};
 use pqauth_core::devices::{DenySignInInput, deny_sign_in};
 use pqauth_core::events::{Actor, EventKind, UserBan, UserChange};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{Operation as _, OperationId};
 use pqauth_core::ports::{BoxFuture, Clock as _, Entropy, EntropyError};
+use pqauth_core::profile::{Change as Field, ChangeUserInput, change_user};
 use pqauth_core::route::Route;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
@@ -51,8 +52,8 @@ use pqauth_two_factor::store::{
 };
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
 use pqauth_types::{
-    ChallengeId, Email, EnrollmentId, OAuthClientId, OAuthGrantId, RecoveryCodeId, Secret,
-    SessionId, Timestamp,
+    ChallengeId, DeviceId, Email, EnrollmentId, OAuthClientId, OAuthGrantId, RecoveryCodeId,
+    Secret, SessionId, Timestamp,
 };
 use sqlx::SqlitePool;
 
@@ -1335,6 +1336,122 @@ fn sto_3_tfa_4_a_removal_of_factors_with_a_corrupt_status_records_the_event_and_
                 assert_eq!(world.events.events()[0].actor, actor);
                 world.assert_messages(FACTOR_NOTICE).await;
                 world.assert_no_factor().await;
+            });
+        }
+    }
+}
+
+/// API-9, PLT-2: the batch writes the profile also when the stored image is not readable. Then the
+/// server records the change before it gives the error of the row.
+#[test]
+fn sto_3_plt_2_a_change_of_the_profile_with_a_corrupt_image_records_the_change() {
+    let set = |value: &str| Field::Set(value.to_owned());
+    // The input, the changed fields, and the name after the change.
+    for (name, image_url, fields, after) in [
+        (set("Grace"), Field::Keep, vec!["name"], "Grace"),
+        (
+            Field::Keep,
+            set("https://example.com/a.png"),
+            vec!["image_url"],
+            "Ada",
+        ),
+        (set("Ada"), Field::Keep, vec![], "Ada"),
+    ] {
+        given(|world| async move {
+            sqlx::query(include_str!("../sql/user_image_bytes.sql"))
+                .bind(vec![0xFF_u8])
+                .bind(world.user.id.to_string())
+                .execute(&world.pool)
+                .await
+                .unwrap();
+            let input = ChangeUserInput { name, image_url };
+            let result = change_user(&world.cx().await, input).await;
+            assert_invalid_row(result.map(|_| ()));
+            let audit = if fields.is_empty() {
+                vec![]
+            } else {
+                vec![EventKind::UserChanged(UserChange { fields })]
+            };
+            assert_eq!(world.audit(), audit);
+            let found = world.store.find_user(world.user.id).await.unwrap();
+            assert_eq!(found.unwrap().name.as_deref(), Some(after));
+        });
+    }
+}
+
+impl World {
+    /// Writes a known device of the user with a skip, and an open second-factor sign-in of the
+    /// user on that device. Gives the device and the sign-in.
+    async fn write_skip_and_sign_in(&self) -> (DeviceId, ChallengeId) {
+        let device = KnownDevice {
+            id: DeviceId::new(self.at(0), [3; 10]).unwrap(),
+            user_id: self.user.id,
+            token_digest: digest(93),
+            label: None,
+            ip: None,
+            created_at: self.at(0),
+            last_used_at: self.at(0),
+            expires_at: self.at(600),
+            skip_second_factor_until: Some(self.at(300)),
+        };
+        self.store.create_device(&device).await.unwrap();
+        let (sign_in, _) = self.link(30, ChallengePurpose::SignInPending);
+        let pending = PendingSignIn {
+            first: MethodRecord {
+                method: AuthMethod::Password,
+                strength: Strength::Symmetric,
+                at: self.at(0),
+            },
+            persistent: true,
+            known_device: Some(device.id),
+            binding_digest: digest(94),
+            factors: vec![FactorKind::Totp],
+            identity: None,
+        };
+        let written = self.store.create_pending_sign_in(&sign_in, &pending).await;
+        written.unwrap();
+        (device.id, sign_in.id)
+    }
+}
+
+/// TFA-4, TFA-5: a factor whose status is not readable was possibly active. Thus its removal also
+/// ends the second-factor sign-ins and the skips of the user.
+#[test]
+fn sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends_the_sign_ins_and_the_skips() {
+    for status in CORRUPT_STATUSES {
+        for application in [false, true] {
+            given(|world| async move {
+                // The import of the factor ends the skips. Thus the skip comes after it.
+                world.write_corrupt_factor(status).await;
+                let (device, sign_in) = world.write_skip_and_sign_in().await;
+                let user = world.user.id;
+                let removed = if application {
+                    world
+                        .store
+                        .remove_factors_committed(user, world.at(1))
+                        .await
+                } else {
+                    world.store.delete_totp_committed(user).await
+                };
+                let expected = (true, Err(StoreError::InvalidRow));
+                assert_eq!(removed.map(Committed::into_parts), Ok(expected));
+                let devices = world.store.list_devices(user, world.at(1)).await.unwrap();
+                assert_eq!(devices[0].skip_second_factor_until, None);
+                let found = world.store.find_pending_sign_in(sign_in).await;
+                let (challenge, _) = found.unwrap().unwrap();
+                if application {
+                    // The removal by the application also ends the sign-in (TFA-4, SES-11).
+                    assert_eq!(challenge.denied_after_sign_in, Some(false));
+                    assert!(challenge.consumed_at.is_some());
+                } else {
+                    // The sign-in can complete, but it cannot set a skip (TFA-5).
+                    assert_eq!(challenge.denied_after_sign_in, None);
+                    let claimed = world.store.claim_challenge(sign_in, world.at(2)).await;
+                    assert_eq!(claimed, Ok(true));
+                    let until = world.at(400);
+                    let set = world.store.set_device_skip(user, device, sign_in, until);
+                    assert_eq!(set.await, Ok(false));
+                }
             });
         }
     }

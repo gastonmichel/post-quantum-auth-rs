@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::SessionStore as _;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::UserStore as _;
 use pqauth_organizations::store::{
     Acceptance, Answered, Authority, InvitationStatus, InvitationStore as _, Invited, MemberUpdate,
@@ -20,7 +20,7 @@ use pqauth_types::{Email, InvitationId, OrganizationId, Timestamp, UserId};
 use worker::D1Database;
 
 use crate::check::{Check, equal};
-use crate::database::query;
+use crate::database::{Value as Parameter, query};
 use crate::kernel::{Case, cases, statement};
 use crate::kernel_races::{
     REQUESTS, at, digest, given, one_of, session, session_id, text, user, user_id,
@@ -838,4 +838,59 @@ pub(crate) async fn org_3_one_of_the_acceptances_at_the_same_time_gives_one_owne
         is(&change(&store, user, (user, OWNER), None).await?, written)?;
     }
     Ok(())
+}
+
+/// An identifier with the length of an identifier that is not one. pqauth does not write it.
+const NOT_AN_ID: &str = "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz";
+
+/// STO-3: the identifier of the replaced invitation is not readable. The batch cancels it, writes
+/// the new invitation, and gives the error of the row with the result.
+pub(crate) async fn sto_3_create_invitation_committed_gives_the_new_invitation_and_the_error_of_the_row(
+    context: Context,
+) -> Check {
+    let store = owned(&context).await?;
+    let sql = include_str!("../../../storage/sqlite/sql/organizations/invitation_create.sql");
+    let values = [
+        Parameter::Text(NOT_AN_ID.to_owned()),
+        Parameter::Text(organization_id(1)?.to_string()),
+        Parameter::Text(address(2)),
+        Parameter::Text(user_id(1)?.to_string()),
+        Parameter::Blob(digest(9).as_bytes().to_vec()),
+        Parameter::Integer(at(1)?.unix_micros()),
+        Parameter::Integer(at(1000)?.unix_micros()),
+    ];
+    query(&context.db, sql, values).await?;
+    let new = NewInvitation {
+        id: invitation_id(2)?,
+        organization: organization_id(1)?,
+        inviter: Authority {
+            caller: user_id(1)?,
+            roles: &[OWNER.to_owned()],
+        },
+        can_read_members: true,
+        email: &Email::new(address(2)),
+        roles: &[MEMBER.to_owned()],
+        token_digest: &digest(2),
+        created_at: at(1)?,
+        expires_at: at(1000)?,
+        max_open: MANY,
+    };
+    let created = store.create_invitation_committed(&new).await;
+    let done = Invited::Done { replaced: None };
+    let expected = (done, Err(StoreError::InvalidRow));
+    equal(&created.map(Committed::into_parts), &Ok(expected))?;
+    let found = store.find_invitation(organization_id(1)?, invitation_id(2)?);
+    let status = found.await.map(|found| found.map(|found| found.status));
+    equal(&status, &Ok(Some(InvitationStatus::Pending)))?;
+    // The batch canceled the corrupt invitation. Thus a new invitation replaces nothing.
+    let again = NewInvitation {
+        id: invitation_id(3)?,
+        token_digest: &digest(3),
+        ..new
+    };
+    let created = store.create_invitation_committed(&again).await;
+    let replaced = Invited::Done {
+        replaced: Some(invitation_id(2)?),
+    };
+    equal(&created.map(Committed::into_parts), &Ok((replaced, Ok(()))))
 }

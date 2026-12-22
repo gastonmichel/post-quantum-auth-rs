@@ -142,6 +142,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         sto_3_the_steps_run_after_a_commit_with_a_corrupt_session_row,
         sto_3_tfa_8_the_deletion_of_a_factor_with_a_corrupt_status_gives_the_removal,
         sto_3_tfa_4_a_removal_of_a_factor_with_a_corrupt_status_does_each_step,
+        sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends_the_sign_ins_and_the_skips,
     }
     kernel_cases {
         qa_3_d1_runs_each_case_of_the_kernel_suite,
@@ -689,6 +690,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         org_3_no_invitation_to_a_member_stays_open_after_an_acceptance_at_the_same_time,
         org_3_one_of_the_answers_to_an_invitation_at_the_same_time_wins,
         org_3_one_of_the_acceptances_at_the_same_time_gives_one_owner,
+        sto_3_create_invitation_committed_gives_the_new_invitation_and_the_error_of_the_row,
     }
     passwordless {
         qa_3_d1_runs_each_case_of_the_passwordless_suite,

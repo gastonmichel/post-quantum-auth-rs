@@ -5,7 +5,7 @@
 //! change an invitation come after these locks.
 
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{Committed, StoreError};
 use pqauth_organizations::store::{
     Acceptance, Answered, Authority, InvitationKey, InvitationStatus, InvitationStore, Invited,
     NewInvitation, OWNER, OpenInvitation, StoredInvitation, StoredOrganization,
@@ -138,6 +138,13 @@ impl InvitationStore for PgStore {
         &'a self,
         new: &'a NewInvitation<'a>,
     ) -> BoxFuture<'a, Result<Invited, StoreError>> {
+        Box::pin(async move { self.create_invitation_committed(new).await?.into_result() })
+    }
+
+    fn create_invitation_committed<'a>(
+        &'a self,
+        new: &'a NewInvitation<'a>,
+    ) -> BoxFuture<'a, Result<Committed<Invited>, StoreError>> {
         Box::pin(async move {
             // One batch: the locks, the compare of the roles, the member, the earlier
             // invitation, the count, and then the invitation (ORG-3, STO-3). An early return drops
@@ -145,7 +152,7 @@ impl InvitationStore for PgStore {
             let mut transaction = self.begin().await?;
             let expected = [(new.inviter.caller, new.inviter.roles)];
             if !lock_and_compare(&mut transaction, new.organization, &expected).await? {
-                return Ok(Invited::Stale);
+                return Ok(Committed::readable(Invited::Stale));
             }
             let organization = uuid(new.organization)?;
             let email = normalized_email(new.email);
@@ -159,7 +166,7 @@ impl InvitationStore for PgStore {
                 .await
                 .map_err(|e| store_error(&e))?;
                 if member {
-                    return Ok(Invited::AlreadyMember);
+                    return Ok(Committed::readable(Invited::AlreadyMember));
                 }
             }
             let replaced = sqlx::query_file_scalar!(
@@ -179,7 +186,7 @@ impl InvitationStore for PgStore {
             .await
             .map_err(|e| store_error(&e))?;
             if open >= i64::from(new.max_open) {
-                return Ok(Invited::MaximumOpen);
+                return Ok(Committed::readable(Invited::MaximumOpen));
             }
             let id = uuid(new.id)?;
             sqlx::query_file!(
@@ -197,8 +204,12 @@ impl InvitationStore for PgStore {
             .map_err(|e| store_error(&e))?;
             insert_invitation_roles(&mut transaction, id, new.roles).await?;
             commit(transaction).await?;
-            let replaced = replaced.map(crate::convert::id).transpose()?;
-            Ok(Invited::Done { replaced })
+            // The store committed. Thus an identifier that is not readable does not hide the new
+            // invitation (STO-3).
+            Ok(match replaced.map(crate::convert::id).transpose() {
+                Ok(replaced) => Committed::readable(Invited::Done { replaced }),
+                Err(error) => Committed::new(Invited::Done { replaced: None }, Err(error)),
+            })
         })
     }
 

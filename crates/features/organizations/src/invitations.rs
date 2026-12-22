@@ -150,7 +150,14 @@ impl Service {
                 expires_at,
                 max_open: self.config.max_open_invitations,
             };
-            match self.store.create_invitation(&new).await? {
+            // STO-3: the batch is committed also if a row is not readable. Thus the steps come
+            // first, and then the error of the row.
+            let (invited, rows) = self
+                .store
+                .create_invitation_committed(&new)
+                .await?
+                .into_parts();
+            match invited {
                 Invited::Done { replaced } => {
                     if let Some(replaced) = replaced {
                         let kind = EventKind::InvitationCanceled(change(replaced));
@@ -178,25 +185,30 @@ impl Service {
                 created_at: at,
                 expires_at,
             };
+            let mut sent = Ok(());
             // ARC-7: the answer does not show that the limit of the recipient stopped the message.
             if limit_recipient(cx, email.as_str()).await {
-                let message = OutboundEmail::OrganizationInvitation(OrganizationInvitation {
-                    to: email,
-                    // The server does not know the language of the invited person.
-                    locale: None,
-                    message_id: new_id(auth, at, MessageId::new)?,
-                    link: format!(
-                        "{}{}?token={}",
-                        auth.base_url().as_str(),
-                        self.config.invitation_page,
-                        token.expose_secret()
-                    ),
-                    expires_at,
-                    organization_name: found.organization.name,
-                    inviter_name: user.name.clone(),
+                sent = new_id(auth, at, MessageId::new).and_then(|message_id| {
+                    let message = OutboundEmail::OrganizationInvitation(OrganizationInvitation {
+                        to: email,
+                        // The server does not know the language of the invited person.
+                        locale: None,
+                        message_id,
+                        link: format!(
+                            "{}{}?token={}",
+                            auth.base_url().as_str(),
+                            self.config.invitation_page,
+                            token.expose_secret()
+                        ),
+                        expires_at,
+                        organization_name: found.organization.name,
+                        inviter_name: user.name.clone(),
+                    });
+                    send_mail(cx, message)
                 });
-                send_mail(cx, message)?;
             }
+            rows?;
+            sent?;
             return Ok(InvitationOutput::new(invitation, at));
         }
         Err(busy())
