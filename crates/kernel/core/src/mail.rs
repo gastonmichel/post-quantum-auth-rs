@@ -206,6 +206,15 @@ messages! {
         /// The data of the request.
         request: RequestData,
     }
+    /// The notice that the account has no password, in place of a reset link (CRD-5).
+    PasswordResetUnavailable {
+        /// The display name of the user, if the user has one.
+        display_name: Option<String>,
+        /// The link to the sign-in page.
+        link: String,
+        /// The data of the request.
+        request: RequestData,
+    }
     /// The password reset link that an administrator sent (ADM-4).
     AdminPasswordReset {
         /// The display name of the user, if the user has one.
@@ -453,7 +462,7 @@ mod tests {
         String::from("https://app.example/verify#token")
     }
 
-    /// One message of each of the 21 types of ADP-20, with the fields of its row.
+    /// One message of each of the 23 types of ADP-20, with the fields of its row.
     #[allow(clippy::too_many_lines)]
     fn one_of_each() -> Vec<OutboundEmail> {
         let expires_at = at(1_796_480_000_000_000);
@@ -650,21 +659,30 @@ mod tests {
                 to: to(),
                 locale: None,
                 message_id: id(22),
-                display_name: name,
+                display_name: name.clone(),
                 code: String::from("482913"),
                 expires_at,
+                request: request(),
+            }),
+            OutboundEmail::PasswordResetUnavailable(PasswordResetUnavailable {
+                to: to(),
+                locale: None,
+                message_id: id(23),
+                display_name: name,
+                link: link(),
                 request: request(),
             }),
         ]
     }
 
     #[test]
-    fn adp_20_the_list_has_22_message_types_with_different_names() {
+    fn adp_20_the_list_has_23_message_types_with_different_names() {
         let mut names: Vec<&str> = one_of_each().iter().map(OutboundEmail::type_name).collect();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
+        assert!(names.contains(&"PasswordResetUnavailable"));
         assert!(names.contains(&"SignInLocked"));
         assert!(names.contains(&"VerifyEmail"));
         assert!(names.contains(&"ApiKeyExpiring"));

@@ -8,7 +8,8 @@ use pqauth_core::contracts::{KernelEvent, active_key_count};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::limits;
 use pqauth_core::mail::{
-    OutboundEmail, PasswordChangeCause, PasswordChanged, PasswordReset, RequestData,
+    OutboundEmail, PasswordChangeCause, PasswordChanged, PasswordReset, PasswordResetUnavailable,
+    RequestData,
 };
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::sessions::{emit, remember_browser};
@@ -118,14 +119,16 @@ pqauth_core::described! {
 /// Accepts a reset request, and does the work after the response (CRD-5).
 ///
 /// The reply is always the same `202`. After the response, a user with a password gets a
-/// `PasswordReset` message, in the limit of the recipient (ARC-7). An unknown address and
-/// an account with no password get no message.
+/// `PasswordReset` message, in the limit of the recipient (ARC-7). A user with no password
+/// gets a `PasswordResetUnavailable` message in the same limit. An unknown address gets no
+/// message.
 ///
 /// # Errors
 ///
 /// Returns `validation_failed` for a text that is not an address.
 pub fn request_reset(
     cx: &Cx<'_>,
+    config: &CredentialsConfig,
     store: &Arc<dyn CredentialStore>,
     input: &RequestResetInput,
 ) -> Result<Reply<RequestResetOutput>, AuthError> {
@@ -139,10 +142,11 @@ pub fn request_reset(
     };
     let store = Arc::clone(store);
     let page = auth.session_config().password_reset_page.clone();
+    let sign_in_page = config.sign_in_page.clone();
     cx.auth().spawner().spawn(Box::pin(async move {
         let cx = Cx::new(&auth, caller);
         // ARC-11: the work after the response has no caller that can get an error.
-        let _ = send_reset(&cx, store.as_ref(), &email, &page).await;
+        let _ = send_reset(&cx, store.as_ref(), &email, &page, &sign_in_page).await;
     }));
     let mut reply = Reply::new(RequestResetOutput {});
     reply.effects.accepted = true;
@@ -150,25 +154,28 @@ pub fn request_reset(
 }
 
 /// Writes a `password_reset` challenge and sends its link to the user of `email` (CRD-5).
+///
+/// A user with no password gets the link to the sign-in page in place of a reset link.
 async fn send_reset(
     cx: &Cx<'_>,
     store: &dyn CredentialStore,
     email: &pqauth_types::Email,
     page: &str,
+    sign_in_page: &str,
 ) -> Result<(), AuthError> {
     let Some(user) = store.find_user_by_email(email).await? else {
         return Ok(());
     };
-    // CRD-5: an account with no password gets no reset link. ADP-20 has no message type
-    // for the notice of such an account.
-    if store.find_password(user.id).await?.is_none() {
-        return Ok(());
-    }
+    let has_password = store.find_password(user.id).await?.is_some();
     let Some(to) = user.email.clone() else {
         return Ok(());
     };
     if !limits::limit_recipient(cx, to.as_str()).await {
         return Ok(());
+    }
+    // CRD-5: an account with no password gets no reset link and no challenge.
+    if !has_password {
+        return send_unavailable(cx, user, to, sign_in_page).await;
     }
     let auth = cx.auth();
     let now = now(auth)?;
@@ -206,6 +213,32 @@ async fn send_reset(
         request: request_data(cx),
     };
     send_mail(cx, OutboundEmail::PasswordReset(message))
+}
+
+/// Sends the `PasswordResetUnavailable` message with the link to the sign-in page (CRD-5).
+///
+/// A user who has a different address now, or who is deleted, gets no message (ADM-4).
+async fn send_unavailable(
+    cx: &Cx<'_>,
+    user: User,
+    to: pqauth_types::Email,
+    sign_in_page: &str,
+) -> Result<(), AuthError> {
+    let auth = cx.auth();
+    let now = now(auth)?;
+    // ADM-4: the message must go to the address that the user has now.
+    if !keeps_address(cx, &user, &[], now).await? {
+        return Ok(());
+    }
+    let message = PasswordResetUnavailable {
+        to,
+        locale: cx.caller().locale.clone(),
+        message_id: new_id(auth, now, MessageId::new)?,
+        display_name: user.name,
+        link: format!("{}{sign_in_page}", auth.base_url().as_str()),
+        request: request_data(cx),
+    };
+    send_mail(cx, OutboundEmail::PasswordResetUnavailable(message))
 }
 
 /// Checks a reset token and does not close it (CRD-5).

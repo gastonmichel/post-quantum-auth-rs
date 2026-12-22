@@ -11,9 +11,9 @@ use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeviceConfirmation,
     EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
     LinkedProviderChange, LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause,
-    PasswordChanged, PasswordReset, ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts,
-    SecondFactorChange, SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink,
-    SignInLocked, Timestamp, VerifyEmail,
+    PasswordChanged, PasswordReset, PasswordResetUnavailable, ReauthenticationLink,
+    RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChange, SecondFactorChanged,
+    SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked, Timestamp, VerifyEmail,
 };
 
 use crate::RenderedEmail;
@@ -71,6 +71,20 @@ pub fn password_reset(m: &PasswordReset) -> RenderedEmail {
          Your password does not change.\n",
     );
     plain("Reset your password", text)
+}
+
+/// The default text of a [`PasswordResetUnavailable`] message.
+#[must_use]
+pub fn password_reset_unavailable(m: &PasswordResetUnavailable) -> RenderedEmail {
+    let text = format!(
+        "A person asked for a new password for this email address. \
+         The account of this address has no password.\n\n\
+         You can sign in with a different method, for example a provider that you linked \
+         to the account. Use this link to sign in:\n\n{}\n\n\
+         If you did not ask for a new password, you can ignore this message.\n",
+        m.link
+    );
+    plain("Your account has no password", text)
 }
 
 /// The default text of an [`AdminPasswordReset`] message.
