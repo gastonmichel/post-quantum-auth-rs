@@ -1,0 +1,130 @@
+//! A `PasskeyStore` that runs a step of a test between two calls of the feature, as a request
+//! at the same time does.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pqauth_core::challenge::Challenge;
+use pqauth_core::ports::BoxFuture;
+use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey};
+use pqauth_testkit::MemoryStore;
+use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
+
+/// A step that runs one time.
+type Step = Box<dyn FnOnce() + Send>;
+
+/// The steps that the store runs one time, each one at its point.
+#[derive(Clone, Default)]
+pub struct Hooks {
+    before_write: Arc<Mutex<Option<Step>>>,
+    after_find_challenge: Arc<Mutex<Option<Step>>>,
+    after_rename: Arc<Mutex<Option<Step>>>,
+}
+
+impl Hooks {
+    /// Runs `step` one time, immediately before the next write of a passkey.
+    pub fn before_write(&self, step: impl FnOnce() + Send + 'static) {
+        set(&self.before_write, step);
+    }
+
+    /// Runs `step` one time, immediately after the next find of a registration challenge.
+    pub fn after_find_challenge(&self, step: impl FnOnce() + Send + 'static) {
+        set(&self.after_find_challenge, step);
+    }
+
+    /// Runs `step` one time, immediately after the next new name of a passkey.
+    pub fn after_rename(&self, step: impl FnOnce() + Send + 'static) {
+        set(&self.after_rename, step);
+    }
+}
+
+fn set(slot: &Mutex<Option<Step>>, step: impl FnOnce() + Send + 'static) {
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(step));
+}
+
+fn run(slot: &Mutex<Option<Step>>) {
+    let step = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(step) = step {
+        step();
+    }
+}
+
+/// The memory store with the steps of [`Hooks`].
+pub struct HookedStore {
+    pub inner: MemoryStore,
+    pub hooks: Hooks,
+}
+
+impl PasskeyStore for HookedStore {
+    fn create_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+        max: u32,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
+        run(&self.hooks.before_write);
+        self.inner.create_passkey(passkey, max)
+    }
+
+    fn register_passkey<'a>(
+        &'a self,
+        passkey: &'a StoredPasskey,
+        max: u32,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
+        run(&self.hooks.before_write);
+        self.inner.register_passkey(passkey, max, challenge, now)
+    }
+
+    fn find_passkey<'a>(
+        &'a self,
+        credential_id: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<StoredPasskey>, StoreError>> {
+        self.inner.find_passkey(credential_id)
+    }
+
+    fn list_passkeys(&self, user: UserId) -> BoxFuture<'_, Result<Vec<StoredPasskey>, StoreError>> {
+        self.inner.list_passkeys(user)
+    }
+
+    fn rename_passkey<'a>(
+        &'a self,
+        user: UserId,
+        id: PasskeyId,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let renamed = pqauth_testkit::now_or_never(self.inner.rename_passkey(user, id, name));
+        let renamed = renamed.expect("the memory store waits for nothing");
+        run(&self.hooks.after_rename);
+        Box::pin(async move { renamed })
+    }
+
+    fn delete_passkey(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.inner.delete_passkey(user, id)
+    }
+
+    fn record_passkey_use(
+        &self,
+        id: PasskeyId,
+        sign_count: u32,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>> {
+        self.inner
+            .record_passkey_use(id, sign_count, backed_up, now)
+    }
+
+    fn find_registration_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let found = pqauth_testkit::now_or_never(self.inner.find_registration_challenge(digest));
+        let found = found.expect("the memory store waits for nothing");
+        run(&self.hooks.after_find_challenge);
+        Box::pin(async move { found })
+    }
+}

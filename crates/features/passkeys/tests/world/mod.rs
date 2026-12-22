@@ -3,6 +3,7 @@
 #![allow(dead_code, unreachable_pub)]
 
 pub mod authenticator;
+pub mod hooks;
 
 use core::time::Duration;
 
@@ -27,6 +28,7 @@ use pqauth_types::{Email, SessionId, Timestamp, UserId};
 use serde_json::{Value, json};
 
 pub use authenticator::Authenticator;
+pub use hooks::Hooks;
 
 pub type Builder = AuthBuilder<BaseUrl, WithStore<MemoryStore>>;
 
@@ -38,6 +40,8 @@ pub struct World {
     pub auth: Auth,
     pub service: AuthService,
     pub events: MemoryEventSink,
+    /// The steps that the store of the feature runs between two calls.
+    pub hooks: Hooks,
 }
 
 impl World {
@@ -67,7 +71,12 @@ impl World {
         if failing_mailer {
             builder = builder.mailer(FailingMailer);
         }
-        let feature = PasskeysFeature::new(config, builder.base_url_value(), ports.store.clone());
+        let hooks = Hooks::default();
+        let store = hooks::HookedStore {
+            inner: ports.store.clone(),
+            hooks: hooks.clone(),
+        };
+        let feature = PasskeysFeature::new(config, builder.base_url_value(), store);
         let auth = builder.feature(feature).build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
@@ -79,6 +88,7 @@ impl World {
             auth,
             service,
             events,
+            hooks,
         }
     }
 

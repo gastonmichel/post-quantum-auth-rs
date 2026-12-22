@@ -9,7 +9,7 @@
 mod world;
 
 use pqauth_codec::base64url;
-use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::challenge::{ChallengePurpose, ChallengeStore as _};
 use pqauth_passkeys::UserVerification;
 use pqauth_passkeys::store::PasskeyStore as _;
 use serde_json::{Value, json};
@@ -215,6 +215,23 @@ fn pky_9_one_challenge_creates_a_maximum_of_one_passkey() {
     let answer = ada.verify(&world, &Authenticator::new(2).create(&options.body), None);
     assert_eq!(answer.code(), INVALID_TOKEN);
     assert_eq!(world.stored(ada.user).len(), 1);
+}
+
+#[test]
+fn pky_9_ses_11_a_deny_between_the_checks_and_the_write_gives_invalid_token() {
+    let world = World::new();
+    let ada = world.client(1);
+    let options = ada.options(&world);
+    let store = world.ports.store.clone();
+    let (user, now) = (ada.user, world.now());
+    world.hooks.before_write(move || {
+        let denied = pqauth_testkit::now_or_never(store.deny_sign_ins(user, now));
+        denied.unwrap().unwrap();
+    });
+    let answer = ada.verify(&world, &Authenticator::new(1).create(&options.body), None);
+    assert_eq!(answer.code(), INVALID_TOKEN);
+    assert_eq!(world.stored(ada.user), []);
+    assert_eq!(world.passkey_events(), []);
 }
 
 #[test]

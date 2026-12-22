@@ -8,10 +8,11 @@ use pqauth_core::store::{StoreError, TokenDigest};
 #[doc(hidden)]
 pub use pqauth_passkeys::store as types;
 use pqauth_passkeys::store::{PasskeyCreated, PasskeyUse, StoredPasskey, name_fits};
-use pqauth_types::{PasskeyId, Timestamp, UserId};
+use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
 use pqauth_store_sql::rules::purpose_from_text;
 
+use crate::challenges::claim as claim_challenge;
 use crate::convert::{
     count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
@@ -98,17 +99,45 @@ pub async fn create_passkey(
     passkey: &StoredPasskey,
     max: u32,
 ) -> Result<PasskeyCreated, StoreError> {
+    create(store, passkey, max, None).await
+}
+
+pub async fn register_passkey(
+    store: &impl ListStore,
+    passkey: &StoredPasskey,
+    max: u32,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<PasskeyCreated, StoreError> {
+    create(store, passkey, max, Some((challenge, now))).await
+}
+
+/// Writes the passkey `passkey` in one list (PKY-4, PKY-9, STO-3). With `claim`, the list also
+/// claims the challenge at the time, after the find of the user.
+async fn create(
+    store: &impl ListStore,
+    passkey: &StoredPasskey,
+    max: u32,
+    claim: Option<(ChallengeId, Timestamp)>,
+) -> Result<PasskeyCreated, StoreError> {
     // An incorrect value comes before each other result (STO-13).
     if !passkey.fits_the_columns() {
         return Err(StoreError::Constraint);
     }
-    // Find the user, examine the credential and the count, write the passkey, then write the
-    // transports (PKY-4, STO-19). The last guard is false for a credential that exists.
+    // Find the user, claim the challenge, examine the credential and the count, write the
+    // passkey, then write the transports (PKY-4, PKY-9, STO-19). The last guard is false for a
+    // credential that exists.
     let mut list = List::default();
     list.must_exist(
         statement!("sql/passkeys/user_find.sql" => exists, text(passkey.user_id)),
         Err(StoreError::Deleted),
     );
+    if let Some((challenge, now)) = claim {
+        list.write_one(
+            claim_challenge(challenge, now),
+            Ok(PasskeyCreated::ChallengeNotClaimed),
+        );
+    }
     list.must_exist(
         statement!(
             "sql/passkeys/credential_free.sql" => exists,
@@ -264,7 +293,8 @@ macro_rules! passkey_store {
         const _: () = {
             use $crate::passkeys as lists;
             use $crate::passkeys::reexport::{
-                BoxFuture, Challenge, PasskeyId, StoreError, Timestamp, TokenDigest, UserId,
+                BoxFuture, Challenge, ChallengeId, PasskeyId, StoreError, Timestamp, TokenDigest,
+                UserId,
             };
             use $crate::passkeys::types::{
                 PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey,
@@ -277,6 +307,16 @@ macro_rules! passkey_store {
                     max: u32,
                 ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
                     Box::pin(lists::create_passkey(self, passkey, max))
+                }
+
+                fn register_passkey<'a>(
+                    &'a self,
+                    passkey: &'a StoredPasskey,
+                    max: u32,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
+                    Box::pin(lists::register_passkey(self, passkey, max, challenge, now))
                 }
 
                 fn find_passkey<'a>(
@@ -339,7 +379,7 @@ pub mod reexport {
     pub use pqauth_core::challenge::Challenge;
     pub use pqauth_core::ports::BoxFuture;
     pub use pqauth_core::store::{StoreError, TokenDigest};
-    pub use pqauth_types::{PasskeyId, Timestamp, UserId};
+    pub use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 }
 
 #[cfg(not(target_arch = "wasm32"))]
