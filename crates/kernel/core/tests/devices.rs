@@ -1362,3 +1362,64 @@ fn ses_11_a_sign_in_that_starts_its_challenge_during_the_lock_of_a_deny_does_not
     let open = open_challenges(&world, user, ChallengePurpose::DeviceConfirmation);
     assert_eq!(open, 0);
 }
+
+/// Gives the `challenge_failed` events of `sink`.
+fn challenge_failures(
+    sink: &pqauth_testkit::MemoryEventSink,
+) -> Vec<pqauth_core::events::AuditEvent> {
+    sink.events()
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                pqauth_core::events::EventKind::ChallengeFailed(_)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn plt_2_ses_10_the_correct_link_in_the_wrong_browser_records_challenge_failed() {
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let events = sink.clone();
+    let world = World::with(|builder| builder.event_sink(events));
+    let user = world.user(1);
+    sign_in(&world, &mut Browser::default(), user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    let error = confirm(&world, &mut Browser::default(), id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::WrongBrowser);
+    assert_eq!(world.ports.store.challenge(id).unwrap().attempts, 0);
+    let found: Vec<_> = challenge_failures(&sink)
+        .into_iter()
+        .map(|event| (event.kind, event.outcome, event.subject))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            pqauth_core::events::EventKind::ChallengeFailed(id),
+            pqauth_core::events::Outcome::Failure,
+            Some(user.into())
+        )]
+    );
+}
+
+#[test]
+fn plt_2_ses_10_a_used_or_expired_link_in_the_wrong_browser_records_no_event() {
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let events = sink.clone();
+    let world = World::with(|builder| builder.event_sink(events));
+    let user = world.user(1);
+    let mut browser = Browser::default();
+    sign_in(&world, &mut browser, user).unwrap();
+    let (used, token) = confirmation_link(&world);
+    confirm(&world, &mut browser, used, &token).unwrap();
+    let error = confirm(&world, &mut Browser::default(), used, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::WrongBrowser);
+    let mut late = Browser::default();
+    sign_in(&world, &mut late, world.user(2)).unwrap();
+    let (expired, token) = confirmation_link(&world);
+    world.advance(DAY);
+    let error = confirm(&world, &mut Browser::default(), expired, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::WrongBrowser);
+    assert_eq!(challenge_failures(&sink), []);
+}

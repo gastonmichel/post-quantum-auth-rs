@@ -830,6 +830,16 @@ pub async fn verify_challenge(
         .and_then(|(challenge, _)| link_digest(challenge));
     let link_correct = digest_matches(input.token.as_deref(), link)
         && input.method == FactorKind::DeviceConfirmation;
+    // PLT-2: the correct link of an open challenge in the wrong browser is a wrong answer.
+    if let Some((challenge, _)) = found.as_ref().filter(|_| link_correct && !bound)
+        && let Some(user_id) = challenge.user_id
+        && challenge.consumed_at.is_none()
+        && now < challenge.expires_at
+    {
+        let failed =
+            Event::new(EventKind::ChallengeFailed(challenge.id), Outcome::Failure).subject(user_id);
+        record(cx, failed).await;
+    }
     let Some((challenge, pending)) = found.filter(|_| bound) else {
         // API-7: only the holder of the link token learns that the browser is wrong.
         let code = if link_correct {
