@@ -37,14 +37,21 @@ impl ClientData {
     }
 }
 
+/// The byte order mark of UTF-8.
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
+
 /// Parses the exact bytes of `clientDataJSON` and checks them against `expected`.
+///
+/// The JSON parser gets the bytes without one leading byte order mark, because "UTF-8 decode"
+/// removes it (WebAuthn, sections 7.1 and 7.2). The digest covers all the bytes.
 ///
 /// # Errors
 ///
 /// A [`PasskeyError`] for the first check that fails.
 pub fn verify(bytes: &[u8], expected: &Expected<'_>) -> Result<ClientData, PasskeyError> {
+    let json = bytes.strip_prefix(BYTE_ORDER_MARK).unwrap_or(bytes);
     let members: Members =
-        serde_json::from_slice(bytes).map_err(|_| PasskeyError::MalformedClientData)?;
+        serde_json::from_slice(json).map_err(|_| PasskeyError::MalformedClientData)?;
     if members.duplicate {
         return Err(PasskeyError::DuplicateClientDataMember);
     }
@@ -156,6 +163,24 @@ mod tests {
         assert_eq!(
             data.digest(),
             &pqauth_crypto::digest::sha256(json.as_bytes())
+        );
+    }
+
+    #[test]
+    fn pky_1_one_leading_byte_order_mark_is_removed_and_the_digest_covers_it() {
+        let json = r#"{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org"}"#;
+        let bytes = [b"\xef\xbb\xbf", json.as_bytes()].concat();
+        let data = verify(&bytes, &expected(Ceremony::Assertion)).unwrap();
+        assert_eq!(data.digest(), &pqauth_crypto::digest::sha256(&bytes));
+    }
+
+    #[test]
+    fn pky_1_two_leading_byte_order_marks_are_refused() {
+        let json = r#"{"type":"webauthn.get","challenge":"-_8AAQ","origin":"https://example.org"}"#;
+        let bytes = [b"\xef\xbb\xbf\xef\xbb\xbf", json.as_bytes()].concat();
+        assert_eq!(
+            verify(&bytes, &expected(Ceremony::Assertion)),
+            Err(PasskeyError::MalformedClientData)
         );
     }
 

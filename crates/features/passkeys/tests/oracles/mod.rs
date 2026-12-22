@@ -30,8 +30,13 @@ pub const CHALLENGE: [u8; 32] = [
 ];
 
 /// Accepted client data is a JSON object with the expected members, and its digest is the
-/// SHA-256 digest of the input (PKY-4).
+/// SHA-256 digest of the input (PKY-4). The JSON can start after one byte order mark, because
+/// "UTF-8 decode" removes it (PKY-1).
 pub fn client_data(data: &[u8]) {
+    let json = match data {
+        [0xef, 0xbb, 0xbf, rest @ ..] => rest,
+        _ => data,
+    };
     for (ceremony, kind) in [
         (Ceremony::Registration, "webauthn.create"),
         (Ceremony::Assertion, "webauthn.get"),
@@ -46,7 +51,7 @@ pub fn client_data(data: &[u8]) {
         };
         assert_eq!(parsed.digest(), &sha256(data));
         let value: serde_json::Value =
-            serde_json::from_slice(data).expect("accepted client data must be JSON");
+            serde_json::from_slice(json).expect("accepted client data must be JSON");
         let object = value
             .as_object()
             .expect("accepted client data must be an object");
