@@ -18,7 +18,7 @@ use crate::challenges::{claim as claim_challenge, deny_user_sign_ins};
 use crate::convert::{
     count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
-use crate::list::{List, ListStore, Query, changes_one, row, statement};
+use crate::list::{List, ListStore, Query, Statement, changes_one, row, statement};
 use crate::sessions::{delete_user_sessions, deleted_ids};
 
 row! {
@@ -158,10 +158,7 @@ async fn create(
     // passkey, then write the transports (PKY-4, PKY-9, STO-19). The last guard is false for a
     // credential that exists.
     let mut list = List::default();
-    list.must_exist(
-        statement!("sql/passkeys/user_find.sql" => exists, text(passkey.user_id)),
-        Err(StoreError::Deleted),
-    );
+    list.must_exist(live_user(passkey.user_id), Err(StoreError::Deleted));
     if let Some((challenge, now)) = claim {
         list.write_one(
             claim_challenge(challenge, now),
@@ -256,6 +253,18 @@ pub async fn delete_passkey(
     changes_one(store, delete).await
 }
 
+/// Finds the user `user` if it is not deleted (PKY-4, PKY-11, STO-19). The list of a creation and
+/// the list of a deny run it first.
+fn live_user(user: UserId) -> Statement {
+    statement!("sql/passkeys/user_find.sql" => exists, text(user))
+}
+
+/// Finds the passkey `passkey` of a user that is not deleted (PKY-4, STO-19). Each list that
+/// records a use runs it first.
+fn live_passkey(passkey: PasskeyId) -> Statement {
+    statement!("sql/passkeys/passkey_use_find.sql" => exists, text(passkey))
+}
+
 pub async fn record_passkey_use(
     store: &impl ListStore,
     passkey: PasskeyId,
@@ -266,10 +275,7 @@ pub async fn record_passkey_use(
     // Find the passkey, then write the use if the counter is accepted (PKY-4, STO-19).
     let count = i64::from(sign_count);
     let mut list = List::default();
-    list.must_exist(
-        statement!("sql/passkeys/passkey_use_find.sql" => exists, text(passkey)),
-        Ok(PasskeyUse::NotFound),
-    );
+    list.must_exist(live_passkey(passkey), Ok(PasskeyUse::NotFound));
     list.write_one(
         statement!(
             "sql/passkeys/passkey_use_record.sql",
@@ -293,10 +299,7 @@ pub async fn record_passkey_use_keeping_counter(
 ) -> Result<bool, StoreError> {
     // Find the passkey, then write the use with no change of the counter (PKY-10, STO-19).
     let mut list = List::default();
-    list.must_exist(
-        statement!("sql/passkeys/passkey_use_find.sql" => exists, text(passkey)),
-        Ok(false),
-    );
+    list.must_exist(live_passkey(passkey), Ok(false));
     list.write_one(
         statement!(
             "sql/passkeys/passkey_use_record_keep_counter.sql",
@@ -378,10 +381,7 @@ pub async fn revoke_passkeys_added_since(
     // Find the user, mark the open sign-ins and registrations, delete the new passkeys, then
     // delete the sessions (PKY-11, SES-11, STO-19). A deleted user changes nothing.
     let mut list = List::default();
-    list.must_exist(
-        statement!("sql/passkeys/user_find.sql" => exists, text(user)),
-        Ok(Revoked::default()),
-    );
+    list.must_exist(live_user(user), Ok(Revoked::default()));
     list.write(deny_user_sign_ins(user, now));
     let passkeys = list.read(statement!(
         "sql/passkeys/passkeys_revoke.sql" => RevokedRow,
