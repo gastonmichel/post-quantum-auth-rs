@@ -1,5 +1,7 @@
 //! The list, the new name and the deletion of the passkeys of the user (PKY-9).
 
+use pqauth_core::contracts::has_first_factor_outside;
+use pqauth_core::feature::FeatureId;
 use pqauth_core::route::Requirement;
 use pqauth_core::sessions::require;
 use pqauth_core::user::User;
@@ -8,7 +10,7 @@ use pqauth_types::PasskeyId;
 
 use crate::feature::PasskeysFeature;
 use crate::registration::{checked_name, fresh_user};
-use crate::store::StoredPasskey;
+use crate::store::{ML_DSA_ALGORITHMS, StoredPasskey};
 use crate::support::{malformed, not_found};
 use crate::types::{PasskeyList, PasskeyOutput, RenameInput};
 
@@ -62,12 +64,25 @@ impl PasskeysFeature {
     }
 
     /// `DELETE /v1/passkeys/{id}` (PKY-9). Gives the deleted passkey.
+    ///
+    /// The server refuses the deletion of the last sign-in method with `last_sign_in_method`
+    /// (PKY-10, OAC-5). The statement that deletes the passkey examines the other passkeys of
+    /// the user.
     pub(crate) async fn delete(&self, cx: &Cx<'_>, id: &str) -> Result<StoredPasskey, AuthError> {
         let user = fresh_user(cx)?;
         let id = passkey_id(id)?;
         let passkey = self.passkey_of(user, id).await?;
-        if !self.store.delete_passkey(user.id, id).await? {
-            return Err(not_found());
+        let free = !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
+            || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
+        let deleted = if free {
+            self.store.delete_passkey(user.id, id).await?
+        } else {
+            self.store.delete_passkey_if_other(user.id, id).await?
+        };
+        if !deleted {
+            // The passkey is gone, or it is the last ML-DSA passkey of the user.
+            self.passkey_of(user, id).await?;
+            return Err(AuthError::new(ErrorCode::LastSignInMethod));
         }
         Ok(passkey)
     }

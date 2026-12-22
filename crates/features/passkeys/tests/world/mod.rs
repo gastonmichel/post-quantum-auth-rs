@@ -5,20 +5,26 @@
 pub mod authenticator;
 pub mod hooks;
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
+use std::sync::Arc;
 
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
 use pqauth_codec::base64url;
 use pqauth_codec::origin::TrustedOrigins;
+use pqauth_core::contracts::{Contracts, FirstFactorStatus};
 use pqauth_core::events::AuditEvent;
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
+use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _};
+use pqauth_core::route::Route;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
 use pqauth_core::user::User;
-use pqauth_core::{Auth, AuthBuilder, BaseUrl, WithStore};
+use pqauth_core::{Auth, AuthBuilder, AuthError, BaseUrl, Cx, ErrorCode, WithStore};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_passkeys::store::{PasskeyStore as _, StoredPasskey};
@@ -38,6 +44,9 @@ pub type Builder = AuthBuilder<BaseUrl, WithStore<MemoryStore>>;
 pub const DAY: u64 = 86_400;
 
 pub struct World {
+    /// `true` while each user has a sign-in method outside the passkeys, for example a
+    /// password. The default is `true`.
+    pub other_method: Arc<AtomicBool>,
     pub ports: TestPorts,
     pub auth: Auth,
     pub service: AuthService,
@@ -79,7 +88,9 @@ impl World {
             hooks: hooks.clone(),
         };
         let feature = PasskeysFeature::new(config, builder.base_url_value(), store);
-        let auth = builder.feature(feature).build().unwrap();
+        let other_method = Arc::new(AtomicBool::new(true));
+        let other = OtherMethod(other_method.clone());
+        let auth = builder.feature(feature).feature(other).build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
             .bearer_transport(TrustedOrigins::default())
@@ -87,12 +98,20 @@ impl World {
             .build()
             .unwrap();
         Self {
+            other_method,
             ports,
             auth,
             service,
             events,
             hooks,
         }
+    }
+
+    /// Makes a world where the passkeys are the only sign-in method of each user (PKY-10).
+    pub fn passkeys_only() -> Self {
+        let world = Self::new();
+        world.other_method.store(false, Ordering::SeqCst);
+        world
     }
 
     pub fn now(&self) -> Timestamp {
@@ -271,6 +290,48 @@ impl World {
         let handle = user_handle(user);
         let credential = authenticator.get(&options.answer.body, Some(&handle));
         self.sign_in_verify(&credential, cookie.as_deref())
+    }
+}
+
+/// A feature with a sign-in method outside the passkeys, for example a password. The value
+/// tells if each user has it.
+struct OtherMethod(Arc<AtomicBool>);
+
+impl FirstFactorStatus for OtherMethod {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        let has = self.0.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(has) })
+    }
+}
+
+impl Feature for OtherMethod {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.first_factor_status(Arc::new(Self(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
     }
 }
 

@@ -124,7 +124,8 @@ pub use pqauth_tokens as tokens;
 #[cfg(feature = "api-keys")]
 pub use pqauth_api_keys as api_keys;
 
-/// The passkeys: the registration in the account and the list (cargo feature `passkeys`).
+/// The passkeys: the registration in the account, the list and the sign-in (cargo feature
+/// `passkeys`).
 #[cfg(feature = "passkeys")]
 pub use pqauth_passkeys as passkeys;
 
@@ -337,16 +338,16 @@ where
 /// facade gives the method with this trait. [`prelude`] exports it.
 #[cfg(feature = "passkeys")]
 pub trait PasskeysExt: Sized {
-    /// Adds the registration of a passkey in the account, and the list, the new name and the
-    /// deletion of the passkeys (PKY-9).
+    /// Adds the registration of a passkey in the account, the list, the new name and the
+    /// deletion of the passkeys (PKY-9), and the sign-in with an ML-DSA passkey (PKY-10).
     ///
     /// The relying-party id and the origins have defaults from the base URL. The feature uses
     /// the store of the builder. Thus the store must also implement the repository trait of
     /// the feature (STO-2). The facade enables the SQL of the feature in the selected store
     /// crate (WS-3). The builder must also have a mailer.
     ///
-    /// A passkey is not a sign-in method in this version. Thus the application must also add a
-    /// feature of [`SIGN_IN_FEATURES`].
+    /// An ML-DSA passkey is a sign-in method. But only a user with a session can register a
+    /// passkey. Thus the application must also add a feature of [`SIGN_IN_FEATURES`].
     #[must_use]
     fn passkeys(self, config: passkeys::PasskeysConfig) -> Self;
 }

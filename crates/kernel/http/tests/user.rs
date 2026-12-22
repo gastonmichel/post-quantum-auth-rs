@@ -378,6 +378,8 @@ struct Methods {
     provider: bool,
     second_factor: bool,
     recovery_codes: bool,
+    /// The count of the passkeys that can sign in (PKY-10).
+    passkeys: Option<u64>,
 }
 
 impl FirstFactorStatus for Methods {
@@ -413,6 +415,14 @@ impl FirstFactorStatus for Methods {
         let method = StepUpMethod::Password;
         let offer = self.password.map(|usable| StepUpOffer { method, usable });
         Box::pin(async move { Ok(offer) })
+    }
+
+    fn passkey_count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Option<u64>, AuthError>> {
+        Box::pin(async { Ok(self.passkeys) })
     }
 }
 
@@ -512,6 +522,7 @@ fn oac_5_the_sign_in_methods_have_the_password_the_providers_and_the_factors() {
         provider: true,
         second_factor: true,
         recovery_codes: true,
+        passkeys: None,
     };
     assert_eq!(
         sign_in_methods(all),
@@ -519,7 +530,20 @@ fn oac_5_the_sign_in_methods_have_the_password_the_providers_and_the_factors() {
             "password": true,
             "providers": [{ "id": "github", "name": "GitHub" }],
             "factors": ["totp", "recovery_code"],
+            "passkeys": 0,
         })
+    );
+}
+
+#[test]
+fn pky_10_the_sign_in_methods_have_the_count_of_the_passkeys() {
+    let passkeys = Methods {
+        passkeys: Some(2),
+        ..Methods::default()
+    };
+    assert_eq!(
+        sign_in_methods(passkeys),
+        json!({ "password": false, "providers": [], "factors": [], "passkeys": 2 })
     );
 }
 
@@ -533,7 +557,7 @@ fn oac_5_the_sign_in_methods_of_an_account_with_no_method_are_empty() {
     };
     assert_eq!(
         sign_in_methods(codes),
-        json!({ "password": false, "providers": [], "factors": [] })
+        json!({ "password": false, "providers": [], "factors": [], "passkeys": 0 })
     );
 }
 
@@ -547,6 +571,6 @@ fn ses_11_a_password_that_waits_for_a_reset_is_a_password_of_the_account() {
     // The last recovery code was used. Thus the list does not have it.
     assert_eq!(
         sign_in_methods(locked),
-        json!({ "password": true, "providers": [], "factors": ["totp"] })
+        json!({ "password": true, "providers": [], "factors": ["totp"], "passkeys": 0 })
     );
 }

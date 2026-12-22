@@ -388,3 +388,61 @@ fn pky_10_a_wrong_signature_does_not_claim_the_challenge_and_records_no_use() {
     assert_eq!(open_challenges(&world), 1);
     assert_eq!(world.stored(user)[0].last_used_at, None);
 }
+
+const LAST: (u16, &str) = (409, "last_sign_in_method");
+
+#[test]
+fn pky_10_the_sign_in_methods_count_the_ml_dsa_passkeys() {
+    let world = World::new();
+    let ada = world.client(1);
+    let methods = ada.send(
+        &world,
+        http::Method::GET,
+        "/v1/user/sign-in-methods",
+        &json!({}),
+    );
+    assert_eq!(methods.body["passkeys"], 0, "{:?}", methods.body);
+    ada.register(&world, &Authenticator::new(1));
+    ada.register(&world, &Authenticator::new(2));
+    let methods = ada.send(
+        &world,
+        http::Method::GET,
+        "/v1/user/sign-in-methods",
+        &json!({}),
+    );
+    assert_eq!(methods.body["passkeys"], 2, "{:?}", methods.body);
+}
+
+#[test]
+fn pky_10_oac_5_the_last_passkey_is_the_last_sign_in_method() {
+    let world = World::passkeys_only();
+    let ada = world.client(1);
+    let first = ada.register(&world, &Authenticator::new(1));
+    let first = first["id"].as_str().unwrap();
+    assert_eq!(ada.delete(&world, first).code(), LAST);
+    assert_eq!(world.stored(ada.user).len(), 1);
+    let second = ada.register(&world, &Authenticator::new(2));
+    let second = second["id"].as_str().unwrap();
+    // The class `send` permits three requests in a minute (ARC-7).
+    world.advance(60);
+    let answer = ada.delete(&world, first);
+    assert_eq!(answer.status, 204, "{:?}", answer.body);
+    assert_eq!(ada.delete(&world, second).code(), LAST);
+    assert_eq!(world.stored(ada.user).len(), 1);
+    // No event and no notice for a refused deletion.
+    let deleted = world.passkey_events();
+    let deleted = deleted
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::PasskeyDeleted(_)));
+    assert_eq!(deleted.count(), 1);
+}
+
+#[test]
+fn pky_10_a_user_with_a_different_sign_in_method_can_delete_the_last_passkey() {
+    let world = World::new();
+    let ada = world.client(1);
+    let passkey = ada.register(&world, &Authenticator::new(1));
+    let answer = ada.delete(&world, passkey["id"].as_str().unwrap());
+    assert_eq!(answer.status, 204, "{:?}", answer.body);
+    assert!(world.stored(ada.user).is_empty());
+}

@@ -342,6 +342,18 @@ pub trait FirstFactorStatus: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Gives the count of the passkeys of `user` that can sign in (PKY-10, PKY-11).
+    ///
+    /// The kernel shows it in `GET /v1/user/sign-in-methods` and in the message
+    /// `PasswordChanged`. The default is `None`: the feature has no passkeys.
+    fn passkey_count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Option<u64>, AuthError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// A method that completes a step-up (SES-5). The sequence is the sequence of the list in
@@ -1229,6 +1241,23 @@ pub(crate) async fn step_up_offers(
         offers.extend(status.step_up(cx, user).await?);
     }
     Ok(offers)
+}
+
+/// Gives the count of the passkeys of `user` that can sign in, from each feature (PKY-10).
+///
+/// Gives `None` if no feature has passkeys.
+///
+/// # Errors
+///
+/// Returns the error of a feature.
+pub async fn passkey_count(cx: &Cx<'_>, user: UserId) -> Result<Option<u64>, AuthError> {
+    let mut total: Option<u64> = None;
+    for status in &cx.auth().contracts().first_factor_statuses {
+        if let Some(count) = status.passkey_count(cx, user).await? {
+            total = Some(total.unwrap_or(0).saturating_add(count));
+        }
+    }
+    Ok(total)
 }
 
 /// Gives `true` if `user` has a first factor of a feature that is not `except` (OAC-5).

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, FirstFactorStatus};
 use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::mail::PasskeyAction;
@@ -12,11 +12,12 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::sign_in::SignInOutput;
 use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
+use pqauth_types::UserId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::config::{PasskeysConfig, RelyingParty, problems};
-use crate::store::PasskeyStore;
+use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
 use crate::support::{internal, notify_change, record_event};
 use crate::types::{
     CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, RequestOptions, SignInInput,
@@ -235,9 +236,10 @@ impl Feature for PasskeysFeature {
         &[RequiredPort::Mailer]
     }
 
-    // PKY-9: the passkey is not a sign-in method before the sign-in routes exist. Thus the
-    // feature registers no contract.
-    fn contracts(&self, _reg: &mut Contracts) {}
+    // PKY-10: an ML-DSA passkey is a sign-in method.
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.first_factor_status(Arc::new(SignInMethod(self.store.clone())));
+    }
 
     fn call<'a>(
         &'a self,
@@ -289,6 +291,41 @@ impl PasskeysFeature {
             }
             _ => Err(AuthError::new(ErrorCode::NotFound)),
         }
+    }
+}
+
+/// The passkeys as a sign-in method (PKY-10): only an ML-DSA passkey can sign in.
+struct SignInMethod(Arc<dyn PasskeyStore>);
+
+impl SignInMethod {
+    async fn count(&self, user: UserId) -> Result<u64, AuthError> {
+        let passkeys = self.0.list_passkeys(user).await?;
+        let usable = passkeys
+            .iter()
+            .filter(|passkey| ML_DSA_ALGORITHMS.contains(&passkey.algorithm));
+        u64::try_from(usable.count()).map_err(|_| internal())
+    }
+}
+
+impl FirstFactorStatus for SignInMethod {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Passkeys
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move { Ok(self.count(user).await? > 0) })
+    }
+
+    fn passkey_count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<u64>, AuthError>> {
+        Box::pin(async move { self.count(user).await.map(Some) })
     }
 }
 

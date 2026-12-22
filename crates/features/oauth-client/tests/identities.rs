@@ -282,6 +282,7 @@ fn oac_5_the_sign_in_methods_have_each_linked_provider_of_the_configuration_one_
                 { "id": "discord", "name": "Discord" },
             ],
             "factors": [],
+            "passkeys": 0,
         })
     );
 }
