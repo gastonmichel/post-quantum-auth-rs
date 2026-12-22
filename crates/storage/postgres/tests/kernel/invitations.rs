@@ -3,7 +3,7 @@
 //! Each call uses a different connection. A test holds the lock of the organization row, until
 //! the batches wait. Thus the batches always run at the same time.
 
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 use pqauth_core::user::{User, UserStore as _};
 use pqauth_organizations::store::{
     Acceptance, Answered, Authority, Created, InvitationStatus, InvitationStore as _, Invited,
@@ -20,6 +20,10 @@ use crate::support::{TestDatabase, commit_when_connections_wait, run};
 const LOCK_ORGANIZATION: &str = include_str!("../../sql/organizations/organization_lock.sql");
 const CREATE_MEMBER: &str = include_str!("../../sql/organizations/member_create.sql");
 const CREATE_ROLES: &str = include_str!("../../sql/organizations/member_roles_create.sql");
+const CREATE_INVITATION: &str = include_str!("../../sql/organizations/invitation_create.sql");
+
+/// A UUID of version 4. Postgres accepts it, but it is not an `InvitationId`.
+const NOT_AN_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -437,5 +441,62 @@ fn org_3_two_creations_to_the_same_address_leave_one_pending_invitation() {
             };
             assert_eq!(invitation.status, expected);
         }
+    });
+}
+
+/// STO-3: the identifier of the replaced invitation is not an `InvitationId`. The batch cancels
+/// it, writes the new invitation, and gives the error of the row with the result.
+#[test]
+fn sto_3_create_invitation_committed_gives_the_new_invitation_and_the_error_of_the_row() {
+    let database = TestDatabase::migrated("sto_3_invitation");
+    run(async {
+        let world = World::new(&database).await;
+        let corrupt = sqlx::query(CREATE_INVITATION)
+            .bind(uuid(NOT_AN_ID))
+            .bind(uuid(world.organization))
+            .bind("user3@example.com")
+            .bind(uuid(world.admin))
+            .bind([9_u8; 32].as_slice())
+            .bind(OffsetDateTime::UNIX_EPOCH)
+            .bind(OffsetDateTime::UNIX_EPOCH)
+            .execute(&world.pool);
+        corrupt.await.unwrap();
+        let admin = roles(&["admin"]);
+        let member = roles(&["member"]);
+        let email = address(3);
+        let new = NewInvitation {
+            id: InvitationId::new(at(0), [2; 10]).unwrap(),
+            organization: world.organization,
+            inviter: Authority {
+                caller: world.admin,
+                roles: &admin,
+            },
+            can_read_members: true,
+            email: &email,
+            roles: &member,
+            token_digest: &TokenDigest::from_bytes([2; 32]),
+            created_at: at(0),
+            expires_at: at(1_000),
+            max_open: 100,
+        };
+        let created = world.store.create_invitation_committed(&new).await;
+        let done = Invited::Done { replaced: None };
+        let expected = (done, Err(StoreError::InvalidRow));
+        assert_eq!(created.map(Committed::into_parts), Ok(expected));
+        let found = world.store.find_invitation(world.organization, new.id);
+        let status = found.await.unwrap().unwrap().status;
+        assert_eq!(status, InvitationStatus::Pending);
+        // The batch canceled the corrupt invitation. Thus a new invitation replaces only the
+        // invitation 2.
+        let again = NewInvitation {
+            id: InvitationId::new(at(0), [3; 10]).unwrap(),
+            token_digest: &TokenDigest::from_bytes([3; 32]),
+            ..new
+        };
+        let created = world.store.create_invitation_committed(&again).await;
+        let replaced = Invited::Done {
+            replaced: Some(new.id),
+        };
+        assert_eq!(created.map(Committed::into_parts), Ok((replaced, Ok(()))));
     });
 }
