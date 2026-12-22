@@ -34,7 +34,8 @@
   <header><span class="id">PKY-7</span><span class="chip agreed">Agreed</span><h3>Passkeys are not in milestone 1 and come in milestone 2</h3></header>
   <p>Milestone 1 does not build <code>pqauth-passkeys</code> or <code>pqauth-interop-classical-webauthn</code>. Thus milestone 1 contains no classical verification code. Milestone 1 uses device confirmation against phishing instead (<a href="sessions.html#SES-10">SES-10</a>).</p>
   <p><strong>History.</strong> Passkeys were first in milestone 1. Then they moved to a later release with no date, because they were usable only if the server accepted classical credentials. When you examined the phishing gap again, you put them back in milestone 2 with the restriction in <a href="#PKY-8">PKY-8</a>.</p>
-  <p><strong>The milestone 1 kernel keeps these items. Thus the new feature changes no code that exists:</strong> the <code>webauthn</code> challenge purpose, the <code>passkey</code> method name in session records, and the <code>FactorVerifier</code> contract.</p>
+  <p><strong>The milestone 1 kernel keeps these items. Thus the new feature changes no code that exists:</strong> the <code>passkey</code> method name in session records, and the <code>FactorVerifier</code> contract.</p>
+  <p>The kernel has no challenge purpose for a passkey yet. Each ceremony adds its own purpose (corrected on 2026-12-22, <a href="#PKY-9">PKY-9</a>).</p>
 </article>
 
 <article class="decision" id="PKY-8">
@@ -99,7 +100,7 @@
 <article class="decision" id="PKY-4">
   <header><span class="id">PKY-4</span><span class="chip later">Milestone 2</span><h3>Ceremony rules</h3></header>
   <ul>
-    <li>A challenge is 32 random bytes in the challenge store of the kernel. Each challenge has a purpose tag, thus an assertion cannot answer a registration challenge. A challenge has a lifetime of five minutes. A <code>__Host-</code> cookie binds the challenge to the browser.</li>
+    <li>A challenge is 32 random bytes in the challenge store of the kernel. Each challenge has a purpose tag, thus an assertion cannot answer a registration challenge. A challenge has a lifetime of five minutes. A <code>__Host-</code> cookie binds the challenge of a sign-in to the browser. The session binds the challenge of a registration (<a href="#PKY-9">PKY-9</a>).</li>
     <li>The relying-party id and the permitted origins come from the configuration, never from the request.</li>
     <li>The server refuses client data with <code>crossOrigin: true</code> or with a <code>topOrigin</code> of any value. pqauth has no sign-in in a frame of a different site.</li>
     <li>The user-presence flag must be set. The server refuses a credential that is backed up but not backup-eligible. An assertion must not contain credential data.</li>
@@ -113,6 +114,59 @@
     <li>A sign-up with a passkey and no password is an option of the configuration, and it is off by default. Slice 2.1 builds it (decided on 2026-12-22). The person first proves the email address with a link, as in a sign-up with a password (<a href="credentials.html#CRD-4">CRD-4</a>). Then the person registers an ML-DSA passkey in place of the password, and the server creates the user. A classical passkey cannot do this (<a href="#PKY-8">PKY-8</a>).</li>
     <li>A passkey can also answer a second-factor challenge or a reauthentication request.</li>
   </ul>
+</article>
+
+<article class="decision" id="PKY-9">
+  <header><span class="id">PKY-9</span><span class="chip agreed">Agreed</span><h3>The registration in the account, and the list of the passkeys</h3></header>
+  <p>These details are from 2026-12-22. They follow the rules of the other features.</p>
+  <p><strong>The configuration:</strong></p>
+  <ul>
+    <li>The application gives the relying-party name. The default relying-party id is the host of the base URL. The default list of origins has only the origin of the base URL.</li>
+    <li>If the pages of the application have a different host, the application must set the id and the origins.</li>
+    <li>The server does not start if the list of origins is empty, or if the id is not a domain name in lowercase letters. An IP address is not a domain name.</li>
+    <li>Each origin has <code>https</code>, and its host is the id or a subdomain of the id. An origin with <code>http</code> is permitted only for <code>localhost</code>. An origin of an Android application is also permitted: <code>android:apk-key-hash:</code> and its digest.</li>
+    <li>The server compares an origin as one exact text.</li>
+    <li>The setting for user verification is <code>preferred</code> or <code>required</code>. With <code>required</code>, the server refuses a registration with no user verification.</li>
+    <li>The feature must have a mailer, because it sends a notice.</li>
+  </ul>
+  <p><strong>The options of a registration:</strong></p>
+  <ul>
+    <li>The user handle is the 16 bytes of the user identifier. It contains no personal data. The user name is the address of the user. The display name is the name of the user.</li>
+    <li>If the user has no address, the user name is the name of the user.</li>
+    <li>The list of algorithms has only the ML-DSA algorithms, in the sequence of <a href="#PKY-2">PKY-2</a>. The interop crate adds the classical algorithms.</li>
+    <li>The options contain <code>residentKey: "required"</code>, <code>requireResidentKey: true</code>, <code>attestation: "none"</code>, a time limit of five minutes, and the extension <code>credProps</code>.</li>
+    <li>The member <code>excludeCredentials</code> has each passkey of the user with its transports. Thus one authenticator does not make a second passkey for the user.</li>
+    <li>A user with the maximum number of passkeys gets the error <code>conflict</code>, and the server writes no challenge.</li>
+  </ul>
+  <p><strong>The challenge of a registration:</strong></p>
+  <ul>
+    <li>The purpose is <code>passkey_registration</code>. The store holds only the digest of the 32 bytes, as for each other challenge.</li>
+    <li>The challenge belongs to the user who asked for it. A new request ends the earlier challenge of the user.</li>
+    <li>The two routes must have a fresh session of this user. Thus the flow has no cookie of its own, and it does not change the cookie of a pending sign-in.</li>
+    <li>The server first does all the checks of the response. Then it claims the challenge, and then it writes the passkey. One challenge can create a maximum of one passkey.</li>
+  </ul>
+  <p><strong>The response of the browser:</strong></p>
+  <ul>
+    <li>The body has the member <code>credential</code>, which is the JSON form of WebAuthn, and the optional member <code>name</code>. The default name is <code>Passkey</code>.</li>
+    <li>The server reads the key only from the attestation object. It ignores the members that repeat this data: <code>publicKey</code>, <code>publicKeyAlgorithm</code> and <code>authenticatorData</code>.</li>
+    <li>The members <code>id</code> and <code>rawId</code> must be equal to the credential id in the authenticator data. The type must be <code>public-key</code>.</li>
+    <li>If <code>credProps</code> says that the credential is not discoverable, the server refuses it. A missing value is accepted, because not all browsers send it.</li>
+    <li>The algorithm of the key must be in the list that the server offered.</li>
+    <li>The server removes a duplicate transport. A list that does not agree with the limits of <a href="#PKY-4">PKY-4</a> is an error.</li>
+  </ul>
+  <p><strong>The errors:</strong></p>
+  <ul>
+    <li>A response that fails a check gives <code>validation_failed</code>. The detail names the check for the developer. It contains no data of the request.</li>
+    <li>A challenge that is unknown, used or expired gives <code>invalid_token</code>. A challenge of a different user gives the same error.</li>
+    <li>A credential id that exists gives <code>already_exists</code>, also if it belongs to a different user. A user at the maximum gets <code>conflict</code>.</li>
+    <li>A passkey that does not exist and a passkey of a different user give <code>not_found</code>.</li>
+  </ul>
+  <p><strong>The events and the notice:</strong></p>
+  <ul>
+    <li>The events are <code>passkey_created</code>, <code>passkey_changed</code> and <code>passkey_deleted</code>. The user is the subject. The payload has the identifier of the passkey and its algorithm. It does not have the name.</li>
+    <li>The server sends the message <code>PasskeyChanged</code> when a passkey is added or deleted (<a href="../08-adapters.html#ADP-20">ADP-20</a>). A change of the name sends no message. If the message fails, the change stays.</li>
+  </ul>
+  <p><strong>The last sign-in method.</strong> A passkey is a sign-in method only when the server has the sign-in routes for it. Thus one change adds the sign-in with a passkey and the rule that refuses the deletion of the last sign-in method.</p>
 </article>
 
 <article class="decision" id="PKY-5">
@@ -133,7 +187,7 @@
 <div class="scroll"><table>
 <thead><tr><th>Method and path</th><th>Necessary access</th><th>Result</th></tr></thead>
 <tbody>
-<tr><td><code>POST /v1/passkeys/registration/options</code></td><td>fresh session</td><td>The creation options as JSON. The route also sets the ceremony cookie.</td></tr>
+<tr><td><code>POST /v1/passkeys/registration/options</code></td><td>fresh session</td><td>The creation options as JSON</td></tr>
 <tr><td><code>POST /v1/passkeys/registration/verify</code></td><td>fresh session</td><td>The stored passkey record</td></tr>
 <tr><td><code>POST /v1/sign-in/passkey/options</code></td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
 <tr><td><code>POST /v1/sign-in/passkey/verify</code></td><td>none</td><td>A sign-in result</td></tr>
@@ -149,7 +203,7 @@
 <tr><td><code>pqauth_passkeys</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>credential_id</code> (bytes, unique), <code>public_key</code> (COSE bytes), <code>algorithm</code> (COSE id), <code>sign_count</code>, <code>user_verified_at_registration</code>, <code>backup_eligible</code>, <code>backed_up</code>, <code>aaguid</code>, <code>name</code>, <code>created_at</code>, <code>last_used_at</code></td></tr>
 <tr><td><code>pqauth_passkey_transports</code></td><td><code>passkey_id</code> (cascade), <code>transport</code> (composite primary key). The transports are rows, because no column holds JSON (<a href="../07-storage.html#STO-11">STO-11</a>).</td></tr>
 </tbody></table></div>
-<p>An ML-DSA-65 public key is 1,952 bytes, and its signature is 3,309 bytes. Thus assertion requests are a few kilobytes larger than with ES256. pqauth sets a higher body limit on the passkey routes to match.</p>
+<p>An ML-DSA-65 public key is 1,952 bytes, and its signature is 3,309 bytes. Thus assertion requests are a few kilobytes larger than with ES256. The default body limit of 64 KiB is sufficient for the passkey routes.</p>
 
 <p class="foot"><span>pqauth architecture spec · draft 15 · 2026-12-09</span><a href="tokens.html">Next: tokens and API keys</a></p>
 </main>
