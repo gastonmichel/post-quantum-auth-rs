@@ -3,13 +3,18 @@
 //! The macro [`passkey_store!`](crate::passkey_store) makes the implementation of the trait for a
 //! store that runs lists.
 
-use pqauth_core::store::StoreError;
+use pqauth_core::challenge::Challenge;
+use pqauth_core::store::{StoreError, TokenDigest};
 #[doc(hidden)]
 pub use pqauth_passkeys::store as types;
 use pqauth_passkeys::store::{PasskeyCreated, PasskeyUse, StoredPasskey, name_fits};
 use pqauth_types::{PasskeyId, Timestamp, UserId};
 
-use crate::convert::{flag, id, optional_micros, optional_timestamp, text, timestamp};
+use pqauth_store_sql::rules::purpose_from_text;
+
+use crate::convert::{
+    count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
+};
 use crate::list::{List, ListStore, Query, changes_one, row, statement};
 
 row! {
@@ -29,6 +34,22 @@ row! {
         created_at: i64,
         last_used_at: Option<i64>,
         transport: Option<String>,
+    }
+}
+
+row! {
+    /// The columns of the find statement of a registration challenge (PKY-9).
+    ChallengeRow {
+        id: String,
+        purpose: String,
+        user_id: Option<String>,
+        secret_digest: Option<Vec<u8>>,
+        attempts: i64,
+        max_attempts: i64,
+        created_at: i64,
+        expires_at: i64,
+        consumed_at: Option<i64>,
+        denied_after_sign_in: Option<i64>,
     }
 }
 
@@ -205,6 +226,35 @@ pub async fn record_passkey_use(
     list.run(store, |_| Ok(PasskeyUse::Accepted)).await
 }
 
+pub async fn find_registration_challenge(
+    store: &impl ListStore,
+    secret: &TokenDigest,
+) -> Result<Option<Challenge>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/passkeys/registration_challenge_find.sql" => ChallengeRow,
+        secret.as_bytes().as_slice(),
+    ));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
+            return Ok(None);
+        };
+        Ok(Some(Challenge {
+            id: id(&row.id)?,
+            purpose: purpose_from_text(&row.purpose)?,
+            user_id: row.user_id.as_deref().map(id).transpose()?,
+            secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+            attempts: count(row.attempts)?,
+            max_attempts: count(row.max_attempts)?,
+            created_at: timestamp(row.created_at)?,
+            expires_at: timestamp(row.expires_at)?,
+            consumed_at: optional_timestamp(row.consumed_at)?,
+            denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
+        }))
+    })
+    .await
+}
+
 /// Implements `PasskeyStore` for a store that implements [`ListStore`](crate::list::ListStore)
 /// (STO-2, STO-18).
 #[doc(hidden)]
@@ -213,7 +263,9 @@ macro_rules! passkey_store {
     ($store:ty) => {
         const _: () = {
             use $crate::passkeys as lists;
-            use $crate::passkeys::reexport::{BoxFuture, PasskeyId, StoreError, Timestamp, UserId};
+            use $crate::passkeys::reexport::{
+                BoxFuture, Challenge, PasskeyId, StoreError, Timestamp, TokenDigest, UserId,
+            };
             use $crate::passkeys::types::{
                 PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey,
             };
@@ -269,6 +321,13 @@ macro_rules! passkey_store {
                         self, id, sign_count, backed_up, now,
                     ))
                 }
+
+                fn find_registration_challenge<'a>(
+                    &'a self,
+                    secret: &'a TokenDigest,
+                ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+                    Box::pin(lists::find_registration_challenge(self, secret))
+                }
             }
         };
     };
@@ -277,8 +336,9 @@ macro_rules! passkey_store {
 /// The types of the signatures, for the macro `passkey_store!`.
 #[doc(hidden)]
 pub mod reexport {
+    pub use pqauth_core::challenge::Challenge;
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::StoreError;
+    pub use pqauth_core::store::{StoreError, TokenDigest};
     pub use pqauth_types::{PasskeyId, Timestamp, UserId};
 }
 

@@ -5,8 +5,9 @@
 
 use std::collections::BTreeSet;
 
+use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_types::{PasskeyId, Timestamp, UserId};
 
 /// The COSE identifiers of the algorithms that a passkey can have (PKY-2): ML-DSA-65, ML-DSA-87,
@@ -211,6 +212,16 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         backed_up: bool,
         now: Timestamp,
     ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the purpose
+    /// `passkey_registration`, for a user that is not deleted (PKY-9, STO-19). One statement.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the user
+    /// and the expiry, and the claim examines the expiry and the consumption again (ARC-6).
+    fn find_registration_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
 }
 
 #[cfg(test)]

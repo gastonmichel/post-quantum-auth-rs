@@ -100,6 +100,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::OAuthAuthorizationRequest,
         ChallengePurpose::OAuthAuthorizationCode,
         ChallengePurpose::OAuthLogoutRequest,
+        ChallengePurpose::PasskeyRegistration,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -298,6 +299,13 @@ mod tests {
         let purpose = ChallengePurpose::OAuthLogoutRequest;
         assert_eq!(purpose.as_str(), "oauth_logout_request");
         assert_eq!(purpose_from_text("oauth_logout_request"), Ok(purpose));
+    }
+
+    #[test]
+    fn pky_9_the_purpose_of_a_passkey_registration_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::PasskeyRegistration;
+        assert_eq!(purpose.as_str(), "passkey_registration");
+        assert_eq!(purpose_from_text("passkey_registration"), Ok(purpose));
     }
 
     #[test]

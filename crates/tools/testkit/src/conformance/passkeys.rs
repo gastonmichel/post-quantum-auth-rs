@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose, ChallengeStore as _};
 use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_passkeys::store::{
@@ -11,7 +12,7 @@ use pqauth_passkeys::store::{
 use pqauth_types::{PasskeyId, UserId};
 
 use super::ConformanceStore;
-use super::fixtures::{at, given_user, user_id};
+use super::fixtures::{assert_same_challenge, at, challenge, digest, given_user, user_id};
 use super::join::join_all;
 
 /// The name of each case that uses the passkeys feature (PKY-4, STO-2).
@@ -40,6 +41,8 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user",
     "sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports",
     "sto_19_count_purge_counts_the_passkeys_and_their_transports",
+    "pky_9_find_registration_challenge_gives_the_challenge_of_its_digest",
+    "sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_user",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -693,4 +696,67 @@ pub async fn sto_19_count_purge_counts_the_passkeys_and_their_transports<S: Conf
     for (table, rows) in [("pqauth_passkeys", 2), ("pqauth_passkey_transports", 2)] {
         assert!(plan.contains(&TableRows { table, rows }), "{plan:?}");
     }
+}
+
+/// The open registration challenge `n` of `user` (PKY-9).
+fn registration(n: u8, user: UserId) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::PasskeyRegistration,
+        max_attempts: 1,
+        ..challenge(n, Some(user))
+    }
+}
+
+/// PKY-9: the find gives the registration challenge of the digest, also after a claim. A
+/// challenge with a different purpose or a different digest is not found.
+pub async fn pky_9_find_registration_challenge_gives_the_challenge_of_its_digest<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = registration(1, ada.id);
+    store.replace_challenge(&written).await.unwrap();
+    let step_up = Challenge {
+        purpose: ChallengePurpose::StepUp,
+        ..challenge(2, Some(ada.id))
+    };
+    store.create_challenge(&step_up).await.unwrap();
+
+    let found = store.find_registration_challenge(&digest(1)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &written);
+    let other = store.find_registration_challenge(&digest(2)).await.unwrap();
+    assert!(other.is_none());
+    let unknown = store.find_registration_challenge(&digest(3)).await.unwrap();
+    assert!(unknown.is_none());
+
+    assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(true));
+    let found = store.find_registration_challenge(&digest(1)).await.unwrap();
+    let claimed = Challenge {
+        consumed_at: Some(at(5)),
+        ..written
+    };
+    assert_same_challenge(&found.unwrap(), &claimed);
+}
+
+/// STO-19: the registration challenge of a deleted user is not found.
+pub async fn sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    store
+        .replace_challenge(&registration(1, ada.id))
+        .await
+        .unwrap();
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let found = store.find_registration_challenge(&digest(1)).await;
+    assert!(matches!(found, Ok(None)), "{found:?}");
 }

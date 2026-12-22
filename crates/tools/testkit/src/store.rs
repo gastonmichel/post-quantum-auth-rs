@@ -683,6 +683,7 @@ impl UserStore for MemoryStore {
                         | ChallengePurpose::EmailSignIn
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
+                        | ChallengePurpose::PasskeyRegistration
                 )
         }) {
             deny(challenge, at);
@@ -1210,6 +1211,7 @@ impl CredentialStore for MemoryStore {
                         | ChallengePurpose::EmailSignIn
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
+                        | ChallengePurpose::PasskeyRegistration
                 )
         }) {
             deny(sign_in, now);
@@ -1279,7 +1281,8 @@ impl CredentialStore for MemoryStore {
                 | ChallengePurpose::DeviceConfirmation
                 | ChallengePurpose::EmailSignIn
                 | ChallengePurpose::Handoff
-                | ChallengePurpose::StepUp => {
+                | ChallengePurpose::StepUp
+                | ChallengePurpose::PasskeyRegistration => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {
@@ -1581,6 +1584,7 @@ fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
                     | ChallengePurpose::EmailSignIn
                     | ChallengePurpose::Handoff
                     | ChallengePurpose::StepUp
+                    | ChallengePurpose::PasskeyRegistration
             )
     }) {
         deny(challenge, now);
@@ -1842,6 +1846,7 @@ impl ChallengeStore for MemoryStore {
                         | ChallengePurpose::EmailSignIn
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
+                        | ChallengePurpose::PasskeyRegistration
                 )
         }) {
             deny(challenge, now);

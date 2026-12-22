@@ -49,6 +49,8 @@ cases! { qa_3_d1_runs_each_case_of_the_passkeys_suite, PASSKEYS_CASES;
     sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user,
     sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports,
     sto_19_count_purge_counts_the_passkeys_and_their_transports,
+    pky_9_find_registration_challenge_gives_the_challenge_of_its_digest,
+    sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_user,
 }
 
 fn passkey_id(n: u8) -> Check<PasskeyId> {

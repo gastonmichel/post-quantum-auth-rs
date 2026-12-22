@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Marks each sign-in challenge of a user as denied, with one statement (SES-11). An\n-- email sign-in is a sign-in challenge too (PWL-1). A handoff code also stops (PWL-7), and\n-- a step-up link (SES-5) and an open passkey registration (PKY-9).\n-- The rules are the rules of challenge_deny.sql, with one difference: a claimed challenge\n-- also gets the mark after its expiry. Its sign-in can still be in progress.\n-- Parameters: ? the time now, ? the user, ? the time now.\nUPDATE pqauth_challenges\nSET denied_after_sign_in = COALESCE(denied_after_sign_in <> 0, consumed_at IS NOT NULL),\n    consumed_at = COALESCE(consumed_at, ?)\nWHERE user_id = ?\n    AND purpose IN (\n        'sign_in_pending', 'device_confirmation', 'email_sign_in', 'handoff', 'step_up',\n        'passkey_registration'\n    )\n    AND (expires_at > ? OR consumed_at IS NOT NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "bf9db5acf8692563ca2a5e7f9202d0fb2ffd0b157381c752c71c20ccdcb7e497"
+}

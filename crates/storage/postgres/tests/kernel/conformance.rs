@@ -262,6 +262,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_11_deny_challenge_keeps_the_first_mark_and_consumes_the_challenge;
     #[test] fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user;
     #[test] fn ses_11_deny_sign_ins_marks_a_claimed_challenge_after_its_expiry;
+    #[test] fn pky_9_deny_sign_ins_ends_an_open_passkey_registration;
     #[test] fn ses_12_a_provider_sign_in_challenge_comes_back_as_stored;
     #[test] fn ses_12_the_identity_of_a_pending_sign_in_comes_back_as_stored;
     #[test] fn ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_user;
@@ -666,4 +667,6 @@ pqauth_testkit::passkeys_conformance! { harness;
     #[test] fn sto_19_no_function_gives_or_changes_a_passkey_of_a_deleted_user;
     #[test] fn sto_14_deleting_the_principal_deletes_the_passkeys_and_their_transports;
     #[test] fn sto_19_count_purge_counts_the_passkeys_and_their_transports;
+    #[test] fn pky_9_find_registration_challenge_gives_the_challenge_of_its_digest;
+    #[test] fn sto_19_find_registration_challenge_gives_no_challenge_of_a_deleted_user;
 }

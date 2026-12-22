@@ -1,7 +1,8 @@
 //! `PasskeyStore` in memory (PKY-4, STO-11).
 
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::store::StoreError;
+use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_passkeys::store::{
     PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits, sign_count_accepted,
 };
@@ -125,5 +126,19 @@ impl PasskeyStore for MemoryStore {
         row.backed_up = backed_up;
         row.last_used_at = Some(now);
         ready(Ok(PasskeyUse::Accepted))
+    }
+
+    fn find_registration_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state.challenges.values().find(|c| {
+            c.purpose == ChallengePurpose::PasskeyRegistration
+                && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+                && c.user_id
+                    .is_some_and(|user| state.live_user(user).is_some())
+        });
+        ready(Ok(found.cloned()))
     }
 }
