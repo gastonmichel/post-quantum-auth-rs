@@ -9,8 +9,8 @@ use core::time::Duration;
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{Method, Request, Response};
 use pqauth_core::events::AuditEvent;
-use pqauth_core::mail::OutboundEmail;
-use pqauth_core::ports::Clock as _;
+use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
+use pqauth_core::ports::{BoxFuture, Clock as _};
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
@@ -47,14 +47,26 @@ impl World {
 
     /// Makes a world with a change of the configuration.
     pub fn with(change: impl FnOnce(&mut PasskeysConfig)) -> Self {
+        Self::instance(change, false)
+    }
+
+    /// Makes a world with a mailer that fails each message.
+    pub fn with_failing_mailer() -> Self {
+        Self::instance(|_| {}, true)
+    }
+
+    fn instance(change: impl FnOnce(&mut PasskeysConfig), failing_mailer: bool) -> Self {
         let ports = TestPorts::new();
         let mut config = PasskeysConfig::new("Example");
         change(&mut config);
         let events = MemoryEventSink::new();
-        let builder = pqauth_testkit::builder(&ports)
+        let mut builder = pqauth_testkit::builder(&ports)
             .unwrap()
             .entropy(FakeEntropy::with_seed(1))
             .event_sink(events.clone());
+        if failing_mailer {
+            builder = builder.mailer(FailingMailer);
+        }
         let feature = PasskeysFeature::new(config, builder.base_url_value(), ports.store.clone());
         let auth = builder.feature(feature).build().unwrap();
         let service = AuthService::builder(auth.clone())
@@ -157,6 +169,15 @@ impl World {
             .extensions_mut()
             .insert(PeerAddress("192.0.2.10".parse().unwrap()));
         now_or_never(self.service.handle(request)).expect("the request waits for nothing")
+    }
+}
+
+/// A mailer that fails each message.
+struct FailingMailer;
+
+impl Mailer for FailingMailer {
+    fn send<'a>(&'a self, _message: &'a OutboundEmail) -> BoxFuture<'a, Result<(), DeliveryError>> {
+        Box::pin(async { Err(DeliveryError::Permanent) })
     }
 }
 

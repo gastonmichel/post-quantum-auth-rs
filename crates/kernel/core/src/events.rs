@@ -11,8 +11,8 @@ use core::task::Poll;
 use core::time::Duration;
 
 use pqauth_types::{
-    ApiKeyId, ChallengeId, InvitationId, OAuthClientId, OAuthGrantId, OAuthResourceId, SessionId,
-    Timestamp, UserId,
+    ApiKeyId, ChallengeId, InvitationId, OAuthClientId, OAuthGrantId, OAuthResourceId, PasskeyId,
+    SessionId, Timestamp, UserId,
 };
 use serde::Serialize;
 
@@ -147,6 +147,13 @@ pub enum EventKind {
     ApiKeyChanged(KeyChange),
     /// A user revoked an API key (AKY-1).
     ApiKeyRevoked(KeyChange),
+    /// A user registered a passkey (PKY-9). The user is the subject. The value never has the
+    /// name of the passkey.
+    PasskeyCreated(PasskeyChange),
+    /// A user changed the name of a passkey (PKY-9).
+    PasskeyChanged(PasskeyChange),
+    /// A user deleted a passkey (PKY-9).
+    PasskeyDeleted(PasskeyChange),
     /// A user created an organization (ORG-1). The organization is the subject of this event
     /// and of each event below.
     OrganizationCreated,
@@ -308,6 +315,16 @@ pub struct MemberChange {
 pub struct KeyChange {
     /// The identifier of the key.
     pub key_id: ApiKeyId,
+}
+
+/// The passkey of an event (PKY-9). The user of the passkey is the subject of the event
+/// (PLT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PasskeyChange {
+    /// The identifier of the passkey.
+    pub passkey_id: PasskeyId,
+    /// The COSE identifier of the algorithm (PKY-2).
+    pub algorithm: i32,
 }
 
 /// The outcome of the action of an event.

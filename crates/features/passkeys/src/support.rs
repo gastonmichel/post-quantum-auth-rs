@@ -3,10 +3,14 @@
 
 use core::time::Duration;
 
-use pqauth_core::{Auth, AuthError, ErrorCode, FieldError};
-use pqauth_types::{IdError, Timestamp};
+use pqauth_core::events::{Event, EventKind, Outcome, PasskeyChange, record};
+use pqauth_core::mail::{OutboundEmail, PasskeyAction, PasskeyChanged, RequestData};
+use pqauth_core::user::User;
+use pqauth_core::{Auth, AuthError, Cx, ErrorCode, FieldError};
+use pqauth_types::{IdError, MessageId, Timestamp};
 
 use crate::PasskeyError;
+use crate::store::StoredPasskey;
 
 pub(crate) fn internal() -> AuthError {
     AuthError::new(ErrorCode::Internal)
@@ -63,4 +67,53 @@ pub(crate) fn new_id<T>(
     let mut random = [0; 10];
     auth.entropy().fill(&mut random).map_err(|_| internal())?;
     make(at, random).map_err(|_| internal())
+}
+
+/// Emits the event `kind` of `passkey`, with the user as the subject and with no name (PKY-9,
+/// PLT-2).
+pub(crate) async fn record_event(
+    cx: &Cx<'_>,
+    kind: fn(PasskeyChange) -> EventKind,
+    passkey: &StoredPasskey,
+) {
+    let change = PasskeyChange {
+        passkey_id: passkey.id,
+        algorithm: passkey.algorithm,
+    };
+    let event = Event::new(kind(change), Outcome::Success).subject(passkey.user_id);
+    record(cx, event).await;
+}
+
+/// Sends the notice `PasskeyChanged` to the verified address of `user` (PKY-9, ADP-20). A user
+/// with no verified address gets no notice.
+///
+/// The store already made the change. Thus a failed notice gives no error to the client. A
+/// notice has no delivery guarantee (ARC-11).
+pub(crate) fn notify_change(cx: &Cx<'_>, user: &User, change: PasskeyAction, passkey_name: &str) {
+    let auth = cx.auth().clone();
+    let (Some(email), Some(_)) = (&user.email, user.email_verified_at) else {
+        return;
+    };
+    let Ok(at) = now(&auth) else { return };
+    let Ok(message_id) = new_id(&auth, at, MessageId::new) else {
+        return;
+    };
+    let message = OutboundEmail::PasskeyChanged(PasskeyChanged {
+        to: email.clone(),
+        locale: cx.caller().locale.clone(),
+        message_id,
+        display_name: user.name.clone(),
+        change,
+        passkey_name: passkey_name.to_owned(),
+        occurred_at: at,
+        request: RequestData {
+            client_address: cx.caller().client_address,
+            user_agent: cx.caller().user_agent.clone(),
+        },
+    });
+    cx.auth().spawner().spawn(Box::pin(async move {
+        if let Some(mailer) = auth.mailer() {
+            let _ = mailer.send(&message).await;
+        }
+    }));
 }

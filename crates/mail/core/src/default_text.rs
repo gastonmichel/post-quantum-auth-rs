@@ -10,10 +10,11 @@ use core::fmt::Write as _;
 use pqauth_core::mail::{
     AccountExists, AdminPasswordReset, ApiKeyCreated, ApiKeyExpiring, DeviceConfirmation,
     EmailChangeApprove, EmailChangeCause, EmailChangeVerify, EmailChanged, ForcedPasswordReset,
-    LinkedProviderChange, LinkedProviderChanged, OrganizationInvitation, PasswordChangeCause,
-    PasswordChanged, PasswordReset, PasswordResetUnavailable, ReauthenticationLink,
-    RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChange, SecondFactorChanged,
-    SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked, Timestamp, VerifyEmail,
+    LinkedProviderChange, LinkedProviderChanged, OrganizationInvitation, PasskeyAction,
+    PasskeyChanged, PasswordChangeCause, PasswordChanged, PasswordReset, PasswordResetUnavailable,
+    ReauthenticationLink, RecoveryCodeUsed, SecondFactorAttempts, SecondFactorChange,
+    SecondFactorChanged, SecondFactorCode, SetPasswordInvitation, SignInLink, SignInLocked,
+    Timestamp, VerifyEmail,
 };
 
 use crate::RenderedEmail;
@@ -398,4 +399,27 @@ pub fn linked_provider_changed(m: &LinkedProviderChanged) -> RenderedEmail {
         }
     });
     plain("The linked providers of your account changed", text)
+}
+
+/// The default text of a [`PasskeyChanged`] message (PKY-9).
+#[must_use]
+pub fn passkey_changed(m: &PasskeyChanged) -> RenderedEmail {
+    let passkey = &m.passkey_name;
+    let what = match m.change {
+        PasskeyAction::Added => format!(
+            "The passkey \"{passkey}\" was added to your account. \
+             The device of this passkey can now give access to your account."
+        ),
+        PasskeyAction::Deleted => {
+            format!("The passkey \"{passkey}\" was deleted from your account.")
+        }
+        _ => format!("The passkey \"{passkey}\" of your account changed."),
+    };
+    let text = format!(
+        "{what}\n\nThe change occurred at {} (UTC).\n\n\
+         If you did not make this change, delete each passkey that you do not know and reset \
+         your password immediately.\n",
+        m.occurred_at
+    );
+    plain("The passkeys of your account changed", text)
 }

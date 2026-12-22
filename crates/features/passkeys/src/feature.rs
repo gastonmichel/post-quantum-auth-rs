@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
 use pqauth_core::contracts::Contracts;
+use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
+use pqauth_core::mail::PasskeyAction;
 use pqauth_core::operation::{Effects, Operation, OperationId};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
@@ -14,7 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::config::{PasskeysConfig, RelyingParty, problems};
 use crate::store::PasskeyStore;
-use crate::support::internal;
+use crate::support::{internal, notify_change, record_event};
 use crate::types::{
     CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, VerifyInput,
 };
@@ -210,21 +212,34 @@ impl PasskeysFeature {
         match op {
             RegistrationOptions::ID => reply(&self.options(cx).await?),
             RegistrationVerify::ID => {
-                let (output, _) = self.verify(cx, decode(input)?).await?;
+                let (output, passkey) = self.verify(cx, decode(input)?).await?;
+                record_event(cx, EventKind::PasskeyCreated, &passkey).await;
+                notify(cx, PasskeyAction::Added, &passkey.name);
                 reply(&output)
             }
             ListPasskeys::ID => reply(&self.list(cx).await?),
             RenamePasskey::ID => {
                 let passkey = self.rename(cx, decode(input)?).await?;
+                // PKY-9: a change of the name sends no message.
+                record_event(cx, EventKind::PasskeyChanged, &passkey).await;
                 reply(&PasskeyOutput::from(passkey))
             }
             DeletePasskey::ID => {
                 let IdInput { id } = decode(input)?;
-                self.delete(cx, &id).await?;
+                let passkey = self.delete(cx, &id).await?;
+                record_event(cx, EventKind::PasskeyDeleted, &passkey).await;
+                notify(cx, PasskeyAction::Deleted, &passkey.name);
                 reply(&())
             }
             _ => Err(AuthError::new(ErrorCode::NotFound)),
         }
+    }
+}
+
+/// Sends the notice of a change to the user of the session (PKY-9).
+fn notify(cx: &Cx<'_>, change: PasskeyAction, name: &str) {
+    if let Some(resolved) = cx.session() {
+        notify_change(cx, &resolved.user, change, name);
     }
 }
 

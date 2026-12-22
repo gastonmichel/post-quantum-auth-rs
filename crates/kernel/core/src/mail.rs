@@ -109,6 +109,16 @@ pub enum LinkedProviderChange {
     Unlinked,
 }
 
+/// The change to the passkeys of a user (PKY-9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PasskeyAction {
+    /// A passkey was added to the account.
+    Added,
+    /// A passkey was deleted from the account.
+    Deleted,
+}
+
 /// The text that a `Debug` form shows in place of a secret.
 const REDACTED: &str = "[REDACTED]";
 
@@ -431,6 +441,19 @@ messages! {
         /// The data of the request.
         request: RequestData,
     }
+    /// The notice that a passkey was added or deleted (PKY-9).
+    PasskeyChanged {
+        /// The display name of the user, if the user has one.
+        display_name: Option<String>,
+        /// The change.
+        change: PasskeyAction,
+        /// The name of the passkey.
+        passkey_name: String,
+        /// The time of the change.
+        occurred_at: Timestamp,
+        /// The data of the request.
+        request: RequestData,
+    }
 }
 
 #[cfg(test)]
@@ -462,7 +485,7 @@ mod tests {
         String::from("https://app.example/verify#token")
     }
 
-    /// One message of each of the 23 types of ADP-20, with the fields of its row.
+    /// One message of each of the 24 types of ADP-20, with the fields of its row.
     #[allow(clippy::too_many_lines)]
     fn one_of_each() -> Vec<OutboundEmail> {
         let expires_at = at(1_796_480_000_000_000);
@@ -668,20 +691,31 @@ mod tests {
                 to: to(),
                 locale: None,
                 message_id: id(23),
-                display_name: name,
+                display_name: name.clone(),
                 link: link(),
+                request: request(),
+            }),
+            OutboundEmail::PasskeyChanged(PasskeyChanged {
+                to: to(),
+                locale: None,
+                message_id: id(24),
+                display_name: name,
+                change: PasskeyAction::Added,
+                passkey_name: String::from("Laptop"),
+                occurred_at,
                 request: request(),
             }),
         ]
     }
 
     #[test]
-    fn adp_20_the_list_has_23_message_types_with_different_names() {
+    fn adp_20_the_list_has_24_message_types_with_different_names() {
         let mut names: Vec<&str> = one_of_each().iter().map(OutboundEmail::type_name).collect();
-        assert_eq!(names.len(), 23);
+        assert_eq!(names.len(), 24);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 23);
+        assert_eq!(names.len(), 24);
+        assert!(names.contains(&"PasskeyChanged"));
         assert!(names.contains(&"PasswordResetUnavailable"));
         assert!(names.contains(&"SignInLocked"));
         assert!(names.contains(&"VerifyEmail"));
