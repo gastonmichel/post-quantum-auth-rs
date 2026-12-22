@@ -640,6 +640,18 @@ fn crd_6_ses_11_a_confirmation_that_starts_during_a_change_gives_no_session() {
         problem(&response),
         (401, String::from("invalid_credentials"))
     );
+    // SES-11: the sign-in denied the challenge of the confirmation that it sent.
+    let confirmations: Vec<_> = world
+        .ports
+        .store
+        .challenges()
+        .into_iter()
+        .filter(|c| c.purpose == pqauth_core::challenge::ChallengePurpose::DeviceConfirmation)
+        .collect();
+    let [confirmation] = confirmations.as_slice() else {
+        panic!("the store does not have one device confirmation: {confirmations:?}");
+    };
+    assert!(confirmation.denied_after_sign_in.is_some());
     // The link of the confirmation that the sign-in sent gives no session.
     let (challenge, token) = world::confirmation_link(&world);
     let confirmed = world::confirm_device(&world, &mut browser, &challenge, &token);
