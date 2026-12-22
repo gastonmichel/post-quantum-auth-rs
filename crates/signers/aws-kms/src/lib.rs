@@ -351,7 +351,7 @@ impl Signer for AwsKmsSigner {
             // KMS gives no field for the context string, and it uses the empty string. A new
             // context that is not empty must go through the external mu.
             match input.context() {
-                SigContext::Jws => {}
+                SigContext::Jws | SigContext::WebAuthn => {}
             }
             let (kind, message) = if input.message().len() <= MAX_RAW_MESSAGE {
                 ("RAW", base64::encode(input.message()))

@@ -269,7 +269,7 @@ impl Signer for GcpKmsSigner {
             // The service gives no field for the context string, and it uses the empty string.
             // The signer must refuse a new context that is not empty.
             match input.context() {
-                SigContext::Jws => {}
+                SigContext::Jws | SigContext::WebAuthn => {}
             }
             if input.message().len() > MAX_MESSAGE {
                 return Err(SignerError::Refused);
