@@ -26,6 +26,8 @@ pub struct Gate {
     pub down: Arc<AtomicBool>,
     /// The count of the wrong answers that the server examined and gave to the store.
     pub failures: Arc<AtomicUsize>,
+    /// When `true`, the store cannot count a wrong answer.
+    pub broken: Arc<AtomicBool>,
 }
 
 /// A future that is pending one time when its value is `true`.
@@ -234,6 +236,9 @@ impl ChallengeStore for Held {
         Box::pin(async move {
             self.gate.failures.fetch_add(1, Ordering::SeqCst);
             OneTurn(self.gate.armed.load(Ordering::SeqCst)).await;
+            if self.gate.broken.load(Ordering::SeqCst) {
+                return Err(StoreError::Unavailable);
+            }
             self.inner.count_failure(id, now).await
         })
     }
