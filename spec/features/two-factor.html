@@ -164,7 +164,7 @@
     <li>A second counter for each user counts only the wrong answers. It only increments. When it gets to ten in 15 minutes, the lock of 15 minutes starts, and the server sends the notification one time. An error of the server, of the store or of a notice is not a wrong answer.</li>
     <li>The lock has its own end time. It does not end when the window of the counters ends.</li>
     <li>The confirmation of an enrollment does not use the counter for each user, because a pending factor cannot complete a sign-in. It has the rate limit of its route.</li>
-    <li>A deny of a pending password sign-in (<a href="sessions.html#SES-11">SES-11</a>) also ends each pending second-factor challenge of the user (changed on 2026-12-22). A deny of a social sign-in keeps the challenge of a different sign-in, because no person showed the password.</li>
+    <li>A deny of a pending password sign-in (<a href="sessions.html#SES-11">SES-11</a>) also ends each pending second-factor challenge of the user (changed on 2026-12-22). A deny of a pending social sign-in keeps the challenge of a different sign-in, because no person showed the password. A deny of a completed sign-in ends each challenge, for each method.</li>
   </ul>
   <p class="alt"><b>Rejected</b> An exemption for a browser with a valid known-device token, as in <a href="../05-architecture.html#ARC-7">ARC-7</a> (this was the recommendation). A delay that increases after each wrong answer, with no fixed stop.</p>
 </article>
