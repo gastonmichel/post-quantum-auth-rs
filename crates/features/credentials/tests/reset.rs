@@ -10,14 +10,16 @@ mod world;
 
 use core::time::Duration;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use http::Response;
 use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::mail::{OutboundEmail, PasswordChangeCause};
+use pqauth_core::ports::{BoxFuture, Counted, KeyValue, KvError};
 use pqauth_core::user::UserStore as _;
 use pqauth_http::Buffered;
-use pqauth_testkit::now_or_never;
+use pqauth_testkit::{FakeClock, MemoryKeyValue, MemoryStore, fixtures, now_or_never};
 use pqauth_types::{Email, Timestamp};
 use world::{Browser, Hooked, World, breach_check_down, declared, json, problem};
 
@@ -573,4 +575,90 @@ fn crd_5_a_change_of_the_address_during_a_reset_request_sends_no_link() {
         open.retain(|row| row.purpose == ChallengePurpose::PasswordReset && row.expires_at > now);
         assert_eq!(open.len(), 0, "{delete}: {open:?}");
     }
+}
+
+/// The change of the user that comes while the recipient limit counts (CRD-5, ADM-4).
+type Change = Box<dyn FnOnce() + Send>;
+
+/// A key-value store that runs a change one time, during the increment of the recipient
+/// limit. Thus the change comes after the read of the user and before the send.
+struct RecipientWait {
+    inner: MemoryKeyValue,
+    change: Arc<Mutex<Option<Change>>>,
+}
+
+impl KeyValue for RecipientWait {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, KvError>> {
+        self.inner.get(key)
+    }
+
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a [u8],
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), KvError>> {
+        self.inner.set(key, value, ttl)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), KvError>> {
+        self.inner.delete(key)
+    }
+
+    fn increment<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+    ) -> BoxFuture<'a, Result<Counted, KvError>> {
+        if key.starts_with("pqauth:rate:recipient:") {
+            let change = self.change.lock().unwrap().take();
+            if let Some(change) = change {
+                change();
+            }
+        }
+        self.inner.increment(key, window)
+    }
+}
+
+/// Asks for a reset for the user 1, who has no password. During the wait for the recipient
+/// limit, `change` changes the row of the user. Gives the outbox.
+fn reset_with_no_password_while(
+    change: impl FnOnce(&MemoryStore, pqauth_types::UserId) + Send + 'static,
+) -> Vec<OutboundEmail> {
+    let slot: Arc<Mutex<Option<Change>>> = Arc::default();
+    let wait = RecipientWait {
+        inner: MemoryKeyValue::new(Arc::new(FakeClock::new(fixtures::START))),
+        change: Arc::clone(&slot),
+    };
+    let world = World::with(|config| config, |builder| builder.key_value(wait));
+    let user = world.user(1);
+    let store = world.ports.store.clone();
+    *slot.lock().unwrap() = Some(Box::new(move || change(&store, user)));
+    let response = Browser::default().post(&world, REQUEST, &email("user1@example.com"));
+    assert_eq!(response.status(), 202);
+    let messages = world.messages();
+    assert!(slot.lock().unwrap().is_none(), "the change did not run");
+    messages
+}
+
+/// The message goes to the address that the server read. After a change of the address, the
+/// old mailbox must get no data of the account (CRD-5, ADM-4).
+#[test]
+fn crd_5_a_change_of_the_address_during_the_recipient_limit_sends_no_message_to_no_password() {
+    let messages = reset_with_no_password_while(|store, user| {
+        let at = Timestamp::from_unix_micros(1).unwrap();
+        let email = Email::new("new@example.com");
+        let _ = now_or_never(store.set_user_email(user, &email, at)).unwrap();
+    });
+    assert_eq!(messages, []);
+}
+
+/// A deleted user gets no message (CRD-5, ADM-4).
+#[test]
+fn crd_5_a_deletion_during_the_recipient_limit_sends_no_message_to_no_password() {
+    let messages = reset_with_no_password_while(|store, user| {
+        let at = Timestamp::from_unix_micros(1).unwrap();
+        let _ = now_or_never(store.delete_user(user, at)).unwrap();
+    });
+    assert_eq!(messages, []);
 }
