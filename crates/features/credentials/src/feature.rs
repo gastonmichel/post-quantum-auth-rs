@@ -356,7 +356,12 @@ impl Feature for Credentials {
                     let reply = sign_in(cx, &self.config, store, decode(input)?).await?;
                     encode(reply)
                 }
-                RequestReset::ID => encode(request_reset(cx, &self.store, &decode(input)?)?),
+                RequestReset::ID => encode(request_reset(
+                    cx,
+                    &self.config,
+                    &self.store,
+                    &decode(input)?,
+                )?),
                 CheckReset::ID => encode(check_reset(cx, store, &decode(input)?).await?),
                 ResetPassword::ID => {
                     let reply = reset_password(cx, &self.config, store, decode(input)?).await?;

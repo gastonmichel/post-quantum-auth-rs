@@ -444,13 +444,14 @@ async fn fetch(req: Request, env: Env, ctx: Context) -&gt; Result&lt;HttpRespons
     <li>Display data for some message types, for example the name of the organization in an invitation.</li>
   </ul>
   <p>You decided this on 2026-12-09.</p>
-  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 22 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 22 functions. Slice 1.1 sends the 10 types of the kernel and of the credentials feature.</p>
+  <p><strong>The message types of milestone 1</strong> (decided on 2026-12-10). The list has 23 types. A feature crate that is not in the build sends no message, but the renderer trait always has the 23 functions. Slice 1.1 sends the 10 types of the kernel and of the credentials feature. <code>PasswordResetUnavailable</code> is type 23 (added on 2026-12-22).</p>
   <div class="scroll"><table>
   <thead><tr><th>Type</th><th>Recipient</th><th>Fields of this type</th><th>Sender and record</th></tr></thead>
   <tbody>
   <tr><td><code>VerifyEmail</code></td><td>The new address</td><td>The link and its expiry time</td><td>credentials, CRD-1 and CRD-4</td></tr>
   <tr><td><code>AccountExists</code></td><td>The address of the account</td><td>The link to the sign-in page</td><td>credentials, CRD-1</td></tr>
   <tr><td><code>PasswordReset</code></td><td>The user</td><td>The link, its expiry time and the request data</td><td>credentials, CRD-5</td></tr>
+  <tr><td><code>PasswordResetUnavailable</code></td><td>The user, who has no password</td><td>The link to the sign-in page and the request data</td><td>credentials, CRD-5 (added on 2026-12-22)</td></tr>
   <tr><td><code>AdminPasswordReset</code></td><td>The user</td><td>The link and its expiry time</td><td>admin, ADM-4</td></tr>
   <tr><td><code>ForcedPasswordReset</code></td><td>The user</td><td>The link and its expiry time</td><td>kernel, SES-11</td></tr>
   <tr><td><code>PasswordChanged</code></td><td>The user</td><td>The cause (a reset or a change), the count of the active API keys (optional, <a href="features/tokens.html#AKY-1">AKY-1</a>), the time and the request data</td><td>credentials, CRD-5 and CRD-6</td></tr>

@@ -15,8 +15,8 @@ pub struct CredentialsConfig {
     /// The path of the application page that opens the verification link (CRD-4, API-6).
     /// The link adds the query `?token=`.
     pub verify_page: String,
-    /// The path of the sign-in page of the application. The message `AccountExists`
-    /// links to it (CRD-1).
+    /// The path of the sign-in page of the application. The messages `AccountExists`
+    /// (CRD-1) and `PasswordResetUnavailable` (CRD-5) link to it.
     pub sign_in_page: String,
     /// The path of the application page that opens a link of an email change (CRD-6,
     /// API-6). The link adds the query `?token=`.
