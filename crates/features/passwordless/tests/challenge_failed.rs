@@ -324,15 +324,25 @@ fn plt_2_qa_7_a_wrong_answer_gives_the_same_reply_and_calls_with_and_without_an_
 
 #[test]
 fn plt_2_qa_7_a_link_in_the_wrong_browser_gives_the_same_reply_with_and_without_an_account() {
-    let (world, _sink) = listening(true);
-    world.user(1);
+    let (world, sink) = listening(true);
+    let user = world.user(1);
     let mut replies = Vec::new();
+    let mut challenges = Vec::new();
     for email in ["user1@example.com", "nobody@example.com"] {
-        ask(&world, &mut Browser::default(), email);
+        challenges.push(ask(&world, &mut Browser::default(), email));
         let response = Browser::default().open_link(&world, &world.link_token());
         replies.push((response.status(), body(&response)));
     }
     assert_eq!(replies[0], replies[1]);
+    let events = failed(&sink);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_one(
+        &events[..1],
+        &challenges[0],
+        AuthMethod::EmailLink,
+        Some(user),
+    );
+    assert_one(&events[1..], &challenges[1], AuthMethod::EmailLink, None);
 }
 
 #[test]

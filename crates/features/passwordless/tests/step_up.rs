@@ -786,7 +786,8 @@ fn plt_2_ses_5_a_used_or_expired_step_up_link_in_a_different_session_records_no_
     let expired = link(&world, &mut browser);
     world.ports.clock.advance(Duration::from_secs(10 * MINUTE));
     let mut late = old_session(&world, user, 9);
-    finish(&world, &mut late, &expired);
+    let response = finish(&world, &mut late, &expired);
+    assert_eq!(problem(&response), code(403, "wrong_browser"));
     assert_eq!(failures(&sink), []);
 }
 
