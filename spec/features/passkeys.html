@@ -67,7 +67,7 @@
     <li>No attestation formats (packed, TPM, Android key, Apple). No metadata service. No enterprise attestation. No extensions, but the server reads <code>credProps</code>.</li>
   </ul>
   <p>We parse these items: the client data JSON, the attestation object (a CBOR map), the authenticator data (a fixed binary layout) and the COSE public key (a CBOR map). All four have fuzz tests (<a href="../09-assurance.html#QA-2">QA-2</a>).</p>
-  <p>A credential id has a maximum of 1,023 bytes, as WebAuthn says. An ML-DSA key contains only the key type 7 (AKP), the algorithm and the public key. The length of the public key must agree with the algorithm (RFC 9964).</p>
+  <p>A credential id has 16 to 1,023 bytes, as WebAuthn says. A credential id is unique in the deployment. An ML-DSA key contains only the key type 7 (AKP), the algorithm and the public key. The length of the public key must agree with the algorithm (RFC 9964).</p>
   <p>pqauth refuses a key with another parameter, for example <code>kid</code>. The example keys of RFC 9964 contain such parameters, and thus pqauth does not accept them. The client data must be correct JSON in each member, also in a member that pqauth ignores.</p>
 </article>
 
@@ -108,6 +108,8 @@
     <li>Signature counter: if a counter goes backward, the server logs a possible clone. By default, the server also refuses the sign-in. The server accepts counters that always stay at zero (synced passkeys).</li>
     <li>The server stores and shows the backup-eligible and backed-up flags.</li>
     <li>The user must have a fresh session to register a passkey.</li>
+    <li>A user can have a maximum of 50 passkeys. The application can change this number. The store examines the number in the batch that writes the passkey. An API key has the same rule (<a href="tokens.html#AKY-1">AKY-1</a>).</li>
+    <li>The name of a passkey has 1 to 64 characters. A passkey has a maximum of 16 transports, and a transport has 1 to 32 characters. The server also keeps a transport that it does not know, as WebAuthn recommends.</li>
     <li>A sign-up with a passkey and no password is an option of the configuration, and it is off by default. Slice 2.1 builds it (decided on 2026-12-22). The person first proves the email address with a link, as in a sign-up with a password (<a href="credentials.html#CRD-4">CRD-4</a>). Then the person registers an ML-DSA passkey in place of the password, and the server creates the user. A classical passkey cannot do this (<a href="#PKY-8">PKY-8</a>).</li>
     <li>A passkey can also answer a second-factor challenge or a reauthentication request.</li>
   </ul>
