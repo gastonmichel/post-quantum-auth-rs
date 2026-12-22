@@ -27,7 +27,7 @@ export type ApiKeyOutput = {
 export type AttestationResponse = {
   attestationObject: string;
   clientDataJSON: string;
-  transports?: Array<string> | null;
+  transports?: Array<string>;
 };
 
 export type AuthenticatorSelection = {
@@ -244,7 +244,7 @@ export type CredentialParameters = {
 };
 
 export type CredentialProperties = {
-  rk?: boolean | null;
+  rk?: boolean;
 };
 
 export type CurrentSession = {
@@ -291,7 +291,7 @@ export type ExchangeHandoffInput = {
 };
 
 export type ExtensionResults = {
-  credProps?: CredentialProperties | null;
+  credProps?: CredentialProperties;
 };
 
 export type Extensions = {
@@ -582,7 +582,7 @@ export type RecoveryCodes = {
 };
 
 export type RegistrationCredential = {
-  clientExtensionResults?: ExtensionResults | null;
+  clientExtensionResults?: ExtensionResults;
   id: string;
   rawId: string;
   response: AttestationResponse;

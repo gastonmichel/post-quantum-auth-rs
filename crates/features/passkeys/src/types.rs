@@ -15,10 +15,16 @@ use crate::store::StoredPasskey;
 /// Defines a struct with the name on the wire of each field, and its [`Describe`]
 /// implementation (API-10).
 macro_rules! webauthn {
+    (@schema $type:ty) => {
+        <$type as Describe>::describe()
+    };
+    (@schema $type:ty, absent) => {
+        absent(<$type as Describe>::describe())
+    };
     (
         $(#[$meta:meta])*
         pub struct $name:ident {
-            $($(#[$field_meta:meta])* $field:ident: $type:ty = $wire:literal,)*
+            $($(#[$field_meta:meta])* $field:ident: $type:ty = $wire:literal $($absent:ident)?,)*
         }
     ) => {
         $(#[$meta])*
@@ -32,12 +38,21 @@ macro_rules! webauthn {
                     name: stringify!($name),
                     fields: vec![$(SchemaField {
                         name: $wire,
-                        schema: <$type as Describe>::describe(),
+                        schema: webauthn!(@schema $type $(, $absent)?),
                     },)*],
                 }
             }
         }
     };
+}
+
+/// Describes a field of a request that the client omits, and never sends as null (API-2). The
+/// transport omits a null only at the top of a body. Thus a nested field must not permit null.
+fn absent(schema: Schema) -> Schema {
+    match schema {
+        Schema::Optional(inner) => Schema::Defaulted(inner),
+        other => other,
+    }
 }
 
 webauthn! {
@@ -163,7 +178,7 @@ webauthn! {
         response: AttestationResponse = "response",
         /// The results of the extensions. The server reads only `credProps`.
         #[serde(default)]
-        extensions: Option<ExtensionResults> = "clientExtensionResults",
+        extensions: Option<ExtensionResults> = "clientExtensionResults" absent,
     }
 }
 
@@ -179,7 +194,7 @@ webauthn! {
         attestation_object: String = "attestationObject",
         /// The transports of the authenticator, if the browser gives them.
         #[serde(default)]
-        transports: Option<Vec<String>> = "transports",
+        transports: Option<Vec<String>> = "transports" absent,
     }
 }
 
@@ -189,7 +204,7 @@ webauthn! {
     pub struct ExtensionResults {
         /// The result of `credProps`, if the browser gives it.
         #[serde(default)]
-        cred_props: Option<CredentialProperties> = "credProps",
+        cred_props: Option<CredentialProperties> = "credProps" absent,
     }
 }
 
@@ -199,7 +214,7 @@ webauthn! {
     pub struct CredentialProperties {
         /// `false` if the credential is not discoverable. A missing value is accepted.
         #[serde(default)]
-        rk: Option<bool> = "rk",
+        rk: Option<bool> = "rk" absent,
     }
 }
 

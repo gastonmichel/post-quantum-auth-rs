@@ -270,17 +270,10 @@
             "type": "string"
           },
           "transports": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1322,14 +1315,7 @@
       "CredentialProperties": {
         "properties": {
           "rk": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -1530,14 +1516,7 @@
       "ExtensionResults": {
         "properties": {
           "credProps": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CredentialProperties"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/CredentialProperties"
           }
         },
         "type": "object"
@@ -2878,14 +2857,7 @@
       "RegistrationCredential": {
         "properties": {
           "clientExtensionResults": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ExtensionResults"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/ExtensionResults"
           },
           "id": {
             "type": "string"

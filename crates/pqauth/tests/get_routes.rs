@@ -12,7 +12,8 @@
     feature = "api-keys",
     feature = "organizations",
     feature = "admin",
-    feature = "oauth-provider"
+    feature = "oauth-provider",
+    feature = "passkeys"
 ))]
 #![allow(
     clippy::unwrap_used,
@@ -39,6 +40,7 @@ use pqauth::oauth_client::{GITHUB, OAuthClientConfig, ProviderConfig, Secret};
 use pqauth::oauth_provider::OAuthProviderConfig;
 use pqauth::oauth_provider::store::OAuthProviderStore as _;
 use pqauth::organizations::OrganizationsConfig;
+use pqauth::passkeys::PasskeysConfig;
 use pqauth::passwordless::PasswordlessConfig;
 use pqauth::ports::{
     BoxFuture, Clock as _, Counted, KeyValue, KvError, OutboundMethod, OutboundResponse,
@@ -326,6 +328,7 @@ impl World {
             .organizations(OrganizationsConfig::default())
             .admin(AdminConfig::default())
             .oauth_provider(OAuthProviderConfig::new("/authorize"))
+            .passkeys(PasskeysConfig::new("Example"))
             .build()
             .unwrap();
         let service = AuthService::builder(auth.clone())
