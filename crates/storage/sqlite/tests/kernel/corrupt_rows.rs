@@ -1622,6 +1622,8 @@ fn sto_3_ses_11_a_password_change_with_a_corrupt_mark_writes_the_password() {
                     .store
                     .complete_password_change(world.user.id, &old.hash, &new, None);
             assert_eq!(changed.await, Ok(Some(vec![world.session_id()])));
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored, Ok(Some(new)));
             assert_eq!(world.mark(1).await, Some(1));
         });
     }
@@ -1646,6 +1648,8 @@ fn sto_3_ses_11_a_first_password_with_a_corrupt_mark_writes_the_password() {
                 .store
                 .complete_first_password(world.user.id, &password, None);
             assert_eq!(written.await, Ok(vec![world.session_id()]));
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored, Ok(Some(password)));
             assert_eq!(world.mark(1).await, Some(1));
         });
     }
@@ -1672,6 +1676,8 @@ fn sto_3_ses_11_a_password_reset_with_a_corrupt_mark_writes_the_password() {
                 world.at(1),
             );
             assert!(reset.await.unwrap().is_some());
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored, Ok(Some(password)));
             assert_eq!(world.sessions().await, 0);
             assert_eq!(world.mark(1).await, Some(1));
         });
