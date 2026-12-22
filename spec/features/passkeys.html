@@ -195,6 +195,7 @@
   <p><strong>The session:</strong></p>
   <ul>
     <li>The method is <code>passkey</code>, and the strength is <code>post_quantum</code>. With user verification, the assurance is 2, and the second-factor gate does not ask for a second factor.</li>
+    <li>This is also true for the strict rule, which refuses the mailbox as a second factor (<a href="two-factor.html#TFA-8">TFA-8</a>). A passkey with user verification does not use the mailbox. Thus an administrator can sign in with only such a passkey (<a href="sessions.html#SES-4">SES-4</a>).</li>
     <li>Without user verification, the assurance is 1, and the gate operates as after a password.</li>
     <li>A passkey sign-in is exempt from the device confirmation, because the signature is bound to the origin of the site (<a href="sessions.html#SES-11">SES-11</a>). The browser becomes known.</li>
     <li>A failed passkey sign-in does not count as a password failure, and a lock of the password sign-in does not stop it. Nobody can guess a signature (<a href="../05-architecture.html#ARC-7">ARC-7</a>).</li>
@@ -218,7 +219,9 @@
     <li>A deny of a sign-in that did not complete deletes no passkey, because the attacker got no session. The sessions of the user stay for the same reason.</li>
     <li>The rule is the same for a denied provider sign-in (<a href="sessions.html#SES-12">SES-12</a>).</li>
     <li>The older passkeys stay. The deletion occurs also if the passkey is the last sign-in method.</li>
-    <li>The deny first ends the open registrations, then it deletes the passkeys, and then it deletes the sessions. Each step is safe to repeat.</li>
+    <li>One batch ends the open sign-ins and registrations of the user, deletes the new passkeys and deletes the sessions. With separate steps, an attacker with a session can register one more passkey between two steps.</li>
+    <li>A passkey sign-in that is in progress reads the passkey after the write of its session or of its challenge. Thus it gives no session after the batch (<a href="#PKY-10">PKY-10</a>).</li>
+    <li>The batch is safe to repeat.</li>
     <li>Each deletion emits <code>passkey_deleted</code> and sends <code>PasskeyChanged</code> (<a href="#PKY-9">PKY-9</a>).</li>
     <li>A password reset and a password change keep all passkeys. The message <code>PasswordChanged</code> gives the number of the passkeys. The user can then delete a passkey that the user does not know.</li>
   </ul>
