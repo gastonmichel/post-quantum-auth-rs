@@ -58,6 +58,9 @@ pub enum PasskeyError {
     UnexpectedCoseKeyParameter,
     /// The length of the public key does not agree with the algorithm (PKY-1).
     InvalidPublicKeyLength,
+    /// The attestation object is not a CBOR map that the strict decoder accepts, with exactly
+    /// `fmt`, `attStmt` and `authData` and their types.
+    MalformedAttestationObject,
 }
 
 impl fmt::Display for PasskeyError {
@@ -86,6 +89,7 @@ impl fmt::Display for PasskeyError {
             Self::UnsupportedKeyType => "unsupported key type",
             Self::UnexpectedCoseKeyParameter => "unexpected COSE key parameter",
             Self::InvalidPublicKeyLength => "public key length does not agree with the algorithm",
+            Self::MalformedAttestationObject => "malformed attestation object",
         };
         f.write_str(text)
     }
