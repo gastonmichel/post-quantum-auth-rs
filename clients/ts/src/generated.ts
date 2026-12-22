@@ -24,6 +24,18 @@ export type ApiKeyOutput = {
   scopes: Array<string>;
 };
 
+export type AttestationResponse = {
+  attestationObject: string;
+  clientDataJSON: string;
+  transports?: Array<string> | null;
+};
+
+export type AuthenticatorSelection = {
+  requireResidentKey: boolean;
+  residentKey: string;
+  userVerification: string;
+};
+
 export type AuthorizeInput = {
   client_id?: string | null;
   code_challenge?: string | null;
@@ -208,6 +220,33 @@ export type CreatedUser = {
   id: string;
 };
 
+export type CreationOptions = {
+  attestation: string;
+  authenticatorSelection: AuthenticatorSelection;
+  challenge: string;
+  excludeCredentials: Array<CredentialDescriptor>;
+  extensions: Extensions;
+  pubKeyCredParams: Array<CredentialParameters>;
+  rp: RelyingPartyEntity;
+  timeout: number;
+  user: UserEntity;
+};
+
+export type CredentialDescriptor = {
+  id: string;
+  transports: Array<string>;
+  type: string;
+};
+
+export type CredentialParameters = {
+  alg: number;
+  type: string;
+};
+
+export type CredentialProperties = {
+  rk?: boolean | null;
+};
+
 export type CurrentSession = {
   preferred_organization_id?: string | null;
   session?: SessionView | null;
@@ -249,6 +288,14 @@ export type EnrollmentOutput = {
 export type ExchangeHandoffInput = {
   code: string;
   code_verifier: string;
+};
+
+export type ExtensionResults = {
+  credProps?: CredentialProperties | null;
+};
+
+export type Extensions = {
+  credProps: boolean;
 };
 
 export type Health = {
@@ -444,6 +491,21 @@ export type OrganizationOutput = {
   updated_at: string;
 };
 
+export type PasskeyList = {
+  passkeys: Array<PasskeyOutput>;
+};
+
+export type PasskeyOutput = {
+  algorithm: number;
+  backed_up: boolean;
+  backup_eligible: boolean;
+  created_at: string;
+  id: string;
+  last_used_at?: string | null;
+  name: string;
+  strength: string;
+};
+
 export type PasswordPolicyView = {
   max_length: number;
   min_length: number;
@@ -517,6 +579,19 @@ export type ReceivedInvitationList = {
 
 export type RecoveryCodes = {
   recovery_codes: Array<string>;
+};
+
+export type RegistrationCredential = {
+  clientExtensionResults?: ExtensionResults | null;
+  id: string;
+  rawId: string;
+  response: AttestationResponse;
+  type: string;
+};
+
+export type RelyingPartyEntity = {
+  id: string;
+  name: string;
 };
 
 export type RequestCodeOutput = {
@@ -731,6 +806,12 @@ export type UserDetails = {
   user: UserItem;
 };
 
+export type UserEntity = {
+  displayName: string;
+  id: string;
+  name: string;
+};
+
 export type UserItem = {
   ban?: BanOutput | null;
   created_at: string;
@@ -780,6 +861,11 @@ export type VerifyEmailOutput = {
   session?: SessionView | null;
   status: string;
   user?: UserView | null;
+};
+
+export type VerifyInput = {
+  credential: RegistrationCredential;
+  name?: string | null;
 };
 
 export type AdminBanUserInput = {
@@ -2915,6 +3001,100 @@ const organizationsRemoveMember: Operation<OrganizationsRemoveMemberCode> = {
   changesSession: true,
 };
 
+export type PasskeysDeleteInput = {
+  id: string;
+};
+
+export type PasskeysDeleteOutput = undefined;
+
+export type PasskeysDeleteCode = "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysDelete: Operation<PasskeysDeleteCode> = {
+  id: "passkeys.delete",
+  method: "DELETE",
+  path: "/v1/passkeys/{id}",
+  query: [],
+  body: null,
+  answer: "none",
+  codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type PasskeysListOutput = PasskeyList;
+
+export type PasskeysListCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysList: Operation<PasskeysListCode> = {
+  id: "passkeys.list",
+  method: "GET",
+  path: "/v1/passkeys",
+  query: [],
+  body: null,
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type PasskeysRegistrationOptionsOutput = CreationOptions;
+
+export type PasskeysRegistrationOptionsCode = "conflict" | "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysRegistrationOptions: Operation<PasskeysRegistrationOptionsCode> = {
+  id: "passkeys.registration_options",
+  method: "POST",
+  path: "/v1/passkeys/registration/options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["conflict", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type PasskeysRegistrationVerifyInput = {
+  credential: RegistrationCredential;
+  name?: string;
+};
+
+export type PasskeysRegistrationVerifyOutput = PasskeyOutput;
+
+export type PasskeysRegistrationVerifyCode = "already_exists" | "conflict" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysRegistrationVerify: Operation<PasskeysRegistrationVerifyCode> = {
+  id: "passkeys.registration_verify",
+  method: "POST",
+  path: "/v1/passkeys/registration/verify",
+  query: [],
+  body: ["credential", "name"],
+  answer: "json",
+  codes: ["already_exists", "conflict", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type PasskeysRenameInput = {
+  id: string;
+  name: string;
+};
+
+export type PasskeysRenameOutput = PasskeyOutput;
+
+export type PasskeysRenameCode = "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysRename: Operation<PasskeysRenameCode> = {
+  id: "passkeys.rename",
+  method: "PATCH",
+  path: "/v1/passkeys/{id}",
+  query: [],
+  body: ["name"],
+  answer: "json",
+  codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
 export type PasswordlessCompleteEmailSignInInput = {
   challenge_id?: string;
   code?: string;
@@ -3895,6 +4075,38 @@ export interface Operations {
      */
     removeMember(input: OrganizationsRemoveMemberInput, options?: CallOptions): Promise<Result<OrganizationsRemoveMemberOutput, OrganizationsRemoveMemberCode>>;
   };
+  passkeys: {
+    /**
+     * Deletes a passkey of the user.
+     *
+     * `DELETE /v1/passkeys/{id}`
+     */
+    delete(input: PasskeysDeleteInput, options?: CallOptions): Promise<Result<PasskeysDeleteOutput, PasskeysDeleteCode>>;
+    /**
+     * Lists the passkeys of the user, without the public keys and the credential identifiers.
+     *
+     * `GET /v1/passkeys`
+     */
+    list(options?: CallOptions): Promise<Result<PasskeysListOutput, PasskeysListCode>>;
+    /**
+     * Gives the creation options of a passkey registration. A new request ends the earlier challenge of the user.
+     *
+     * `POST /v1/passkeys/registration/options`
+     */
+    registrationOptions(options?: CallOptions): Promise<Result<PasskeysRegistrationOptionsOutput, PasskeysRegistrationOptionsCode>>;
+    /**
+     * Verifies the response of the browser and stores the passkey.
+     *
+     * `POST /v1/passkeys/registration/verify`
+     */
+    registrationVerify(input: PasskeysRegistrationVerifyInput, options?: CallOptions): Promise<Result<PasskeysRegistrationVerifyOutput, PasskeysRegistrationVerifyCode>>;
+    /**
+     * Changes the name of a passkey of the user.
+     *
+     * `PATCH /v1/passkeys/{id}`
+     */
+    rename(input: PasskeysRenameInput, options?: CallOptions): Promise<Result<PasskeysRenameOutput, PasskeysRenameCode>>;
+  };
   passwordless: {
     /**
      * Completes an email sign-in with the token of the link or with the code.
@@ -4130,6 +4342,13 @@ export function operations(send: Send): Operations {
       preferNone: (options) => send<OrganizationsPreferNoneOutput, OrganizationsPreferNoneCode>(organizationsPreferNone, undefined, options),
       rejectInvitation: (input, options) => send<OrganizationsRejectInvitationOutput, OrganizationsRejectInvitationCode>(organizationsRejectInvitation, input, options),
       removeMember: (input, options) => send<OrganizationsRemoveMemberOutput, OrganizationsRemoveMemberCode>(organizationsRemoveMember, input, options),
+    },
+    passkeys: {
+      delete: (input, options) => send<PasskeysDeleteOutput, PasskeysDeleteCode>(passkeysDelete, input, options),
+      list: (options) => send<PasskeysListOutput, PasskeysListCode>(passkeysList, undefined, options),
+      registrationOptions: (options) => send<PasskeysRegistrationOptionsOutput, PasskeysRegistrationOptionsCode>(passkeysRegistrationOptions, undefined, options),
+      registrationVerify: (input, options) => send<PasskeysRegistrationVerifyOutput, PasskeysRegistrationVerifyCode>(passkeysRegistrationVerify, input, options),
+      rename: (input, options) => send<PasskeysRenameOutput, PasskeysRenameCode>(passkeysRename, input, options),
     },
     passwordless: {
       completeEmailSignIn: (input, options) => send<PasswordlessCompleteEmailSignInOutput, PasswordlessCompleteEmailSignInCode>(passwordlessCompleteEmailSignIn, input, options),

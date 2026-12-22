@@ -12,6 +12,7 @@ use pqauth_oauth_client::{
 };
 use pqauth_oauth_provider::{OAuthProviderConfig, OAuthProviderFeature};
 use pqauth_organizations::{OrganizationsConfig, OrganizationsFeature};
+use pqauth_passkeys::{PasskeysConfig, PasskeysFeature};
 use pqauth_passwordless::{Passwordless, PasswordlessConfig};
 use pqauth_testkit::{FakeHttpClient, TestPorts, builder};
 use pqauth_tokens::{Audience, TokensConfig, TokensFeature};
@@ -41,6 +42,11 @@ pub fn auth() -> Result<Auth, String> {
     passwordless.second_factor = true;
     builder(&ports)
         .and_then(|builder| {
+            let passkeys = PasskeysFeature::new(
+                PasskeysConfig::new("Example"),
+                builder.base_url_value(),
+                ports.store.clone(),
+            );
             builder
                 .feature(Credentials::new(
                     CredentialsConfig::default(),
@@ -73,6 +79,7 @@ pub fn auth() -> Result<Auth, String> {
                     OAuthProviderConfig::new("/authorize"),
                     ports.store.clone(),
                 ))
+                .feature(passkeys)
                 // API-9: the route does not exist without this setting.
                 .capabilities_document()
                 .build()
@@ -180,6 +187,24 @@ mod tests {
     }
 
     #[test]
+    fn api_10_pky_9_the_document_has_the_routes_of_the_passkeys_in_the_account() {
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        let operations = [
+            ("/v1/passkeys/registration/options", "post"),
+            ("/v1/passkeys/registration/verify", "post"),
+            ("/v1/passkeys", "get"),
+            ("/v1/passkeys/{id}", "patch"),
+            ("/v1/passkeys/{id}", "delete"),
+        ];
+        for (path, method) in operations {
+            let operation = &document["paths"][path][method];
+            assert!(operation.is_object(), "{method} {path}");
+        }
+        // The sign-in with a passkey is a later milestone (PKY-9).
+        assert!(document["paths"]["/v1/sign-in/passkey/options"].is_null());
+    }
+
+    #[test]
     fn api_9_the_capabilities_document_has_the_settings_of_each_feature() {
         let auth = auth().unwrap();
         let document = serde_json::to_value(pqauth_core::deployment::capabilities(&auth)).unwrap();
@@ -197,6 +222,7 @@ mod tests {
                 "organizations",
                 "admin",
                 "oauth_provider",
+                "passkeys",
             ])
         );
         // PWL-2: the default configuration has no typed code.
