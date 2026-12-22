@@ -22,6 +22,9 @@ fn pky_9_the_builder_method_adds_the_routes_with_the_defaults_of_the_base_url() 
         "/v1/passkeys/registration/verify",
         "/v1/passkeys",
         "/v1/passkeys/{id}",
+        // PKY-10: the sign-in with a passkey.
+        "/v1/sign-in/passkey/options",
+        "/v1/sign-in/passkey/verify",
     ] {
         assert!(paths.contains(&path), "{path}");
     }
