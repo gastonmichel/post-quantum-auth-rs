@@ -640,7 +640,7 @@ async fn read_mark(context: &Context, id: ChallengeId) -> Check<Option<i64>> {
     let row = rows.first().ok_or("the challenge has no row")?;
     Ok(row
         .get("denied_after_sign_in")
-        .and_then(|mark| mark.as_i64()))
+        .and_then(serde_json::Value::as_i64))
 }
 
 /// SES-11: the deny writes 1 for a corrupt mark. Thus the result is a deny after the sign-in.
