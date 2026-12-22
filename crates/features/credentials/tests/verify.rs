@@ -14,6 +14,10 @@ use pqauth_core::contracts::{
     Contracts, KernelEvent, Listener, SecondFactorRequirement, SecondFactorRule,
 };
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
+use pqauth_core::hooks::{
+    HOOK_ERRORS, HookDecision, HookError, Hooks, Refusal, SignInCompleting, UserCreating,
+    UserCreatingChanges,
+};
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::Route;
@@ -54,6 +58,56 @@ fn find_user(world: &World) -> Option<pqauth_core::user::User> {
     )
     .unwrap()
     .unwrap()
+}
+
+/// Hooks that refuse each new user and each sign-in (ARC-8).
+struct Refuses;
+
+impl Hooks for Refuses {
+    fn user_creating<'a>(
+        &'a self,
+        _: &'a UserCreating,
+    ) -> BoxFuture<'a, Result<HookDecision<UserCreatingChanges>, HookError>> {
+        let refusal = Refusal::SignUpNotPermitted("No account for this domain.".into());
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+
+    fn sign_in_completing<'a>(
+        &'a self,
+        _: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        let refusal = Refusal::AccountDisabled("The application blocks the account.".into());
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+}
+
+/// `true` if the POST route `path` declares the code of a hook `code` (API-10).
+fn declares_hook_code(world: &World, path: &str, code: ErrorCode) -> bool {
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.path == path)
+        .unwrap();
+    (route.describe)().runs_hooks && HOOK_ERRORS.contains(&code)
+}
+
+#[test]
+fn arc_8_api_10_a_hook_that_refuses_a_sign_up_gives_its_problem_document_and_no_user() {
+    let world = World::with(|config| config, |builder| builder.hooks(Refuses));
+    let (mut browser, token) = signed_up(&world);
+    let response = browser.post(&world, VERIFY, &body(&token, GOOD));
+    assert_eq!(
+        problem(&response),
+        (403, String::from("sign_up_not_permitted"))
+    );
+    assert_eq!(json(&response)["detail"], "No account for this domain.");
+    assert!(declares_hook_code(
+        &world,
+        VERIFY,
+        ErrorCode::SignUpNotPermitted
+    ));
+    assert!(find_user(&world).is_none());
+    assert!(browser.cookie(SESSION).is_none());
 }
 
 #[test]
