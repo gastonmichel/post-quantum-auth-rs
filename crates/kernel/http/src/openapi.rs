@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use pqauth_core::describe::{Schema, SchemaField};
+use pqauth_core::hooks::HOOK_ERRORS;
 use pqauth_core::route::{
     InputSource, Method, OperationDoc, Requirement, Route, RouteProblem, check_routes,
 };
@@ -314,9 +315,16 @@ fn errors(route: &Route, doc: &OperationDoc, has_body: bool, responses: &mut Map
         return;
     }
     let mut errors: BTreeMap<u16, Vec<ErrorCode>> = BTreeMap::new();
+    // ARC-8: an operation that runs a hook also declares the codes of a hook.
+    let hooks = if doc.runs_hooks {
+        &HOOK_ERRORS[..]
+    } else {
+        &[]
+    };
     let declared = doc
         .errors
         .iter()
+        .chain(hooks)
         .map(|code| (status(*code).as_u16(), *code));
     for (status, code) in declared.chain(layer_errors(route, has_body)) {
         let codes = errors.entry(status).or_default();

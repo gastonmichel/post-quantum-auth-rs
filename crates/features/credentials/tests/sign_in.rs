@@ -13,7 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::Response;
+use pqauth_core::ErrorCode;
 use pqauth_core::Runtime;
+use pqauth_core::hooks::{
+    HOOK_ERRORS, HookDecision, HookError, Hooks, Refusal, SignInCompleting, UserCreating,
+    UserCreatingChanges,
+};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::ports::{Blocking, BlockingJob, BoxFuture, Clock, Entropy, Spawner, Timer};
 use pqauth_credentials::store::CredentialStore as _;
@@ -29,6 +34,57 @@ const GOOD: &str = "correct horse battery staple";
 
 fn body(email: &str, password: &str) -> String {
     serde_json::json!({"email": email, "password": password}).to_string()
+}
+
+/// Hooks that refuse each new user and each sign-in (ARC-8).
+struct Refuses;
+
+impl Hooks for Refuses {
+    fn user_creating<'a>(
+        &'a self,
+        _: &'a UserCreating,
+    ) -> BoxFuture<'a, Result<HookDecision<UserCreatingChanges>, HookError>> {
+        let refusal = Refusal::SignUpNotPermitted("No account for this domain.".into());
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+
+    fn sign_in_completing<'a>(
+        &'a self,
+        _: &'a SignInCompleting,
+    ) -> BoxFuture<'a, Result<HookDecision, HookError>> {
+        let refusal = Refusal::AccountDisabled("The application blocks the account.".into());
+        Box::pin(async move { Ok(HookDecision::Refuse(refusal)) })
+    }
+}
+
+/// `true` if the POST route `path` declares the code of a hook `code` (API-10).
+fn declares_hook_code(world: &World, path: &str, code: ErrorCode) -> bool {
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.path == path)
+        .unwrap();
+    (route.describe)().runs_hooks && HOOK_ERRORS.contains(&code)
+}
+
+#[test]
+fn arc_8_api_10_a_hook_that_refuses_a_sign_in_gives_its_problem_document_and_no_session() {
+    let world = World::with(|config| config, |builder| builder.hooks(Refuses));
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(problem(&response), (403, String::from("account_disabled")));
+    assert_eq!(
+        json(&response)["detail"],
+        "The application blocks the account."
+    );
+    assert!(declares_hook_code(
+        &world,
+        SIGN_IN,
+        ErrorCode::AccountDisabled
+    ));
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(browser.cookie(SESSION).is_none());
 }
 
 #[test]
@@ -524,4 +580,437 @@ fn crd_4_a_sign_in_sends_no_link_after_the_address_of_the_user_changed() {
         assert!(second.ran());
         assert!(world.ports.store.challenges().is_empty());
     }
+}
+
+/// A hook that changes the password of a user, as a concurrent password change does
+/// (CRD-6). It runs one time, after the sign-in verified the password and before the kernel
+/// writes the session.
+#[derive(Clone, Default)]
+struct ChangeInHook(
+    std::sync::Arc<std::sync::Mutex<Option<(pqauth_testkit::MemoryStore, pqauth_types::UserId)>>>,
+);
+
+impl pqauth_core::hooks::Hooks for ChangeInHook {
+    fn sign_in_completing<'a>(
+        &'a self,
+        _sign_in: &'a pqauth_core::hooks::SignInCompleting,
+    ) -> BoxFuture<'a, Result<pqauth_core::hooks::HookDecision, pqauth_core::hooks::HookError>>
+    {
+        if let Some((store, user)) = self.0.lock().unwrap().take() {
+            change_password_in_store(&store, user);
+        }
+        Box::pin(async { Ok(pqauth_core::hooks::HookDecision::Continue(())) })
+    }
+}
+
+/// Writes a new password for `user` with the batch of a password change (CRD-6).
+fn change_password_in_store(store: &pqauth_testkit::MemoryStore, user: pqauth_types::UserId) {
+    let old = now_or_never(store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let hash = password::hash(
+        &world::SMALL,
+        &Secret::new(String::from("a new password of the user")),
+        None,
+        &pqauth_testkit::FakeEntropy::with_seed(77),
+    )
+    .unwrap();
+    let new = pqauth_credentials::store::StoredPassword {
+        hash,
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: old.updated_at,
+    };
+    let changed = now_or_never(store.complete_password_change(user, &old.hash, &new, None))
+        .unwrap()
+        .unwrap();
+    assert!(changed.is_some());
+}
+
+#[test]
+fn crd_6_ses_11_a_sign_in_with_the_old_password_during_a_change_keeps_no_session() {
+    let hook = ChangeInHook::default();
+    let world = World::with(|config| config, {
+        let hook = hook.clone();
+        move |builder| builder.hooks(hook)
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(hook.0.lock().unwrap().is_none());
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+    // CRD-6: a password change keeps the known devices.
+    assert_eq!(world.ports.store.devices(user).len(), 1);
+}
+
+#[test]
+fn crd_6_crd_2_a_rehash_in_the_same_request_is_not_a_password_change() {
+    let world = World::with(
+        |mut config| {
+            config.argon2 = Argon2Params {
+                memory_kib: 16,
+                iterations: 1,
+                lanes: 1,
+            };
+            config
+        },
+        |builder| builder,
+    );
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    let after = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(after.hash.as_str().contains("m=16,"));
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn crd_6_ses_11_a_confirmation_that_starts_during_a_change_gives_no_session() {
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let world = World::with_store({
+        let done = Arc::clone(&done);
+        move |memory| {
+            // The change comes after the first read of the password, one time.
+            world::Hooked::new(memory, move |store, user| {
+                if !done.swap(true, Ordering::SeqCst) {
+                    change_password_in_store(store, user);
+                }
+            })
+        }
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(done.load(Ordering::SeqCst));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // SES-11: the sign-in denied the challenge of the confirmation that it sent.
+    let confirmations: Vec<_> = world
+        .ports
+        .store
+        .challenges()
+        .into_iter()
+        .filter(|c| c.purpose == pqauth_core::challenge::ChallengePurpose::DeviceConfirmation)
+        .collect();
+    let [confirmation] = confirmations.as_slice() else {
+        panic!("the store does not have one device confirmation: {confirmations:?}");
+    };
+    assert!(confirmation.denied_after_sign_in.is_some());
+    // The link of the confirmation that the sign-in sent gives no session.
+    let (challenge, token) = world::confirmation_link(&world);
+    let confirmed = world::confirm_device(&world, &mut browser, &challenge, &token);
+    assert_ne!(confirmed.status(), 200, "{}", world::text(&confirmed));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn crd_6_ses_11_a_failed_read_after_a_change_keeps_no_session() {
+    let world = World::with_store(|memory| {
+        let mut store = world::Hooked::new(memory, |_, _| {});
+        let fail_reads = Arc::clone(&store.fail_password_reads);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        // The change comes after the first read of the password, one time. Then the second
+        // read of the password fails.
+        store.after_find_password = Box::new(move |store, user| {
+            if !done.swap(true, Ordering::SeqCst) {
+                change_password_in_store(store, user);
+                fail_reads.store(true, Ordering::SeqCst);
+            }
+        });
+        store
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    // CRD-6: the server gives the error of the store. `StoreError::Unavailable` is internal.
+    assert_eq!(problem(&response), (500, String::from("internal")));
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn crd_6_ses_11_a_failed_read_after_a_change_denies_the_challenge_of_the_confirmation() {
+    let world = World::with_store(|memory| {
+        let mut store = world::Hooked::new(memory, |_, _| {});
+        let fail_reads = Arc::clone(&store.fail_password_reads);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        // The change comes after the first read of the password, one time. Then the second
+        // read of the password fails.
+        store.after_find_password = Box::new(move |store, user| {
+            if !done.swap(true, Ordering::SeqCst) {
+                change_password_in_store(store, user);
+                fail_reads.store(true, Ordering::SeqCst);
+            }
+        });
+        store
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(problem(&response), (500, String::from("internal")));
+    // SES-11: the sign-in denied the challenge of the confirmation that it sent.
+    let confirmations = other_confirmations(&world, "");
+    let [confirmation] = confirmations.as_slice() else {
+        panic!("the store does not have one device confirmation: {confirmations:?}");
+    };
+    assert!(confirmation.denied_after_sign_in.is_some());
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+/// The Argon2id parameters of the rehash tests: stronger than [`world::SMALL`].
+const STRONGER: Argon2Params = Argon2Params {
+    memory_kib: 16,
+    iterations: 1,
+    lanes: 1,
+};
+
+/// Writes a new hash of [`GOOD`] for `user` with the conditional rehash, as a concurrent
+/// correct sign-in does (CRY-9, CRD-2).
+fn rehash_in_store(store: &pqauth_testkit::MemoryStore, user: pqauth_types::UserId) {
+    let old = now_or_never(store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let hash = password::hash(
+        &STRONGER,
+        &Secret::new(String::from(GOOD)),
+        None,
+        &pqauth_testkit::FakeEntropy::with_seed(78),
+    )
+    .unwrap();
+    let new = pqauth_credentials::store::StoredPassword {
+        hash,
+        pepper_version: None,
+        reset_required_at: None,
+        updated_at: old.updated_at,
+    };
+    assert!(
+        now_or_never(store.rehash_password(user, &old.hash, &new))
+            .unwrap()
+            .unwrap()
+    );
+}
+
+#[test]
+fn crd_6_crd_2_a_rehash_by_a_concurrent_sign_in_keeps_the_session() {
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let world = World::with_config_and_store(
+        |mut config| {
+            config.argon2 = STRONGER;
+            config
+        },
+        {
+            let done = Arc::clone(&done);
+            move |memory| {
+                // Sign-in A rehashes the weak hash after sign-in B read it, one time. Thus
+                // the conditional rehash of B changes no row.
+                world::Hooked::new(memory, move |store, user| {
+                    if !done.swap(true, Ordering::SeqCst) {
+                        rehash_in_store(store, user);
+                    }
+                })
+            }
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(done.load(Ordering::SeqCst));
+    assert_eq!(response.status(), 200, "{}", world::text(&response));
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn crd_6_plt_2_a_sign_in_that_a_change_refuses_records_a_failed_sign_in() {
+    use pqauth_core::events::{EventKind, Outcome};
+    use pqauth_core::session::AuthMethod;
+    let hook = ChangeInHook::default();
+    let sink = pqauth_testkit::MemoryEventSink::new();
+    let world = World::with(|config| config, {
+        let hook = hook.clone();
+        let sink = sink.clone();
+        move |builder| builder.hooks(hook).event_sink(sink)
+    });
+    let user = world.password_user(1, GOOD);
+    let mut browser = world.known_browser(user, 1);
+    *hook.0.lock().unwrap() = Some((world.ports.store.clone(), user));
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    // PLT-2: the last sign_in event of the request is a failure of the password method.
+    let sign_ins: Vec<_> = sink
+        .events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::SignIn)
+        .map(|event| (event.outcome, event.subject, event.method))
+        .collect();
+    assert_eq!(
+        sign_ins.last(),
+        Some(&(
+            Outcome::Failure,
+            Some(user.into()),
+            Some(AuthMethod::Password)
+        )),
+        "{sign_ins:?}"
+    );
+}
+
+/// A deny of a different device confirmation (SES-11) that a store hook sends one time, after
+/// the first read of the password. Before the deny, the hook can rehash the password, as a
+/// concurrent correct sign-in does (CRD-2).
+#[derive(Clone, Default)]
+struct DenyAfterRead(Arc<std::sync::Mutex<Option<(pqauth_http::AuthService, String, bool)>>>);
+
+impl DenyAfterRead {
+    /// The store of the feature, with the hook.
+    fn store(&self, memory: pqauth_testkit::MemoryStore) -> world::Hooked {
+        let slot = self.clone();
+        world::Hooked::new(memory, move |store, user| {
+            let job = slot.0.lock().unwrap().take();
+            let Some((service, challenge_and_token, rehash)) = job else {
+                return;
+            };
+            if rehash {
+                rehash_in_store(store, user);
+            }
+            let (challenge, token) = challenge_and_token.split_once(' ').unwrap();
+            let body = serde_json::json!({"token": token}).to_string();
+            let path = format!("/v1/challenges/{challenge}/deny");
+            let mut request = Browser::default().request(&path, &body);
+            request
+                .extensions_mut()
+                .insert(pqauth_http::PeerAddress("192.0.2.30".parse().unwrap()));
+            let response = now_or_never(service.handle(request)).unwrap();
+            assert_eq!(response.status(), 204, "{}", world::text(&response));
+        })
+    }
+
+    /// Starts a different sign-in that stops at a device confirmation, and arms the hook with
+    /// the deny of its link. Gives the identifier of the denied challenge.
+    fn arm(&self, world: &World, rehash: bool) -> String {
+        let response = Browser::default().post(world, SIGN_IN, &body("user1@example.com", GOOD));
+        assert_eq!(response.status(), 200, "{}", world::text(&response));
+        let (challenge, token) = confirmation_link(world);
+        *self.0.lock().unwrap() = Some((
+            world.service.clone(),
+            format!("{challenge} {token}"),
+            rehash,
+        ));
+        challenge
+    }
+
+    fn ran(&self) -> bool {
+        self.0.lock().unwrap().is_none()
+    }
+}
+
+/// Examines that the password row of `user` has the mark of a forced reset (SES-11).
+fn assert_reset_required(world: &World, user: pqauth_types::UserId) {
+    let stored = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(stored.reset_required_at.is_some());
+}
+
+#[test]
+fn crd_6_ses_11_a_deny_during_a_sign_in_on_a_known_device_keeps_no_session() {
+    let deny = DenyAfterRead::default();
+    let world = World::with_store({
+        let deny = deny.clone();
+        move |memory| deny.store(memory)
+    });
+    let user = world.password_user(1, GOOD);
+    deny.arm(&world, false);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(deny.ran());
+    assert_reset_required(&world, user);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+#[test]
+fn crd_6_ses_11_a_deny_after_a_concurrent_rehash_keeps_no_session() {
+    let deny = DenyAfterRead::default();
+    let world = World::with_config_and_store(
+        |mut config| {
+            config.argon2 = STRONGER;
+            config
+        },
+        {
+            let deny = deny.clone();
+            move |memory| deny.store(memory)
+        },
+    );
+    let user = world.password_user(1, GOOD);
+    deny.arm(&world, true);
+    let mut browser = world.known_browser(user, 1);
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(deny.ran());
+    assert_reset_required(&world, user);
+    let stored = now_or_never(world.ports.store.find_password(user))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    // CRD-2: the concurrent rehash wrote the row, and it kept the mark.
+    assert!(stored.hash.as_str().contains("m=16,"));
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    assert_eq!(world.ports.store.session_count(user), 0);
+}
+
+/// Gives the device confirmations of the store, other than `except`.
+fn other_confirmations(world: &World, except: &str) -> Vec<pqauth_core::challenge::Challenge> {
+    world
+        .ports
+        .store
+        .challenges()
+        .into_iter()
+        .filter(|c| c.purpose == pqauth_core::challenge::ChallengePurpose::DeviceConfirmation)
+        .filter(|c| c.id.to_string() != except)
+        .collect()
+}
+
+#[test]
+fn crd_6_ses_11_a_deny_during_a_sign_in_that_must_confirm_the_device_denies_its_challenge() {
+    let deny = DenyAfterRead::default();
+    let world = World::with_store({
+        let deny = deny.clone();
+        move |memory| deny.store(memory)
+    });
+    let user = world.password_user(1, GOOD);
+    let denied = deny.arm(&world, false);
+    let mut browser = Browser::default();
+    let response = browser.post(&world, SIGN_IN, &body("user1@example.com", GOOD));
+    assert!(deny.ran());
+    assert_reset_required(&world, user);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+    let confirmations = other_confirmations(&world, &denied);
+    let [confirmation] = confirmations.as_slice() else {
+        panic!("the store does not have one other device confirmation: {confirmations:?}");
+    };
+    assert!(confirmation.denied_after_sign_in.is_some());
+    assert_eq!(world.ports.store.session_count(user), 0);
 }

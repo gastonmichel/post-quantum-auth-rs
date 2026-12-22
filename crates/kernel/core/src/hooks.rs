@@ -14,6 +14,7 @@ use core::future::poll_fn;
 use core::net::IpAddr;
 use core::task::Poll;
 use core::time::Duration;
+use std::borrow::Cow;
 
 use pqauth_types::{Email, UserId};
 use serde::Serialize;
@@ -35,9 +36,74 @@ pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(2);
 pub enum HookDecision<T = ()> {
     /// The operation continues, with the fields that the hook sets.
     Continue(T),
-    /// The operation stops with this error.
-    Refuse(AuthError),
+    /// The operation stops with the problem document of this refusal.
+    Refuse(Refusal),
 }
+
+/// The refusal of a hook: one of four codes, and the detail text (ARC-8).
+///
+/// A refusal is a decision of the application, and it is not a failure. A hook
+/// cannot refuse with a different code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// `permission_denied`, for a rule of the application.
+    PermissionDenied(Cow<'static, str>),
+    /// `validation_failed`, for data of the user that the application does not accept.
+    ValidationFailed(Cow<'static, str>),
+    /// `sign_up_not_permitted`, for a person who cannot have an account.
+    SignUpNotPermitted(Cow<'static, str>),
+    /// `account_disabled`, for an account that the application blocks.
+    AccountDisabled(Cow<'static, str>),
+}
+
+impl Refusal {
+    /// Gives the code of the refusal.
+    #[must_use]
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::PermissionDenied(_) => ErrorCode::PermissionDenied,
+            Self::ValidationFailed(_) => ErrorCode::ValidationFailed,
+            Self::SignUpNotPermitted(_) => ErrorCode::SignUpNotPermitted,
+            Self::AccountDisabled(_) => ErrorCode::AccountDisabled,
+        }
+    }
+
+    /// Gives the detail text of the refusal.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::PermissionDenied(detail)
+            | Self::ValidationFailed(detail)
+            | Self::SignUpNotPermitted(detail)
+            | Self::AccountDisabled(detail) => detail,
+        }
+    }
+}
+
+impl From<Refusal> for AuthError {
+    fn from(refusal: Refusal) -> Self {
+        let code = refusal.code();
+        let detail = match refusal {
+            Refusal::PermissionDenied(detail)
+            | Refusal::ValidationFailed(detail)
+            | Refusal::SignUpNotPermitted(detail)
+            | Refusal::AccountDisabled(detail) => detail,
+        };
+        AuthError::new(code).with_detail(detail)
+    }
+}
+
+/// The codes that each route that runs a hook declares (ARC-8, API-10).
+///
+/// The four codes of a [`Refusal`], and `hook_unavailable` for a hook that fails.
+/// Declare them with [`OperationDoc::runs_hooks`](crate::route::OperationDoc::runs_hooks).
+pub const HOOK_ERRORS: [ErrorCode; 5] = [
+    ErrorCode::PermissionDenied,
+    ErrorCode::ValidationFailed,
+    ErrorCode::SignUpNotPermitted,
+    ErrorCode::AccountDisabled,
+    ErrorCode::HookUnavailable,
+];
 
 /// The hook failed. The operation stops with `hook_unavailable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +254,7 @@ async fn run<'b, T: Default>(
     .await;
     match answer {
         Some(Ok(HookDecision::Continue(changes))) => Ok(changes),
-        Some(Ok(HookDecision::Refuse(error))) => Err(error),
+        Some(Ok(HookDecision::Refuse(refusal))) => Err(refusal.into()),
         Some(Err(HookError)) | None => {
             record(
                 cx,
@@ -237,7 +303,7 @@ pub(crate) async fn session_creating(
 ///
 /// # Errors
 ///
-/// Returns the error of a hook that refuses, or `hook_unavailable` for a
+/// Returns the code of a hook that refuses ([`Refusal`]), or `hook_unavailable` for a
 /// hook that fails or does not answer in its time limit.
 pub async fn user_deleting(cx: &Cx<'_>, user: &User) -> Result<(), AuthError> {
     run(cx, HookName::UserDeleting, |hooks| {
@@ -250,7 +316,7 @@ pub async fn user_deleting(cx: &Cx<'_>, user: &User) -> Result<(), AuthError> {
 ///
 /// # Errors
 ///
-/// Returns the error of a hook that refuses, or `hook_unavailable` for a
+/// Returns the code of a hook that refuses ([`Refusal`]), or `hook_unavailable` for a
 /// hook that fails or does not answer in its time limit.
 pub async fn user_purging(cx: &Cx<'_>, user: UserId) -> Result<(), AuthError> {
     run(cx, HookName::UserPurging, |hooks| hooks.user_purging(user)).await

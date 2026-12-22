@@ -14,13 +14,13 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::{Authenticated, KernelEvent};
 use pqauth_core::deletion::PLAN_LIFETIME;
 use pqauth_core::events::{Actor, AuditEvent, EventKind, EventSink, Outcome, Principal, SinkError};
-use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, SessionCreating};
+use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, Refusal, SessionCreating};
 use pqauth_core::mail::{EmailChangeCause, OutboundEmail};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::store::TokenDigest;
 use pqauth_core::user::{TableRows, User, UserStore as _};
-use pqauth_core::{AuthError, Caller, ErrorCode};
+use pqauth_core::{Caller, ErrorCode};
 use pqauth_testkit::{MemoryEventSink, MemoryStore, TestPorts, fixtures, now_or_never};
 use pqauth_types::{ChallengeId, Email, PrincipalId, UserId};
 use world::{EventLog, Listening, World, caller_with_token};
@@ -79,7 +79,7 @@ impl Hooks for RefuseAt {
 
 fn decision(refuse: bool) -> HookDecision {
     if refuse {
-        HookDecision::Refuse(AuthError::new(ErrorCode::PermissionDenied))
+        HookDecision::Refuse(Refusal::PermissionDenied("No deletion.".into()))
     } else {
         HookDecision::Continue(())
     }

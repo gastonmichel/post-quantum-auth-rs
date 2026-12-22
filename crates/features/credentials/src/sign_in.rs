@@ -2,11 +2,13 @@
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::Authenticated;
+use pqauth_core::events::{Event, EventKind, Outcome, record};
 use pqauth_core::limits;
 use pqauth_core::mail::{OutboundEmail, VerifyEmail};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::route::RateClass;
-use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply};
+use pqauth_core::session::AuthMethod;
+use pqauth_core::sign_in::{SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in};
 use pqauth_core::user::User;
 use pqauth_core::users::parse_email;
 use pqauth_core::{AuthError, Cx, ErrorCode};
@@ -92,6 +94,8 @@ pub async fn sign_in(
     if stored.reset_required_at.is_some() {
         return Err(AuthError::new(ErrorCode::InvalidCredentials));
     }
+    // The hash that this request verified. A rehash in this request does not change it.
+    let mut verified = stored.hash.clone();
     // CRY-9, CRD-2: weaker stored parameters get a new hash in the same request.
     if needs_rehash {
         let row = StoredPassword {
@@ -100,11 +104,55 @@ pub async fn sign_in(
             reset_required_at: None,
             updated_at: now(cx.auth())?,
         };
-        store.rehash_password(user.id, &stored.hash, &row).await?;
+        if store.rehash_password(user.id, &stored.hash, &row).await? {
+            verified = row.hash;
+        }
     }
     let attempt = Authenticated::new(user.id).persistent(input.remember_me);
     match complete_sign_in(cx, attempt).await {
-        Ok(outcome) => sign_in_reply(cx, outcome),
+        Ok(outcome) => {
+            // CRD-6, SES-11: a password change keeps the known devices. Thus the feature reads
+            // the password again after the write of the session. A change before this read
+            // removes the sign-in here. A change after it deletes the session itself.
+            let current = match store.find_password(user.id).await {
+                Ok(current) => current,
+                Err(error) => {
+                    // Fail closed: the feature does not know the password row.
+                    undo_sign_in(cx, user.id, &outcome, now(cx.auth())?)
+                        .await
+                        .or_else(|undone| match undone.code() {
+                            ErrorCode::ChallengeConsumed => Ok(()),
+                            _ => Err(undone),
+                        })?;
+                    return Err(error.into());
+                }
+            };
+            // CRY-9: a concurrent correct sign-in can rehash the row. Thus the feature
+            // verifies the password again against a different hash.
+            // SES-11: a deny during the sign-in locks the password. A rehash keeps the mark.
+            let correct = match current {
+                Some(row) if row.reset_required_at.is_some() => false,
+                Some(row) if row.hash == verified => true,
+                Some(row) => matches!(
+                    verify_password(cx.auth(), config.argon2, &row.hash, &password).await,
+                    Verdict::Match { .. }
+                ),
+                None => false,
+            };
+            if !correct {
+                let undone = undo_sign_in(cx, user.id, &outcome, now(cx.auth())?).await;
+                // PLT-2: the kernel recorded a successful sign-in. This event shows the refusal.
+                let failed = Event::new(EventKind::SignIn, Outcome::Failure)
+                    .subject(user.id)
+                    .method(AuthMethod::Password);
+                record(cx, failed).await;
+                return match undone {
+                    Err(error) if error.code() != ErrorCode::ChallengeConsumed => Err(error),
+                    _ => Err(AuthError::new(ErrorCode::InvalidCredentials)),
+                };
+            }
+            sign_in_reply(cx, outcome)
+        }
         Err(error) if error.code() == ErrorCode::EmailNotVerified => {
             // SES-11, CRD-4: after a correct password, the link comes again.
             send_verification(cx, config, store, &user).await?;

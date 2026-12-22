@@ -15,7 +15,7 @@ use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::{Contracts, MaintenanceTask};
 use pqauth_core::events::{Actor, AuditEvent, EventKind, Outcome, Principal};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
-use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks};
+use pqauth_core::hooks::{HookDecision, HookError, HookName, Hooks, Refusal};
 use pqauth_core::maintenance::MAINTENANCE_BATCH;
 use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _};
@@ -319,9 +319,11 @@ impl Hooks for StopOne {
             return Box::pin(async { Ok(HookDecision::Continue(())) });
         }
         match self.stop {
-            Stop::Refuse => {
-                Box::pin(async { Ok(HookDecision::Refuse(AuthError::new(ErrorCode::Conflict))) })
-            }
+            Stop::Refuse => Box::pin(async {
+                Ok(HookDecision::Refuse(Refusal::PermissionDenied(
+                    "No purge.".into(),
+                )))
+            }),
             Stop::Fail => Box::pin(async { Err(HookError) }),
             Stop::Silent => Box::pin(core::future::pending()),
         }
