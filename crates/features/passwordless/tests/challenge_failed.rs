@@ -197,3 +197,100 @@ fn plt_2_a_correct_link_in_the_wrong_browser_for_an_address_with_no_account_reco
     assert_eq!(problem(&response), (403, String::from("wrong_browser")));
     assert_one(&failed(&sink), &challenge, AuthMethod::EmailLink, None);
 }
+
+#[test]
+fn plt_2_an_unknown_link_token_records_no_event() {
+    let (world, sink) = listening(false);
+    world.user(1);
+    let mut browser = Browser::default();
+    ask(&world, &mut browser, "user1@example.com");
+    let unknown = "pqc_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB";
+    for token in [unknown, "not a token"] {
+        let response = browser.open_link(&world, token);
+        assert_eq!(problem(&response), (401, String::from("invalid_token")));
+    }
+    assert_eq!(failed(&sink), []);
+}
+
+#[test]
+fn plt_2_a_code_for_an_unknown_challenge_records_no_event() {
+    let (world, sink) = listening(false);
+    world.user(1);
+    let mut browser = Browser::default();
+    ask(&world, &mut browser, "user1@example.com");
+    let unknown = ChallengeId::new(world.now(), [99; 10]).unwrap().to_string();
+    let response = browser.type_code(&world, &unknown, "123456");
+    assert_eq!(problem(&response), (404, String::from("not_found")));
+    assert_eq!(failed(&sink), []);
+}
+
+#[test]
+fn plt_2_api_7_a_code_from_a_browser_with_no_binding_or_a_different_binding_records_no_event() {
+    let (world, sink) = listening(false);
+    world.user(1);
+    world.user(2);
+    let mut asked = Browser::default();
+    let challenge = ask(&world, &mut asked, "user1@example.com");
+    let code = world.last_link().code;
+    let mut other = Browser::default();
+    ask(&world, &mut other, "user2@example.com");
+    for browser in [&mut Browser::default(), &mut other] {
+        let response = browser.type_code(&world, &challenge, &wrong(&code));
+        assert_eq!(problem(&response), (404, String::from("not_found")));
+    }
+    assert_eq!(failed(&sink), []);
+}
+
+#[test]
+fn plt_2_an_answer_to_an_expired_challenge_records_no_event() {
+    let (world, sink) = listening(false);
+    world.user(1);
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "user1@example.com");
+    let message = world.last_link();
+    let token = world.link_token();
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(10));
+    let response = browser.type_code(&world, &challenge, &wrong(&message.code));
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    let response = Browser::default().open_link(&world, &token);
+    assert_eq!(problem(&response), (410, String::from("challenge_expired")));
+    assert_eq!(failed(&sink), []);
+}
+
+#[test]
+fn plt_2_an_answer_to_a_used_challenge_records_no_event() {
+    let (world, sink) = listening(false);
+    world.user(1);
+    let mut browser = Browser::default();
+    let challenge = ask(&world, &mut browser, "user1@example.com");
+    let message = world.last_link();
+    let token = world.link_token();
+    let binding = browser
+        .cookie(pqauth_core::sign_in::CHALLENGE_COOKIE)
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        browser
+            .type_code(&world, &challenge, &message.code)
+            .status(),
+        200
+    );
+    browser.cookies.insert(
+        String::from(pqauth_core::sign_in::CHALLENGE_COOKIE),
+        binding,
+    );
+    let response = browser.type_code(&world, &challenge, &wrong(&message.code));
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed"))
+    );
+    let response = Browser::default().open_link(&world, &token);
+    assert_eq!(
+        problem(&response),
+        (410, String::from("challenge_consumed"))
+    );
+    assert_eq!(failed(&sink), []);
+}
