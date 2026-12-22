@@ -1456,3 +1456,510 @@ fn sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends_the_sign_ins_and
         }
     }
 }
+
+/// Integers that are not a deny mark. A different program can write them, because the column is
+/// INTEGER (STO-3).
+const CORRUPT_MARKS: [i64; 3] = [2, -1, i64::MAX];
+
+impl World {
+    /// The identifier of the challenge of the user with the number `n`.
+    fn challenge_id(&self, n: u8) -> ChallengeId {
+        ChallengeId::new(self.at(0), [n; 10]).unwrap()
+    }
+
+    /// Writes the deny mark of a challenge with no CHECK constraint. `values` are the mark and the
+    /// identifier of the challenge. Gives `false` if the database refuses the mark.
+    async fn write_mark(&self, values: sqlx::sqlite::SqliteArguments) -> bool {
+        let mut connection = self.pool.acquire().await.unwrap();
+        let off = sqlx::query(include_str!("../sql/check_constraints_off.sql"));
+        off.execute(&mut *connection).await.unwrap();
+        let sql = include_str!("../sql/challenge_mark_write.sql");
+        let written = sqlx::query_with(sql, values)
+            .execute(&mut *connection)
+            .await;
+        let on = sqlx::query(include_str!("../sql/check_constraints_on.sql"));
+        on.execute(&mut *connection).await.unwrap();
+        written.is_ok()
+    }
+
+    /// Writes the challenge `n` with the purpose `purpose` and the corrupt mark `mark`.
+    async fn write_corrupt_mark(&self, n: u8, purpose: ChallengePurpose, mark: i64) {
+        self.write_link(n, purpose).await;
+        let mut values = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut values, mark).unwrap();
+        sqlx::Arguments::add(&mut values, self.challenge_id(n).to_string()).unwrap();
+        assert!(self.write_mark(values).await);
+        assert_eq!(self.mark(n).await, Some(mark));
+    }
+
+    /// Reads the deny mark of the challenge `n`.
+    async fn mark(&self, n: u8) -> Option<i64> {
+        sqlx::query_scalar(include_str!("../sql/challenge_mark.sql"))
+            .bind(self.challenge_id(n).to_string())
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+/// The table is STRICT (STO-13). Thus only an integer can be a corrupt mark: the column refuses a
+/// text, a real number and a blob, also with no CHECK constraint.
+#[test]
+fn sto_3_ses_11_a_corrupt_mark_can_only_be_an_integer() {
+    given(|world| async move {
+        world.write_link(1, ChallengePurpose::SignInPending).await;
+        let id = world.challenge_id(1).to_string();
+        let mut text = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut text, "yes").unwrap();
+        sqlx::Arguments::add(&mut text, id.clone()).unwrap();
+        let mut real = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut real, 0.5_f64).unwrap();
+        sqlx::Arguments::add(&mut real, id.clone()).unwrap();
+        let mut blob = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut blob, vec![1_u8]).unwrap();
+        sqlx::Arguments::add(&mut blob, id).unwrap();
+        for values in [text, real, blob] {
+            assert!(!world.write_mark(values).await);
+            assert_eq!(world.mark(1).await, None);
+        }
+    });
+}
+
+/// SES-11: the deny writes 1 for a corrupt mark. Thus the result is a deny after the sign-in.
+#[test]
+fn sto_3_ses_11_deny_challenge_with_a_corrupt_mark_gives_a_deny_after_the_sign_in() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let denied = world
+                .store
+                .deny_challenge(world.challenge_id(1), world.at(1));
+            assert_eq!(denied.await, Ok(Some(true)));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_deny_sign_ins_with_a_corrupt_mark_writes_1() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let denied = world.store.deny_sign_ins(world.user.id, world.at(1));
+            assert_eq!(denied.await, Ok(()));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_deny_email_sign_ins_with_a_corrupt_mark_writes_1() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::EmailSignIn, mark)
+                .await;
+            let denied = world.store.deny_email_sign_ins(world.user.id, world.at(1));
+            assert_eq!(denied.await, Ok(()));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_set_user_email_with_a_corrupt_mark_writes_the_address() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let email = Email::new("new@example.com");
+            let set = world
+                .store
+                .set_user_email(world.user.id, &email, world.at(1));
+            assert!(set.await.unwrap().is_some());
+            assert_eq!(world.address().await, "new@example.com");
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_delete_user_with_a_corrupt_mark_deletes_the_user() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let deleted = world.store.delete_user(world.user.id, world.at(1)).await;
+            assert_eq!(deleted, Ok(true));
+            assert_eq!(world.store.find_user(world.user.id).await, Ok(None));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_password_change_with_a_corrupt_mark_writes_the_password() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world.write_password().await;
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let old = world.store.find_password(world.user.id).await;
+            let old = old.unwrap().unwrap();
+            let new = StoredPassword {
+                updated_at: world.at(1),
+                ..old.clone()
+            };
+            let changed =
+                world
+                    .store
+                    .complete_password_change(world.user.id, &old.hash, &new, None);
+            assert_eq!(changed.await, Ok(Some(vec![world.session_id()])));
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored, Ok(Some(new)));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_first_password_with_a_corrupt_mark_writes_the_password() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let secret = Secret::new(PASSWORD.to_owned());
+            let hash = password::hash(&SMALL, &secret, None, &world.ports.entropy()).unwrap();
+            let password = StoredPassword {
+                hash,
+                pepper_version: None,
+                reset_required_at: None,
+                updated_at: world.at(1),
+            };
+            let written = world
+                .store
+                .complete_first_password(world.user.id, &password, None);
+            assert_eq!(written.await, Ok(vec![world.session_id()]));
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored, Ok(Some(password)));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_password_reset_with_a_corrupt_mark_writes_the_password() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world.write_password().await;
+            world.write_link(2, ChallengePurpose::PasswordReset).await;
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let password = world.store.find_password(world.user.id).await;
+            let password = StoredPassword {
+                updated_at: world.at(1),
+                ..password.unwrap().unwrap()
+            };
+            let reset = world.store.complete_password_reset(
+                world.challenge_id(2),
+                world.user.id,
+                &password,
+                world.at(1),
+            );
+            assert!(reset.await.unwrap().is_some());
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored, Ok(Some(password)));
+            assert_eq!(world.sessions().await, 0);
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_ban_with_a_corrupt_mark_writes_the_ban() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let (target, ban) = ban_of(&world, &[]);
+            let written = world.store.ban_user(target, &ban).await;
+            assert_eq!(written, Ok(Written::Done(vec![world.session_id()])));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_tfa_4_a_removal_of_factors_with_a_corrupt_mark_deletes_the_factor() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            let totp = StoredTotp {
+                user_id: world.user.id,
+                enrollment: EnrollmentId::new(world.at(0), [1; 10]).unwrap(),
+                secret: Sealed::from_bytes(&[1, 1, 0, 0, 0, 7, 1, 1]),
+                algorithm: TotpAlgorithm::Sha256,
+                status: TotpStatus::Active,
+                last_step: None,
+                created_at: world.at(0),
+                confirmed_at: Some(world.at(0)),
+            };
+            assert_eq!(world.store.import_totp(&totp, &[]).await, Ok(true));
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let removed = world.store.remove_factors(world.user.id, world.at(1));
+            assert_eq!(removed.await, Ok(true));
+            world.assert_no_factor().await;
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+impl World {
+    /// Writes the mark `mark` on the challenge `id` with no CHECK constraint.
+    async fn write_mark_of(&self, id: ChallengeId, mark: i64) {
+        let mut values = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut values, mark).unwrap();
+        sqlx::Arguments::add(&mut values, id.to_string()).unwrap();
+        assert!(self.write_mark(values).await);
+    }
+}
+
+/// SES-11: a different program wrote the mark 2 after a completed sign-in. The link "this was not
+/// me" does the full deny, as for the mark 1.
+#[test]
+fn ses_11_sto_3_a_deny_of_a_challenge_with_a_corrupt_mark_does_the_full_deny() {
+    given(|world| async move {
+        let (id, token) = world.confirmed_sign_in().await;
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let devices = world.store.list_devices(world.user.id, world.at(1)).await;
+        assert!(!devices.unwrap().is_empty());
+        assert!(world.sessions().await > 0);
+        world.write_mark_of(id, 2).await;
+        let sent = world.messages().await.len();
+
+        let denied = deny_sign_in(&anonymous, id, &DenySignInInput { token }).await;
+        denied.unwrap();
+        let messages = world.messages().await;
+        let messages = messages[sent..].iter().map(OutboundEmail::type_name);
+        assert_eq!(messages.collect::<Vec<_>>(), ["ForcedPasswordReset"]);
+        assert!(world.grant_is_revoked().await);
+        assert_eq!(world.sessions().await, 0);
+        let devices = world.store.list_devices(world.user.id, world.at(1)).await;
+        assert!(devices.unwrap().is_empty());
+        assert!(world.audit().contains(&EventKind::SignInDenied));
+    });
+}
+
+/// SES-11: a different program wrote the mark 2 before the confirmation. The claim of the
+/// challenge gives no session, because the kernel reads such a mark as a deny.
+#[test]
+fn ses_11_sto_3_a_claim_of_a_challenge_with_a_corrupt_mark_gives_no_session() {
+    given(|world| async move {
+        world.write_password().await;
+        let anonymous = Cx::resolve(&world.auth, Caller::default()).await.unwrap();
+        let features: Vec<_> = world.auth.features().collect();
+        let feature = features.iter().find(|f| f.id() == FeatureId::Credentials);
+        let body = format!(r#"{{"email":"ada@example.com","password":"{PASSWORD}"}}"#);
+        let body = body.as_bytes();
+        let reply = feature
+            .unwrap()
+            .call(&anonymous, SignIn::ID, RawInput { body });
+        let state = reply.await.unwrap().effects.client_state;
+        let binding = state.iter().find(|state| state.name == CHALLENGE_COOKIE);
+        let messages = world.messages().await;
+        let [OutboundEmail::DeviceConfirmation(message)] = messages.as_slice() else {
+            panic!("the sign-in sends one link");
+        };
+        let id: ChallengeId = query(&message.link, "challenge").parse().unwrap();
+        let token = query(&message.link, "token");
+        world.write_mark_of(id, 2).await;
+        let sessions = world.session_ids().await;
+
+        let input = VerifyChallengeInput {
+            method: FactorKind::DeviceConfirmation,
+            token: Some(token.clone()),
+            trust_device: false,
+        };
+        let answer = format!(r#"{{"method":"device_confirmation","token":"{token}"}}"#);
+        let body = answer.as_bytes();
+        let caller = Caller {
+            challenge_binding: binding.unwrap().value.clone().map(Secret::new),
+            ..Caller::default()
+        };
+        let confirming = Cx::resolve(&world.auth, caller).await.unwrap();
+        let confirmed = verify_challenge(&confirming, id, &input, RawInput { body }).await;
+        let error = confirmed.map(|_| ()).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ChallengeConsumed);
+        assert_eq!(world.session_ids().await, sessions);
+    });
+}
+
+/// Deny marks on a challenge with no `consumed_at`. pqauth never writes such a row, because a
+/// deny also consumes the challenge. A different program can write it (SES-11, STO-3).
+const MARKS_OF_AN_OPEN_CHALLENGE: [i64; 2] = [2, 0];
+
+impl World {
+    /// Writes the challenge `challenge`, then the mark `mark` on it. `consumed_at` stays empty.
+    async fn write_marked(&self, challenge: &Challenge, mark: i64) {
+        self.store.create_challenge(challenge).await.unwrap();
+        self.write_mark_of(challenge.id, mark).await;
+    }
+}
+
+/// SES-11: a claim of a challenge with a deny mark fails, also with no `consumed_at`. The sign-up
+/// verification, the email sign-in, the pending sign-in, the OAuth state, the decision on an
+/// OAuth request and the handoff use `claim_challenge`.
+#[test]
+fn sto_3_ses_11_claim_challenge_with_a_mark_and_no_consumed_at_fails() {
+    let purposes = [
+        ChallengePurpose::EmailVerification,
+        ChallengePurpose::EmailSignIn,
+        ChallengePurpose::SignInPending,
+        ChallengePurpose::DeviceConfirmation,
+        ChallengePurpose::OAuthState,
+        ChallengePurpose::OAuthAuthorizationRequest,
+        ChallengePurpose::Handoff,
+        ChallengePurpose::StepUp,
+    ];
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            for (n, purpose) in (1..).zip(purposes) {
+                let (challenge, _) = world.link(n, purpose);
+                world.write_marked(&challenge, mark).await;
+                let claimed = world.store.claim_challenge(challenge.id, world.at(1));
+                assert_eq!(claimed.await, Ok(false), "{purpose:?} {mark}");
+                assert_eq!(world.mark(n).await, Some(mark));
+            }
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_password_reset_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            world.write_password().await;
+            let (challenge, _) = world.link(2, ChallengePurpose::PasswordReset);
+            world.write_marked(&challenge, mark).await;
+            let old = world.store.find_password(world.user.id).await;
+            let old = old.unwrap().unwrap();
+            let new = StoredPassword {
+                updated_at: world.at(1),
+                ..old.clone()
+            };
+            let reset =
+                world
+                    .store
+                    .complete_password_reset(challenge.id, world.user.id, &new, world.at(1));
+            assert!(reset.await.unwrap().is_none());
+            let stored = world.store.find_password(world.user.id).await;
+            assert_eq!(stored.unwrap().unwrap().updated_at, old.updated_at);
+            assert_eq!(world.sessions().await, 1);
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_an_email_change_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            let before = world.address().await;
+            world.write_email_change().await;
+            world.write_mark_of(world.challenge_id(1), mark).await;
+            let answered =
+                world
+                    .store
+                    .answer_email_change(world.user.id, world.challenge_id(1), world.at(1));
+            let step = pqauth_credentials::store::EmailChangeStep::NotClaimed;
+            assert_eq!(answered.await, Ok(step));
+            assert_eq!(world.address().await, before);
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_an_exchange_of_an_oauth_code_with_a_mark_and_no_consumed_at_writes_nothing() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            let client = OAuthClientId::new(world.at(0), [1; 10]).unwrap();
+            let client = world.store.find_client(client).await.unwrap().unwrap();
+            let (code, _) = world.link(3, ChallengePurpose::OAuthAuthorizationCode);
+            world.write_marked(&code, mark).await;
+            let grant = StoredGrant {
+                id: OAuthGrantId::new(world.at(0), [3; 10]).unwrap(),
+                user_id: world.user.id,
+                client_id: client.id,
+                resource_id: None,
+                session_id: None,
+                code_id: code.id,
+                scopes: vec!["offline_access".to_owned()],
+                authenticated_at: world.at(0),
+                created_at: world.at(0),
+                revoked_at: None,
+            };
+            let refresh = NewRefreshToken {
+                digest: digest(93),
+                created_at: world.at(0),
+                expires_at: world.at(86_400),
+            };
+            let exchange = Exchange {
+                parents: Parents {
+                    client: &client,
+                    resource: None,
+                    session: None,
+                    consent: false,
+                },
+                grant: &grant,
+                refresh: Some(&refresh),
+                access: None,
+            };
+            assert_eq!(world.store.exchange_code(exchange).await, Ok(false));
+            let found = world.store.find_refresh_token(&digest(93)).await;
+            assert!(found.unwrap().is_none());
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_oap_14_a_logout_confirmation_with_a_mark_and_no_consumed_at_ends_no_session() {
+    for mark in MARKS_OF_AN_OPEN_CHALLENGE {
+        given(|world| async move {
+            let (challenge, _) = world.link(4, ChallengePurpose::OAuthLogoutRequest);
+            let challenge = Challenge {
+                user_id: None,
+                secret_digest: None,
+                max_attempts: 1,
+                ..challenge
+            };
+            let request = pqauth_oauth_provider::store::LogoutRequest {
+                has_hint: true,
+                session_id: Some(world.session_id()),
+                client_id: None,
+                post_logout_redirect_uri: None,
+                state: None,
+                binding_digest: digest(94),
+            };
+            let created = world.store.create_logout_request(&challenge, &request);
+            created.await.unwrap();
+            world.write_mark_of(challenge.id, mark).await;
+            let session = Some((world.user.id, world.session_id()));
+            let confirmed = world
+                .store
+                .confirm_logout_request(challenge.id, session, world.at(1));
+            let gone = pqauth_oauth_provider::store::LogoutConfirmed::Gone;
+            assert_eq!(confirmed.await, Ok(gone));
+            assert_eq!(world.sessions().await, 1);
+        });
+    }
+}

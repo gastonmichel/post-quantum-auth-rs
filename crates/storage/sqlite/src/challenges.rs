@@ -13,7 +13,7 @@ use pqauth_store_sql::rules::{
 use pqauth_types::{ChallengeId, Timestamp, UserId};
 
 use crate::convert::{
-    count, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
+    count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
 use crate::list::{List, ListStore, Statement, changes_one, row, statement, write};
 
@@ -109,7 +109,7 @@ pub async fn find_pending_sign_in(
             created_at: timestamp(row.created_at)?,
             expires_at: timestamp(row.expires_at)?,
             consumed_at: optional_timestamp(row.consumed_at)?,
-            denied_after_sign_in: row.denied_after_sign_in.map(flag).transpose()?,
+            denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
         };
         let pending = PendingSignIn {
             first: MethodRecord {
@@ -157,7 +157,7 @@ pub async fn deny_challenge(
         .read(statement!("sql/kernel/challenge_deny.sql" => MarkRow, now, text(challenge), now));
     list.run(store, |mut results| {
         let mark = results.first(&mark)?;
-        mark.map(|row| flag(row.denied_after_sign_in)).transpose()
+        Ok(mark.map(|row| deny_mark(row.denied_after_sign_in)))
     })
     .await
 }
