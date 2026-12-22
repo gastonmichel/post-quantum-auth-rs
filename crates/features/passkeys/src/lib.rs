@@ -17,11 +17,15 @@ pub mod assertion;
 pub mod attestation_object;
 pub mod authenticator_data;
 pub mod client_data;
+mod config;
 pub mod cose_key;
 mod error;
+mod feature;
 pub mod store;
 
+pub use config::{PasskeysConfig, UserVerification};
 pub use error::PasskeyError;
+pub use feature::PasskeysFeature;
 
 /// The two ceremonies of WebAuthn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

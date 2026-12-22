@@ -615,6 +615,16 @@ impl<S> AuthBuilder<NoBaseUrl, S> {
     }
 }
 
+impl<S> AuthBuilder<BaseUrl, S> {
+    /// Gives the base URL. The facade method of a feature gives it to a feature whose settings
+    /// have defaults from the base URL (PKY-9).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn base_url_value(&self) -> &Origin {
+        &self.base_url.0
+    }
+}
+
 impl<U> AuthBuilder<U, NoStore> {
     /// Sets the store: the implementation of the kernel repository traits.
     #[must_use]
