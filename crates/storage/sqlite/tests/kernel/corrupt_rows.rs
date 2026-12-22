@@ -1456,3 +1456,265 @@ fn sto_3_tfa_5_a_removal_of_a_factor_with_a_corrupt_status_ends_the_sign_ins_and
         }
     }
 }
+
+/// Integers that are not a deny mark. A different program can write them, because the column is
+/// INTEGER (STO-3).
+const CORRUPT_MARKS: [i64; 3] = [2, -1, i64::MAX];
+
+impl World {
+    /// The identifier of the challenge of the user with the number `n`.
+    fn challenge_id(&self, n: u8) -> ChallengeId {
+        ChallengeId::new(self.at(0), [n; 10]).unwrap()
+    }
+
+    /// Writes the deny mark of a challenge with no CHECK constraint. `values` are the mark and the
+    /// identifier of the challenge. Gives `false` if the database refuses the mark.
+    async fn write_mark(&self, values: sqlx::sqlite::SqliteArguments) -> bool {
+        let mut connection = self.pool.acquire().await.unwrap();
+        let off = sqlx::query(include_str!("../sql/check_constraints_off.sql"));
+        off.execute(&mut *connection).await.unwrap();
+        let sql = include_str!("../sql/challenge_mark_write.sql");
+        let written = sqlx::query_with(sql, values)
+            .execute(&mut *connection)
+            .await;
+        let on = sqlx::query(include_str!("../sql/check_constraints_on.sql"));
+        on.execute(&mut *connection).await.unwrap();
+        written.is_ok()
+    }
+
+    /// Writes the challenge `n` with the purpose `purpose` and the corrupt mark `mark`.
+    async fn write_corrupt_mark(&self, n: u8, purpose: ChallengePurpose, mark: i64) {
+        self.write_link(n, purpose).await;
+        let mut values = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut values, mark).unwrap();
+        sqlx::Arguments::add(&mut values, self.challenge_id(n).to_string()).unwrap();
+        assert!(self.write_mark(values).await);
+        assert_eq!(self.mark(n).await, Some(mark));
+    }
+
+    /// Reads the deny mark of the challenge `n`.
+    async fn mark(&self, n: u8) -> Option<i64> {
+        sqlx::query_scalar(include_str!("../sql/challenge_mark.sql"))
+            .bind(self.challenge_id(n).to_string())
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+/// The table is STRICT (STO-13). Thus only an integer can be a corrupt mark: the column refuses a
+/// text, a real number and a blob, also with no CHECK constraint.
+#[test]
+fn sto_3_ses_11_a_corrupt_mark_can_only_be_an_integer() {
+    given(|world| async move {
+        world.write_link(1, ChallengePurpose::SignInPending).await;
+        let id = world.challenge_id(1).to_string();
+        let mut text = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut text, "yes").unwrap();
+        sqlx::Arguments::add(&mut text, id.clone()).unwrap();
+        let mut real = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut real, 0.5_f64).unwrap();
+        sqlx::Arguments::add(&mut real, id.clone()).unwrap();
+        let mut blob = sqlx::sqlite::SqliteArguments::default();
+        sqlx::Arguments::add(&mut blob, vec![1_u8]).unwrap();
+        sqlx::Arguments::add(&mut blob, id).unwrap();
+        for values in [text, real, blob] {
+            assert!(!world.write_mark(values).await);
+            assert_eq!(world.mark(1).await, None);
+        }
+    });
+}
+
+/// SES-11: the deny writes 1 for a corrupt mark. Thus the result is a deny after the sign-in.
+#[test]
+fn sto_3_ses_11_deny_challenge_with_a_corrupt_mark_gives_a_deny_after_the_sign_in() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let denied = world
+                .store
+                .deny_challenge(world.challenge_id(1), world.at(1));
+            assert_eq!(denied.await, Ok(Some(true)));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_deny_sign_ins_with_a_corrupt_mark_writes_1() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let denied = world.store.deny_sign_ins(world.user.id, world.at(1));
+            assert_eq!(denied.await, Ok(()));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_deny_email_sign_ins_with_a_corrupt_mark_writes_1() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::EmailSignIn, mark)
+                .await;
+            let denied = world.store.deny_email_sign_ins(world.user.id, world.at(1));
+            assert_eq!(denied.await, Ok(()));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_set_user_email_with_a_corrupt_mark_writes_the_address() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let email = Email::new("new@example.com");
+            let set = world
+                .store
+                .set_user_email(world.user.id, &email, world.at(1));
+            assert!(set.await.unwrap().is_some());
+            assert_eq!(world.address().await, "new@example.com");
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_delete_user_with_a_corrupt_mark_deletes_the_user() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let deleted = world.store.delete_user(world.user.id, world.at(1)).await;
+            assert_eq!(deleted, Ok(true));
+            assert_eq!(world.store.find_user(world.user.id).await, Ok(None));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_password_change_with_a_corrupt_mark_writes_the_password() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world.write_password().await;
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let old = world.store.find_password(world.user.id).await;
+            let old = old.unwrap().unwrap();
+            let new = StoredPassword {
+                updated_at: world.at(1),
+                ..old.clone()
+            };
+            let changed =
+                world
+                    .store
+                    .complete_password_change(world.user.id, &old.hash, &new, None);
+            assert_eq!(changed.await, Ok(Some(vec![world.session_id()])));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_first_password_with_a_corrupt_mark_writes_the_password() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let secret = Secret::new(PASSWORD.to_owned());
+            let hash = password::hash(&SMALL, &secret, None, &world.ports.entropy()).unwrap();
+            let password = StoredPassword {
+                hash,
+                pepper_version: None,
+                reset_required_at: None,
+                updated_at: world.at(1),
+            };
+            let written = world
+                .store
+                .complete_first_password(world.user.id, &password, None);
+            assert_eq!(written.await, Ok(vec![world.session_id()]));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_password_reset_with_a_corrupt_mark_writes_the_password() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world.write_password().await;
+            world.write_link(2, ChallengePurpose::PasswordReset).await;
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let password = world.store.find_password(world.user.id).await;
+            let password = StoredPassword {
+                updated_at: world.at(1),
+                ..password.unwrap().unwrap()
+            };
+            let reset = world.store.complete_password_reset(
+                world.challenge_id(2),
+                world.user.id,
+                &password,
+                world.at(1),
+            );
+            assert!(reset.await.unwrap().is_some());
+            assert_eq!(world.sessions().await, 0);
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_a_ban_with_a_corrupt_mark_writes_the_ban() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let (target, ban) = ban_of(&world, &[]);
+            let written = world.store.ban_user(target, &ban).await;
+            assert_eq!(written, Ok(Written::Done(vec![world.session_id()])));
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
+
+#[test]
+fn sto_3_ses_11_tfa_4_a_removal_of_factors_with_a_corrupt_mark_deletes_the_factor() {
+    for mark in CORRUPT_MARKS {
+        given(|world| async move {
+            let totp = StoredTotp {
+                user_id: world.user.id,
+                enrollment: EnrollmentId::new(world.at(0), [1; 10]).unwrap(),
+                secret: Sealed::from_bytes(&[1, 1, 0, 0, 0, 7, 1, 1]),
+                algorithm: TotpAlgorithm::Sha256,
+                status: TotpStatus::Active,
+                last_step: None,
+                created_at: world.at(0),
+                confirmed_at: Some(world.at(0)),
+            };
+            assert_eq!(world.store.import_totp(&totp, &[]).await, Ok(true));
+            world
+                .write_corrupt_mark(1, ChallengePurpose::SignInPending, mark)
+                .await;
+            let removed = world.store.remove_factors(world.user.id, world.at(1));
+            assert_eq!(removed.await, Ok(true));
+            world.assert_no_factor().await;
+            assert_eq!(world.mark(1).await, Some(1));
+        });
+    }
+}
