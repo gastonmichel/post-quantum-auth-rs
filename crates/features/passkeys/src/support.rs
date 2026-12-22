@@ -16,6 +16,11 @@ pub(crate) fn not_found() -> AuthError {
     AuthError::new(ErrorCode::NotFound)
 }
 
+/// The error of an identifier in a path that is not a `UUIDv7` (API-2).
+pub(crate) fn malformed() -> AuthError {
+    AuthError::new(ErrorCode::MalformedRequest)
+}
+
 pub(crate) fn invalid(field: &'static str, code: &'static str) -> AuthError {
     AuthError::new(ErrorCode::ValidationFailed).with_field(FieldError::new(field, code))
 }

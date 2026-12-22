@@ -15,7 +15,9 @@ use serde::de::DeserializeOwned;
 use crate::config::{PasskeysConfig, RelyingParty, problems};
 use crate::store::PasskeyStore;
 use crate::support::internal;
-use crate::types::{CreationOptions, PasskeyOutput, VerifyInput};
+use crate::types::{
+    CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, VerifyInput,
+};
 
 /// The feature of the passkeys (PKY-9).
 pub struct PasskeysFeature {
@@ -65,7 +67,20 @@ operation! {
     RegistrationVerify = "passkeys.registration_verify": VerifyInput => PasskeyOutput
 }
 
-static ROUTES: [Route; 2] = [
+operation! {
+    /// The operation of `GET /v1/passkeys`.
+    ListPasskeys = "passkeys.list": () => PasskeyList
+}
+operation! {
+    /// The operation of `PATCH /v1/passkeys/{id}`.
+    RenamePasskey = "passkeys.rename": RenameInput => PasskeyOutput
+}
+operation! {
+    /// The operation of `DELETE /v1/passkeys/{id}`.
+    DeletePasskey = "passkeys.delete": IdInput => ()
+}
+
+static ROUTES: [Route; 5] = [
     Route {
         method: Method::Post,
         path: "/v1/passkeys/registration/options",
@@ -99,6 +114,55 @@ static ROUTES: [Route; 2] = [
                     ErrorCode::AlreadyExists,
                     ErrorCode::Conflict,
                 ],
+            )
+        },
+    },
+    Route {
+        method: Method::Get,
+        path: "/v1/passkeys",
+        operation: ListPasskeys::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<ListPasskeys>(
+                "Lists the passkeys of the user, without the public keys and the credential identifiers.",
+                &[],
+            )
+        },
+    },
+    Route {
+        method: Method::Patch,
+        path: "/v1/passkeys/{id}",
+        operation: RenamePasskey::ID,
+        input: InputSource::Json,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<RenamePasskey>(
+                "Changes the name of a passkey of the user.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Delete,
+        path: "/v1/passkeys/{id}",
+        operation: DeletePasskey::ID,
+        input: InputSource::Path,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Send,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<DeletePasskey>(
+                "Deletes a passkey of the user.",
+                &[ErrorCode::MalformedRequest, ErrorCode::NotFound],
             )
         },
     },
@@ -148,6 +212,16 @@ impl PasskeysFeature {
             RegistrationVerify::ID => {
                 let (output, _) = self.verify(cx, decode(input)?).await?;
                 reply(&output)
+            }
+            ListPasskeys::ID => reply(&self.list(cx).await?),
+            RenamePasskey::ID => {
+                let passkey = self.rename(cx, decode(input)?).await?;
+                reply(&PasskeyOutput::from(passkey))
+            }
+            DeletePasskey::ID => {
+                let IdInput { id } = decode(input)?;
+                self.delete(cx, &id).await?;
+                reply(&())
             }
             _ => Err(AuthError::new(ErrorCode::NotFound)),
         }

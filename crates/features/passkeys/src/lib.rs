@@ -21,6 +21,7 @@ mod config;
 pub mod cose_key;
 mod error;
 mod feature;
+mod manage;
 mod registration;
 pub mod store;
 mod support;
@@ -28,11 +29,15 @@ mod types;
 
 pub use config::{PasskeysConfig, UserVerification};
 pub use error::PasskeyError;
-pub use feature::{PasskeysFeature, RegistrationOptions, RegistrationVerify};
+pub use feature::{
+    DeletePasskey, ListPasskeys, PasskeysFeature, RegistrationOptions, RegistrationVerify,
+    RenamePasskey,
+};
 pub use types::{
     AttestationResponse, AuthenticatorSelection, CreationOptions, CredentialDescriptor,
-    CredentialParameters, CredentialProperties, ExtensionResults, Extensions, PasskeyList,
-    PasskeyOutput, RegistrationCredential, RelyingPartyEntity, UserEntity, VerifyInput,
+    CredentialParameters, CredentialProperties, ExtensionResults, Extensions, IdInput, PasskeyList,
+    PasskeyOutput, RegistrationCredential, RelyingPartyEntity, RenameInput, UserEntity,
+    VerifyInput,
 };
 
 /// The two ceremonies of WebAuthn.
