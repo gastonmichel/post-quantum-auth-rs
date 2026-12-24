@@ -104,6 +104,8 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::OAuthLogoutRequest,
         ChallengePurpose::PasskeyRegistration,
         ChallengePurpose::PasskeySignIn,
+        ChallengePurpose::PasskeySecondFactor,
+        ChallengePurpose::PasskeyStepUp,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -309,6 +311,21 @@ mod tests {
         let purpose = ChallengePurpose::PasskeyRegistration;
         assert_eq!(purpose.as_str(), "passkey_registration");
         assert_eq!(purpose_from_text("passkey_registration"), Ok(purpose));
+    }
+
+    #[test]
+    fn pky_12_the_purposes_of_a_passkey_second_factor_and_step_up_read_back_from_their_text() {
+        let pairs = [
+            (
+                ChallengePurpose::PasskeySecondFactor,
+                "passkey_second_factor",
+            ),
+            (ChallengePurpose::PasskeyStepUp, "passkey_step_up"),
+        ];
+        for (purpose, text) in pairs {
+            assert_eq!(purpose.as_str(), text);
+            assert_eq!(purpose_from_text(text), Ok(purpose));
+        }
     }
 
     #[test]

@@ -469,6 +469,43 @@ pub async fn pky_9_deny_sign_ins_ends_an_open_passkey_registration<S: Conformanc
     assert_eq!(store.claim_challenge(kept, at(6)).await, Ok(true));
 }
 
+/// PKY-12, SES-11: a deny of the sign-ins ends the open passkey challenge of a second factor
+/// and of a step-up. A deny of the email sign-ins keeps them (TFA-7).
+pub async fn pky_12_deny_sign_ins_ends_an_open_passkey_factor_challenge<S: ConformanceStore>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let purposes = [
+        ChallengePurpose::PasskeySecondFactor,
+        ChallengePurpose::PasskeyStepUp,
+    ];
+    for (n, user, purpose) in [
+        (1, ada.id, purposes[0]),
+        (2, ada.id, purposes[1]),
+        (3, bob.id, purposes[0]),
+        (4, bob.id, purposes[1]),
+    ] {
+        let open = Challenge {
+            purpose,
+            max_attempts: 5,
+            ..challenge(n, Some(user))
+        };
+        store.replace_challenge(&open).await.unwrap();
+    }
+    assert_eq!(store.deny_email_sign_ins(ada.id, at(5)).await, Ok(()));
+    assert_eq!(store.deny_sign_ins(bob.id, at(5)).await, Ok(()));
+    for ended in [3, 4] {
+        let id = super::fixtures::challenge_id(ended);
+        assert_eq!(store.claim_challenge(id, at(6)).await, Ok(false), "{ended}");
+    }
+    for kept in [1, 2] {
+        let id = super::fixtures::challenge_id(kept);
+        assert_eq!(store.claim_challenge(id, at(6)).await, Ok(true), "{kept}");
+    }
+}
+
 /// PKY-10, STO-13: the store keeps a passkey sign-in challenge with no user, a pending sign-in
 /// after a passkey and a session with the method `passkey`.
 pub async fn pky_10_the_purpose_and_the_method_of_a_passkey_sign_in_come_back_as_stored<

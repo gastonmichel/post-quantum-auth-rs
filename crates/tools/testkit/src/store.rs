@@ -687,6 +687,8 @@ impl UserStore for MemoryStore {
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
                         | ChallengePurpose::PasskeyRegistration
+                        | ChallengePurpose::PasskeySecondFactor
+                        | ChallengePurpose::PasskeyStepUp
                 )
         }) {
             deny(challenge, at);
@@ -1219,6 +1221,8 @@ impl CredentialStore for MemoryStore {
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
                         | ChallengePurpose::PasskeyRegistration
+                        | ChallengePurpose::PasskeySecondFactor
+                        | ChallengePurpose::PasskeyStepUp
                 )
         }) {
             deny(sign_in, now);
@@ -1289,7 +1293,9 @@ impl CredentialStore for MemoryStore {
                 | ChallengePurpose::EmailSignIn
                 | ChallengePurpose::Handoff
                 | ChallengePurpose::StepUp
-                | ChallengePurpose::PasskeyRegistration => {
+                | ChallengePurpose::PasskeyRegistration
+                | ChallengePurpose::PasskeySecondFactor
+                | ChallengePurpose::PasskeyStepUp => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {
@@ -1592,6 +1598,8 @@ fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
                     | ChallengePurpose::Handoff
                     | ChallengePurpose::StepUp
                     | ChallengePurpose::PasskeyRegistration
+                    | ChallengePurpose::PasskeySecondFactor
+                    | ChallengePurpose::PasskeyStepUp
             )
     }) {
         deny(challenge, now);
@@ -1854,6 +1862,8 @@ impl ChallengeStore for MemoryStore {
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
                         | ChallengePurpose::PasskeyRegistration
+                        | ChallengePurpose::PasskeySecondFactor
+                        | ChallengePurpose::PasskeyStepUp
                 )
         }) {
             deny(challenge, now);

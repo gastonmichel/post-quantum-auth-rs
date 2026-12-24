@@ -297,7 +297,7 @@ constraint pqauth_bans.pqauth_bans_user_id_fkey FOREIGN KEY (user_id) REFERENCES
 constraint pqauth_challenges.pqauth_challenges_attempts_check CHECK ((attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_max_attempts_check CHECK ((max_attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_pkey PRIMARY KEY (id)
-constraint pqauth_challenges.pqauth_challenges_purpose_check CHECK ((purpose = ANY (ARRAY['sign_in_pending'::text, 'device_confirmation'::text, 'password_reset'::text, 'email_verification'::text, 'email_sign_in'::text, 'email_change_verify'::text, 'email_change_approve'::text, 'oauth_state'::text, 'handoff'::text, 'step_up'::text, 'oauth_authorization_request'::text, 'oauth_authorization_code'::text, 'oauth_logout_request'::text, 'passkey_registration'::text, 'passkey_sign_in'::text])))
+constraint pqauth_challenges.pqauth_challenges_purpose_check CHECK ((purpose = ANY (ARRAY['sign_in_pending'::text, 'device_confirmation'::text, 'password_reset'::text, 'email_verification'::text, 'email_sign_in'::text, 'email_change_verify'::text, 'email_change_approve'::text, 'oauth_state'::text, 'handoff'::text, 'step_up'::text, 'oauth_authorization_request'::text, 'oauth_authorization_code'::text, 'oauth_logout_request'::text, 'passkey_registration'::text, 'passkey_sign_in'::text, 'passkey_second_factor'::text, 'passkey_step_up'::text])))
 constraint pqauth_challenges.pqauth_challenges_secret_digest_key UNIQUE (secret_digest)
 constraint pqauth_challenges.pqauth_challenges_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_counters.pqauth_counters_pkey PRIMARY KEY (key)

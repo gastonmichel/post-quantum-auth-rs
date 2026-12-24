@@ -180,6 +180,7 @@ pub const CASES: &[&str] = &[
     "ses_11_deny_sign_ins_marks_a_claimed_challenge_after_its_expiry",
     "pky_9_deny_sign_ins_ends_an_open_passkey_registration",
     "pky_10_the_purpose_and_the_method_of_a_passkey_sign_in_come_back_as_stored",
+    "pky_12_deny_sign_ins_ends_an_open_passkey_factor_challenge",
     "ses_12_a_provider_sign_in_challenge_comes_back_as_stored",
     "ses_12_the_identity_of_a_pending_sign_in_comes_back_as_stored",
     "ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_user",
