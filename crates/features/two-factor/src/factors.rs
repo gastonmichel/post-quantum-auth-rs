@@ -207,13 +207,13 @@ impl SecondFactorStatus for Status {
         })
     }
 
-    /// PKY-12: TOTP is the only second factor of this feature that is not a passkey.
-    fn has_second_factor_without_passkey<'a>(
+    /// PKY-12: the stored choice, also while the user has no passkey.
+    fn has_passkey_choice<'a>(
         &'a self,
         _cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
-        Box::pin(async move { active(self.store.as_ref(), user).await })
+        Box::pin(async move { Ok(self.store.has_passkey_factor(user).await?) })
     }
 }
 

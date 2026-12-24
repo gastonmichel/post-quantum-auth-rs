@@ -1,8 +1,7 @@
 //! The list, the new name and the deletion of the passkeys of the user (PKY-9).
 
 use pqauth_core::contracts::{
-    SecondFactorRule, has_first_factor_outside, has_second_factor,
-    has_second_factor_without_passkey, second_factor_rule,
+    SecondFactorRule, has_first_factor_outside, has_passkey_choice, second_factor_rule,
 };
 use pqauth_core::feature::FeatureId;
 use pqauth_core::route::Requirement;
@@ -75,10 +74,10 @@ impl PasskeysFeature {
         let user = fresh_user(cx)?;
         let id = passkey_id(id)?;
         let passkey = self.passkey_of(user, id).await?;
-        self.check_last_factor(cx, user, &passkey).await?;
+        let last_factor = self.keeps_last_factor(cx, user, &passkey).await?;
         let free = !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
             || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
-        let deleted = if free {
+        let deleted = if free && !last_factor {
             self.store.delete_passkey(user.id, id).await?
         } else {
             self.store.delete_passkey_if_other(user.id, id).await?
@@ -86,38 +85,32 @@ impl PasskeysFeature {
         if !deleted {
             // The passkey is gone, or it is the last ML-DSA passkey of the user.
             self.passkey_of(user, id).await?;
+            if last_factor {
+                return Err(AuthError::new(ErrorCode::Conflict));
+            }
             return Err(AuthError::new(ErrorCode::LastSignInMethod));
         }
         Ok(passkey)
     }
 
-    /// Refuses with `conflict` the deletion of the last ML-DSA passkey of `user` while a rule of
-    /// TFA-8 applies and the passkey is the only second factor of the user (PKY-12).
+    /// Gives `true` if the user must keep one ML-DSA passkey as a second factor (PKY-12): the
+    /// passkey is an ML-DSA passkey, a rule of TFA-8 applies, and the choice is on.
     ///
-    /// A different second factor, for example TOTP, permits the deletion. A deletion at the same
-    /// time as the removal of the different factor can leave the user with no factor. Then the
-    /// next sign-in asks for the enrollment, as after a removal by the application (TFA-4).
-    async fn check_last_factor(
+    /// Then the statement that deletes the passkey examines the other ML-DSA passkeys of the user,
+    /// and refuses with `conflict` the deletion of the last one. This is also true when the user
+    /// has TOTP. The user first turns off the choice. Thus two deletions at the same time leave one
+    /// passkey, and a removal of TOTP at the same time cannot remove the last factor.
+    async fn keeps_last_factor(
         &self,
         cx: &Cx<'_>,
         user: &User,
         passkey: &StoredPasskey,
-    ) -> Result<(), AuthError> {
+    ) -> Result<bool, AuthError> {
         if !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
             || second_factor_rule(cx, user.id).await? == SecondFactorRule::NotNecessary
         {
-            return Ok(());
+            return Ok(false);
         }
-        let passkeys = self.store.list_passkeys(user.id).await?;
-        let other = passkeys
-            .iter()
-            .any(|row| row.id != passkey.id && ML_DSA_ALGORITHMS.contains(&row.algorithm));
-        if other
-            || !has_second_factor(cx, user.id).await?
-            || has_second_factor_without_passkey(cx, user.id).await?
-        {
-            return Ok(());
-        }
-        Err(AuthError::new(ErrorCode::Conflict))
+        has_passkey_choice(cx, user.id).await
     }
 }

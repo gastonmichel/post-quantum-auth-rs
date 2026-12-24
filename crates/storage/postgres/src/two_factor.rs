@@ -5,7 +5,8 @@ use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
-    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
+    FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus,
+    TwoFactorStore,
 };
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
@@ -353,6 +354,53 @@ impl TwoFactorStore for PgStore {
             end_skips(&mut transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
+        })
+    }
+
+    fn delete_totp_if_passkey_factor(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        Box::pin(async move {
+            // One batch (PKY-12, TFA-8, STO-3). The batch examines the two conditions after the
+            // lock of the user row. Thus a removal of the choice at the same time waits, and then
+            // it sees the deletion. No factor and no choice drop the transaction. The codes stay.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            if !lock_user_sessions(&mut *transaction, user).await?
+                || !totp_active(&mut transaction, user).await?
+            {
+                return Ok(FactorRemoval::NotFound);
+            }
+            if !has_choice(&mut transaction, user).await? {
+                return Ok(FactorRemoval::LastFactor);
+            }
+            delete_totp_row(&mut transaction, user).await?;
+            end_skips(&mut transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(FactorRemoval::Removed)
+        })
+    }
+
+    fn disable_passkey_factor_if_totp(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        Box::pin(async move {
+            // One batch (PKY-12, TFA-8, STO-3), as `delete_totp_if_passkey_factor`. No choice and
+            // no active TOTP factor drop the transaction. The codes stay.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            if !lock_user_sessions(&mut *transaction, user).await?
+                || !has_choice(&mut transaction, user).await?
+            {
+                return Ok(FactorRemoval::NotFound);
+            }
+            if !totp_active(&mut transaction, user).await? {
+                return Ok(FactorRemoval::LastFactor);
+            }
+            delete_choice(&mut transaction, user).await?;
+            end_skips(&mut transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(FactorRemoval::Removed)
         })
     }
 

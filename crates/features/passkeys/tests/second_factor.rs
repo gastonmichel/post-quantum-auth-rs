@@ -319,15 +319,48 @@ fn pky_12_ses_5_a_user_with_no_passkey_gets_no_step_up_options() {
 }
 
 #[test]
-fn pky_12_tfa_8_the_last_passkey_stays_when_it_is_the_only_second_factor() {
+fn pky_12_tfa_8_the_last_passkey_stays_while_the_choice_is_on() {
     let authenticator = Authenticator::new(1);
     let (world, ada) = registered(&authenticator);
     let id = world.stored(ada.user)[0].id.to_string();
     world.factor.rule.store(true, Ordering::SeqCst);
+    // The fake gives each user a second factor, also TOTP. The choice keeps the passkey.
     assert_eq!(ada.delete(&world, &id).code(), (409, "conflict"));
-    // With a different second factor, the user can delete the passkey.
-    world.factor.other.store(true, Ordering::SeqCst);
+    assert_eq!(world.stored(ada.user).len(), 1);
+    // With the choice off, the user can delete the passkey.
+    world.factor.choice_off.store(true, Ordering::SeqCst);
     assert_eq!(ada.delete(&world, &id).status, 204);
+}
+
+#[test]
+fn pky_12_tfa_8_while_the_choice_is_on_one_of_two_passkeys_stays() {
+    let first = Authenticator::new(1);
+    let (world, ada) = registered(&first);
+    ada.register(&world, &Authenticator::new(2));
+    let ids: Vec<String> = world
+        .stored(ada.user)
+        .iter()
+        .map(|row| row.id.to_string())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    world.factor.rule.store(true, Ordering::SeqCst);
+    // The registrations used the limit of the send class (ARC-7).
+    world.advance(61);
+    assert_eq!(ada.delete(&world, &ids[0]).status, 204);
+    assert_eq!(ada.delete(&world, &ids[1]).code(), (409, "conflict"));
+    // A passkey that the user does not have stays `not_found`.
+    assert_eq!(ada.delete(&world, &ids[0]).code(), (404, "not_found"));
+    assert_eq!(world.stored(ada.user).len(), 1);
+}
+
+#[test]
+fn pky_12_tfa_8_without_the_rule_the_choice_does_not_keep_the_last_passkey() {
+    let authenticator = Authenticator::new(1);
+    let (world, ada) = registered(&authenticator);
+    let id = world.stored(ada.user)[0].id.to_string();
+    world.factor.choice_off.store(false, Ordering::SeqCst);
+    assert_eq!(ada.delete(&world, &id).status, 204);
+    assert_eq!(world.stored(ada.user).len(), 0);
 }
 
 #[test]

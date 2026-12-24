@@ -9,12 +9,12 @@ use pqauth_crypto::seal::Sealed;
 #[doc(hidden)]
 pub use pqauth_two_factor::store as types;
 use pqauth_two_factor::store::{
-    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus,
+    FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus,
 };
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use crate::convert::{count, id, optional_micros, optional_timestamp, text, timestamp};
-use crate::list::{List, ListStore, Query, Results, Rows, row, statement};
+use crate::list::{List, ListStore, Query, Results, Rows, Statement, row, statement};
 
 row! { TotpRow {
     enrollment_id: String,
@@ -350,6 +350,39 @@ pub async fn disable_passkey_factor(
     list.run(store, |_| Ok(true)).await
 }
 
+pub async fn delete_totp_if_passkey_factor(
+    store: &impl ListStore,
+    user: UserId,
+) -> Result<FactorRemoval, StoreError> {
+    // The statements of `end_skips` change rows only while the factor is active. Thus they are
+    // before the deletion. The first guard is false with no active factor and for a deleted
+    // user. The second guard is false with no choice (PKY-12, TFA-8, STO-19). The codes stay.
+    let mut list = List::default();
+    end_skips(&mut list, user);
+    list.must_exist(active_totp(user), Ok(FactorRemoval::NotFound));
+    list.must_exist(choice_of(user), Ok(FactorRemoval::LastFactor));
+    let _deleted = list.read(delete_factor(user));
+    list.run(store, |_| Ok(FactorRemoval::Removed)).await
+}
+
+pub async fn disable_passkey_factor_if_totp(
+    store: &impl ListStore,
+    user: UserId,
+) -> Result<FactorRemoval, StoreError> {
+    // As `delete_totp_if_passkey_factor`, with the two guards in the other sequence (PKY-12,
+    // TFA-8, STO-19). The codes stay.
+    let mut list = List::default();
+    end_skips(&mut list, user);
+    list.must_exist(choice_of(user), Ok(FactorRemoval::NotFound));
+    list.must_exist(active_totp(user), Ok(FactorRemoval::LastFactor));
+    list.write(statement!(
+        "sql/two_factor/passkey_factor_delete_if_totp.sql",
+        text(user),
+        text(user)
+    ));
+    list.run(store, |_| Ok(FactorRemoval::Removed)).await
+}
+
 pub async fn count_recovery_codes(store: &impl ListStore, user: UserId) -> Result<u32, StoreError> {
     let mut list = List::default();
     let codes = list.read(codes_of(user));
@@ -429,6 +462,16 @@ fn find_user<T>(list: &mut List<T>, user: UserId) {
     );
 }
 
+/// Finds the active TOTP factor of `user`, for a guard (PKY-12, TFA-8).
+fn active_totp(user: UserId) -> Statement {
+    statement!("sql/two_factor/totp_active_exists.sql" => exists, text(user))
+}
+
+/// Finds the choice of `user` to use a passkey as a second factor, for a guard (PKY-12, TFA-8).
+fn choice_of(user: UserId) -> Statement {
+    statement!("sql/two_factor/passkey_factor_exists.sql" => exists, text(user))
+}
+
 /// Deletes the TOTP factor of `user` in each state, and gives its state (TFA-4, TFA-8).
 fn delete_factor(user: UserId) -> Query<StatusRow> {
     statement!("sql/two_factor/totp_delete.sql" => StatusRow, text(user))
@@ -502,7 +545,7 @@ macro_rules! two_factor_store {
                 BoxFuture, Committed, EnrollmentId, StoreError, Tag, Timestamp, UserId,
             };
             use $crate::two_factor::types::{
-                NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore,
+                FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore,
             };
 
             impl TwoFactorStore for $store {
@@ -627,6 +670,20 @@ macro_rules! two_factor_store {
                     user: UserId,
                 ) -> BoxFuture<'_, Result<bool, StoreError>> {
                     Box::pin(lists::disable_passkey_factor(self, user))
+                }
+
+                fn delete_totp_if_passkey_factor(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+                    Box::pin(lists::delete_totp_if_passkey_factor(self, user))
+                }
+
+                fn disable_passkey_factor_if_totp(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+                    Box::pin(lists::disable_passkey_factor_if_totp(self, user))
                 }
 
                 fn count_recovery_codes(

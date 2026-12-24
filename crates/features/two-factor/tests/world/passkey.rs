@@ -16,10 +16,14 @@ use pqauth_core::session::Strength;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_types::{ChallengeId, UserId};
 
-/// The fake feature. A clone shares the users with a passkey.
+/// A hook that runs one time after a call of `available`.
+type AfterAvailable = Box<dyn FnOnce() + Send>;
+
+/// The fake feature. A clone shares the users with a passkey and the hook.
 #[derive(Clone, Default)]
 pub struct FakePasskeys {
     users: Arc<Mutex<BTreeSet<UserId>>>,
+    after_available: Arc<Mutex<Option<AfterAvailable>>>,
 }
 
 impl FakePasskeys {
@@ -31,6 +35,15 @@ impl FakePasskeys {
     /// Deletes the passkey of `user`.
     pub fn remove(&self, user: UserId) {
         self.lock().remove(&user);
+    }
+
+    /// Runs `hook` one time after the next call of `available`. A test uses it to change the
+    /// rows between the read of the passkey and the write of a route.
+    pub fn after_available(&self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .after_available
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     fn has(&self, user: UserId) -> bool {
@@ -88,6 +101,15 @@ impl FactorVerifier for Verifier {
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         let has = self.0.has(user);
+        let hook = self
+            .0
+            .after_available
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
         Box::pin(async move { Ok(has) })
     }
 }

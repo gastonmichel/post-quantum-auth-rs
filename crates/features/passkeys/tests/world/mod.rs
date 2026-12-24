@@ -402,14 +402,14 @@ impl Feature for AskTotp {
 }
 
 /// A fake two-factor feature (PKY-12). Its gate asks each sign-in after an email link for a
-/// passkey. Each user has the passkey as a second factor. The test selects the rule of TFA-8 and
-/// a different factor.
+/// passkey. Each user has a second factor. The test selects the rule of TFA-8 and the choice of
+/// the passkey as a second factor, which is on by default.
 #[derive(Clone, Default)]
 pub struct PasskeyFactor {
     /// `true` if a second factor is necessary for each user (TFA-8).
     pub rule: Arc<AtomicBool>,
-    /// `true` if each user also has a factor that is not a passkey, for example TOTP.
-    pub other: Arc<AtomicBool>,
+    /// `true` if each user turned off the passkey as a second factor.
+    pub choice_off: Arc<AtomicBool>,
 }
 
 impl SignInGate for PasskeyFactor {
@@ -438,13 +438,13 @@ impl SecondFactorStatus for PasskeyFactor {
         Box::pin(async { Ok(true) })
     }
 
-    fn has_second_factor_without_passkey<'a>(
+    fn has_passkey_choice<'a>(
         &'a self,
         _cx: &'a Cx<'a>,
         _user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
-        let other = self.other.load(Ordering::SeqCst);
-        Box::pin(async move { Ok(other) })
+        let on = !self.choice_off.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(on) })
     }
 }
 

@@ -443,6 +443,9 @@ pqauth_testkit::two_factor_conformance! { harness;
     #[test] fn pky_12_remove_factors_removes_the_choice_and_the_totp_factor;
     #[test] fn pky_12_sto_19_the_choice_of_a_deleted_user_does_not_operate;
     #[test] fn pky_12_sto_19_count_purge_counts_the_choice_and_the_purge_deletes_it;
+    #[test] fn pky_12_tfa_8_delete_totp_if_passkey_factor_needs_the_choice;
+    #[test] fn pky_12_tfa_8_disable_passkey_factor_if_totp_needs_an_active_totp_factor;
+    #[test] fn pky_12_tfa_8_concurrent_removals_of_the_two_factors_leave_one;
 }
 
 // The cases of `OAuthClientStore` run only with the oauth-client feature (STO-2).

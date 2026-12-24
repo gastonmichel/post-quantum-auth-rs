@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the choice of a user to use a passkey as a second factor, only if the user has an\n-- active TOTP factor (PKY-12, TFA-8). The batch runs it after its guards. The passkeys and the\n-- recovery codes stay.\n-- Parameters: ? the user, ? the user.\nDELETE FROM pqauth_passkey_factors\nWHERE user_id = ?\n    AND EXISTS (SELECT 1 FROM pqauth_totp AS t WHERE t.user_id = ? AND t.status = 'active')\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ae19414ad16ddc2f2d7fcbf7c42ea379db48577bdd4ff9d372c316789ad00699"
+}

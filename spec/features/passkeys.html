@@ -266,7 +266,8 @@
   <p><strong>A necessary second factor:</strong></p>
   <ul>
     <li>A passkey after a different first factor satisfies the two values of the rule. It is not the mailbox. Thus the strict rule accepts each session that has the method <code>passkey</code> and assurance 2.</li>
-    <li>If the rule applies, the user cannot remove the last second factor. This applies to TOTP, to the choice, and to the last passkey when the choice is the only factor. The error is <code>conflict</code>.</li>
+    <li>If the rule applies, the user cannot remove the last second factor. The error is <code>conflict</code>. The store examines the other factor in the batch of the removal. Thus two removals at the same time cannot remove the two factors.</li>
+    <li>If the rule applies and the choice is on, the user cannot delete the last ML-DSA passkey, also when the user has TOTP. The user first turns off the choice. The statement that deletes the passkey examines the other passkeys of the user.</li>
     <li>If the rule applies and the choice is off, a password sign-in still asks for the enrollment of TOTP.</li>
   </ul>
   <p><strong>The setting that refuses codes</strong> (<a href="#PKY-8">PKY-8</a>) is <code>refuse_codes_with_passkey</code> of the two-factor configuration. The default is false. It applies to a user who has a passkey and an active second factor: TOTP or the choice.</p>
@@ -280,7 +281,8 @@
   <p><strong>The details of the implementation</strong> (decided on 2026-12-24):</p>
   <ul>
     <li><code>GET /v1/two-factor</code> has the member <code>passkey</code>. It shows the stored choice, also when the user has no passkey at this time.</li>
-    <li>If the rule applies and the user has no TOTP, <code>DELETE /v1/two-factor/passkey</code> gives <code>conflict</code>. This is also true when the user has no passkey.</li>
+    <li>If the rule applies, <code>DELETE /v1/two-factor/passkey</code> turns off the choice only if the user has TOTP. If not, the answer is <code>conflict</code>, also when the user has no passkey. When the choice is off, the answer is <code>not_found</code>.</li>
+    <li>If the rule applies, <code>DELETE /v1/two-factor/totp</code> deletes TOTP only if the choice is on and the user has a passkey. If not, the answer is <code>conflict</code>. With no TOTP, the answer is <code>not_found</code>.</li>
     <li>When the choice is on, the activation of TOTP still writes new recovery codes. The deletion of a TOTP enrollment that is not active keeps the codes.</li>
     <li>A new request for the options ends the earlier WebAuthn challenge of the same user and the same purpose. This is also true for a different pending sign-in.</li>
     <li>The WebAuthn challenge of a second factor accepts one answer. The WebAuthn challenge of a step-up accepts five answers.</li>

@@ -288,18 +288,17 @@ pub trait SecondFactorStatus: MaybeSend + MaybeSync {
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
 
-    /// Gives `true` if `user` has an active second factor of this feature that is not a passkey
-    /// (PKY-12). The default is the value of [`SecondFactorStatus::has_second_factor`].
+    /// Gives `true` if `user` turned on the passkey as a second factor in this feature (PKY-12),
+    /// also while the user has no passkey. The default is `false`.
     ///
-    /// The passkeys feature uses the value through [`has_second_factor_without_passkey`]. Under a
-    /// rule of TFA-8, the user cannot delete the last passkey when the passkey is the only
-    /// second factor.
-    fn has_second_factor_without_passkey<'a>(
+    /// The passkeys feature uses the value through [`has_passkey_choice`]. Under a rule of TFA-8,
+    /// the user cannot delete the last ML-DSA passkey while the choice is on.
+    fn has_passkey_choice<'a>(
         &'a self,
-        cx: &'a Cx<'a>,
-        user: UserId,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
-        self.has_second_factor(cx, user)
+        Box::pin(async { Ok(false) })
     }
 }
 
@@ -1254,20 +1253,16 @@ pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthEr
     Ok(false)
 }
 
-/// Gives `true` if a feature says that `user` has an active second factor that is not a passkey
-/// (PKY-12).
+/// Gives `true` if a feature says that `user` turned on the passkey as a second factor (PKY-12).
 ///
-/// With no feature that gives the value, no user has such a factor.
+/// With no feature that gives the value, no user has the choice.
 ///
 /// # Errors
 ///
 /// Returns the error of a feature, for example an internal error of its store.
-pub async fn has_second_factor_without_passkey(
-    cx: &Cx<'_>,
-    user: UserId,
-) -> Result<bool, AuthError> {
+pub async fn has_passkey_choice(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
     for status in &cx.auth().contracts().second_factor_statuses {
-        if status.has_second_factor_without_passkey(cx, user).await? {
+        if status.has_passkey_choice(cx, user).await? {
             return Ok(true);
         }
     }

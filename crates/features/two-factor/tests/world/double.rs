@@ -7,7 +7,9 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_testkit::MemoryStore;
-use pqauth_two_factor::store::{NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore};
+use pqauth_two_factor::store::{
+    FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore,
+};
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 /// A hook that runs one time after a call of `find_totp`.
@@ -246,6 +248,28 @@ impl TwoFactorStore for Hooked {
             self,
             "disable_passkey_factor",
             self.inner.disable_passkey_factor(user)
+        )
+    }
+
+    fn delete_totp_if_passkey_factor(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        call!(
+            self,
+            "delete_totp_if_passkey_factor",
+            self.inner.delete_totp_if_passkey_factor(user)
+        )
+    }
+
+    fn disable_passkey_factor_if_totp(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        call!(
+            self,
+            "disable_passkey_factor_if_totp",
+            self.inner.disable_passkey_factor_if_totp(user)
         )
     }
 

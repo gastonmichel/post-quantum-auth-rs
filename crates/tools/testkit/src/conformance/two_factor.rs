@@ -7,7 +7,8 @@ use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
-    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
+    FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus,
+    TwoFactorStore,
 };
 use pqauth_types::{ChallengeId, EnrollmentId, PrincipalId, RecoveryCodeId, Timestamp, UserId};
 
@@ -1317,4 +1318,140 @@ pub async fn pky_12_sto_19_count_purge_counts_the_choice_and_the_purge_deletes_i
     let again = given_user(store, 1).await;
     assert_eq!(store.has_passkey_factor(again.id).await, Ok(false));
     assert_eq!(store.has_passkey_factor(bob.id).await, Ok(true));
+}
+
+/// PKY-12, TFA-8: the conditional deletion of TOTP needs an active factor and the choice. The
+/// codes stay, and the call ends the skips. A deleted user has no factor (STO-19).
+pub async fn pky_12_tfa_8_delete_totp_if_passkey_factor_needs_the_choice<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let delete = || store.delete_totp_if_passkey_factor(ada.id);
+    assert_eq!(delete().await, Ok(FactorRemoval::NotFound));
+    given_active(store, ada.id, 1).await;
+    assert_eq!(delete().await, Ok(FactorRemoval::LastFactor));
+    assert!(store.find_totp(ada.id).await.unwrap().is_some());
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    store
+        .enable_passkey_factor(ada.id, at(15), &[])
+        .await
+        .unwrap();
+    let before = given_skip(store, ada.id, 1).await;
+    assert_eq!(delete().await, Ok(FactorRemoval::Removed));
+    assert_eq!(store.find_totp(ada.id).await, Ok(None));
+    assert_eq!(store.has_passkey_factor(ada.id).await, Ok(true));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    assert_skips_ended(store, ada.id, 1, before).await;
+    assert_eq!(delete().await, Ok(FactorRemoval::NotFound));
+
+    // A pending factor is not a factor of the user.
+    let bob = given_user(store, 2).await;
+    store
+        .enable_passkey_factor(bob.id, at(15), &[])
+        .await
+        .unwrap();
+    let pending_totp = pending(bob.id, 4, 20);
+    assert_eq!(store.write_pending_totp(&pending_totp).await, Ok(true));
+    let deleted = store.delete_totp_if_passkey_factor(bob.id).await;
+    assert_eq!(deleted, Ok(FactorRemoval::NotFound));
+    assert!(store.find_totp(bob.id).await.unwrap().is_some());
+
+    let eve = given_user(store, 3).await;
+    given_active(store, eve.id, 20).await;
+    store
+        .enable_passkey_factor(eve.id, at(15), &[])
+        .await
+        .unwrap();
+    case.mark_user_deleted(eve.id, at(16)).await;
+    let deleted = store.delete_totp_if_passkey_factor(eve.id).await;
+    assert_eq!(deleted, Ok(FactorRemoval::NotFound));
+    assert_eq!(store.restore_user(eve.id).await, Ok(true));
+    assert!(store.find_totp(eve.id).await.unwrap().is_some());
+}
+
+/// PKY-12, TFA-8: the conditional deletion of the choice needs the choice and an active TOTP
+/// factor. The codes stay, and the call ends the skips. A deleted user has no choice (STO-19).
+pub async fn pky_12_tfa_8_disable_passkey_factor_if_totp_needs_an_active_totp_factor<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let disable = || store.disable_passkey_factor_if_totp(ada.id);
+    assert_eq!(disable().await, Ok(FactorRemoval::NotFound));
+    store
+        .enable_passkey_factor(ada.id, at(5), &codes(1, 3))
+        .await
+        .unwrap();
+    assert_eq!(disable().await, Ok(FactorRemoval::LastFactor));
+    assert_eq!(store.has_passkey_factor(ada.id).await, Ok(true));
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
+    // A pending factor is not a factor of the user.
+    let pending_totp = pending(ada.id, 4, 20);
+    assert_eq!(store.write_pending_totp(&pending_totp).await, Ok(true));
+    assert_eq!(disable().await, Ok(FactorRemoval::LastFactor));
+    assert_eq!(store.has_passkey_factor(ada.id).await, Ok(true));
+
+    let bob = given_user(store, 2).await;
+    given_active(store, bob.id, 20).await;
+    store
+        .enable_passkey_factor(bob.id, at(15), &[])
+        .await
+        .unwrap();
+    let before = given_skip(store, bob.id, 11).await;
+    let disabled = store.disable_passkey_factor_if_totp(bob.id).await;
+    assert_eq!(disabled, Ok(FactorRemoval::Removed));
+    assert_eq!(store.has_passkey_factor(bob.id).await, Ok(false));
+    assert_eq!(store.count_recovery_codes(bob.id).await, Ok(3));
+    assert!(store.find_totp(bob.id).await.unwrap().is_some());
+    assert_skips_ended(store, bob.id, 11, before).await;
+    let again = store.disable_passkey_factor_if_totp(bob.id).await;
+    assert_eq!(again, Ok(FactorRemoval::NotFound));
+
+    let eve = given_user(store, 3).await;
+    given_active(store, eve.id, 40).await;
+    store
+        .enable_passkey_factor(eve.id, at(15), &[])
+        .await
+        .unwrap();
+    case.mark_user_deleted(eve.id, at(16)).await;
+    let disabled = store.disable_passkey_factor_if_totp(eve.id).await;
+    assert_eq!(disabled, Ok(FactorRemoval::NotFound));
+    assert_eq!(store.restore_user(eve.id).await, Ok(true));
+    assert_eq!(store.has_passkey_factor(eve.id).await, Ok(true));
+}
+
+/// PKY-12, TFA-8: of the two conditional removals at the same time, one removes its factor. The
+/// other one sees the last factor. Thus the user keeps one second factor.
+pub async fn pky_12_tfa_8_concurrent_removals_of_the_two_factors_leave_one<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: TwoFactorStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    given_active(store, ada.id, 1).await;
+    store
+        .enable_passkey_factor(ada.id, at(15), &[])
+        .await
+        .unwrap();
+    let results = join_all(vec![
+        store.delete_totp_if_passkey_factor(ada.id),
+        store.disable_passkey_factor_if_totp(ada.id),
+    ])
+    .await;
+    let results: Vec<_> = results.into_iter().map(Result::unwrap).collect();
+    let removed = results.iter().filter(|r| **r == FactorRemoval::Removed);
+    assert_eq!(removed.count(), 1, "{results:?}");
+    assert!(results.contains(&FactorRemoval::LastFactor), "{results:?}");
+    let totp = store.find_totp(ada.id).await.unwrap().is_some();
+    let choice = store.has_passkey_factor(ada.id).await.unwrap();
+    assert!(totp != choice, "{totp} {choice}");
+    assert_eq!(store.count_recovery_codes(ada.id).await, Ok(3));
 }

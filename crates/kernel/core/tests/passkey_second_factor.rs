@@ -430,16 +430,17 @@ fn pky_12_tfa_7_a_wrong_passkey_step_up_does_not_count_on_the_user() {
 }
 
 #[test]
-fn pky_12_the_default_factor_without_passkey_is_the_value_of_has_second_factor() {
-    use pqauth_core::contracts::has_second_factor_without_passkey;
+fn pky_12_the_default_passkey_choice_is_off() {
+    use pqauth_core::contracts::has_passkey_choice;
     let world = world(SecondFactorRule::NotNecessary);
     let cx = world.cx(Caller::default());
     let user = world.user(1);
-    let value = now_or_never(has_second_factor_without_passkey(&cx, user)).unwrap();
-    assert!(value.unwrap());
+    // The fake feature has a second factor, but it does not give the choice.
+    let value = now_or_never(has_passkey_choice(&cx, user)).unwrap();
+    assert!(!value.unwrap());
     let empty = World::new();
     let cx = empty.cx(Caller::default());
-    let value = now_or_never(has_second_factor_without_passkey(&cx, user)).unwrap();
+    let value = now_or_never(has_passkey_choice(&cx, user)).unwrap();
     assert!(!value.unwrap());
 }
 

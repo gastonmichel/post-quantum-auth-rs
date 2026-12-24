@@ -5,7 +5,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_two_factor::store::{
-    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpStatus, TwoFactorStore,
+    FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpStatus, TwoFactorStore,
 };
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
@@ -339,6 +339,40 @@ impl TwoFactorStore for MemoryStore {
         }
         end_skips(&mut state, user);
         ready(Ok(true))
+    }
+
+    fn delete_totp_if_passkey_factor(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() || !active(&state, user) {
+            return ready(Ok(FactorRemoval::NotFound));
+        }
+        if !state.passkey_factors.contains_key(&user) {
+            return ready(Ok(FactorRemoval::LastFactor));
+        }
+        // PKY-12: the codes stay, because the user has the choice.
+        state.totp.remove(&user);
+        end_skips(&mut state, user);
+        ready(Ok(FactorRemoval::Removed))
+    }
+
+    fn disable_passkey_factor_if_totp(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() || !state.passkey_factors.contains_key(&user) {
+            return ready(Ok(FactorRemoval::NotFound));
+        }
+        if !active(&state, user) {
+            return ready(Ok(FactorRemoval::LastFactor));
+        }
+        // PKY-12: the codes stay, because the user has the active TOTP factor.
+        state.passkey_factors.remove(&user);
+        end_skips(&mut state, user);
+        ready(Ok(FactorRemoval::Removed))
     }
 
     fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {

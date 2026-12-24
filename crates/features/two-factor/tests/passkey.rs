@@ -364,21 +364,24 @@ fn pky_12_ses_5_totp_is_not_a_step_up_method_of_a_user_with_only_the_choice() {
 }
 
 #[test]
-fn pky_12_only_totp_is_a_second_factor_without_a_passkey() {
-    use pqauth_core::contracts::has_second_factor_without_passkey;
+fn pky_12_the_passkey_choice_is_the_stored_choice() {
+    use pqauth_core::contracts::has_passkey_choice;
     let (world, passkeys) = world();
     let user = world.user(1);
     passkeys.add(user);
-    enable(&world, user);
     let cx = Cx::new(&world.auth, Caller::default());
-    let without = |cx: &Cx<'_>| {
-        now_or_never(has_second_factor_without_passkey(cx, user))
-            .unwrap()
-            .unwrap()
-    };
-    assert!(!without(&cx));
+    let on = |cx: &Cx<'_>| now_or_never(has_passkey_choice(cx, user)).unwrap().unwrap();
     world.enrolled(user);
-    assert!(without(&cx));
+    assert!(!on(&cx));
+    enable(&world, user);
+    assert!(on(&cx));
+    // The choice stays also while the user has no passkey.
+    passkeys.remove(user);
+    assert!(on(&cx));
+    let mut browser = world.session_browser(user, 3);
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    assert_eq!(response.status(), 204, "{}", text(&response));
+    assert!(!on(&cx));
 }
 
 #[test]
@@ -545,4 +548,115 @@ fn pky_12_after_a_passkey_sign_in_the_setting_does_not_apply() {
     world.enrolled(user);
     let offered = methods(first_factor(&world, user, AuthMethod::Passkey));
     assert_eq!(offered, [FactorKind::Totp, FactorKind::RecoveryCode]);
+}
+
+/// Gives `true` if `user` has an active TOTP factor.
+fn totp_active(world: &World, user: UserId) -> bool {
+    let found = now_or_never(world.ports.store.find_totp(user))
+        .unwrap()
+        .unwrap();
+    found.is_some_and(|row| row.status == pqauth_two_factor::store::TotpStatus::Active)
+}
+
+#[test]
+fn pky_12_tfa_8_a_removal_of_the_choice_during_the_removal_of_totp_keeps_totp() {
+    let (world, passkeys) = world_with(true);
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    world.enrolled(user);
+    let mut browser = world.session_browser(user, 2);
+    // A different request removes the choice after the read of the passkey.
+    let store = world.ports.store.clone();
+    passkeys.after_available(move || {
+        assert!(
+            now_or_never(store.disable_passkey_factor(user))
+                .unwrap()
+                .unwrap()
+        );
+    });
+    let response = browser.delete(&world, "/v1/two-factor/totp");
+    assert_eq!(problem(&response), (409, String::from("conflict")));
+    assert!(totp_active(&world, user));
+    assert!(!choice(&world, user));
+}
+
+#[test]
+fn pky_12_tfa_8_a_removal_of_totp_during_the_removal_of_the_choice_keeps_the_choice() {
+    use world::double::Hooked;
+
+    let passkeys = FakePasskeys::default();
+    let feature = passkeys.clone();
+    let mut config = TwoFactorConfig::default();
+    config.required_for_all = true;
+    let double = std::sync::OnceLock::new();
+    let world = World::configured(
+        TestPorts::new(),
+        config,
+        |ports| {
+            double
+                .get_or_init(|| Hooked::new(ports.store.clone()))
+                .clone()
+        },
+        move |builder| without_limits(builder).feature(feature),
+    );
+    let double = double.get().unwrap();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    world.enrolled(user);
+    let mut browser = world.session_browser(user, 2);
+    // A different request removes TOTP after a read of the factor, if the route reads it.
+    double.after_find(move |store| {
+        assert!(now_or_never(store.delete_totp(user)).unwrap().unwrap());
+    });
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    // The user keeps one second factor in each sequence.
+    assert!(
+        totp_active(&world, user) || choice(&world, user),
+        "{}",
+        text(&response)
+    );
+    if response.status() == 204 {
+        assert!(totp_active(&world, user));
+    } else {
+        assert_eq!(problem(&response), (409, String::from("conflict")));
+    }
+}
+
+#[test]
+fn pky_12_tfa_8_a_factor_that_the_user_does_not_have_gives_not_found_under_the_rule() {
+    let (world, passkeys) = world_with(true);
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    // No factor and no passkey.
+    let response = browser.delete(&world, "/v1/two-factor/totp");
+    assert_eq!(problem(&response), (404, String::from("not_found")));
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    assert_eq!(problem(&response), (404, String::from("not_found")));
+    // The choice and no TOTP.
+    passkeys.add(user);
+    enable(&world, user);
+    let mut browser = world.session_browser(user, 2);
+    let response = browser.delete(&world, "/v1/two-factor/totp");
+    assert_eq!(problem(&response), (404, String::from("not_found")));
+    assert!(choice(&world, user));
+}
+
+#[test]
+fn pky_12_tfa_8_without_the_rule_the_user_can_remove_the_two_factors() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    world.enrolled(user);
+    let mut browser = world.session_browser(user, 2);
+    let response = browser.delete(&world, "/v1/two-factor/totp");
+    assert_eq!(response.status(), 204, "{}", text(&response));
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    assert_eq!(response.status(), 204, "{}", text(&response));
+    assert!(!totp_active(&world, user));
+    assert!(!choice(&world, user));
+    let status = json(&browser.get(&world, "/v1/two-factor"));
+    assert_eq!(status["recovery_codes"], 0);
 }

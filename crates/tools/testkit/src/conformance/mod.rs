@@ -388,6 +388,9 @@ pub const TWO_FACTOR_CASES: &[&str] = &[
     "pky_12_remove_factors_removes_the_choice_and_the_totp_factor",
     "pky_12_sto_19_the_choice_of_a_deleted_user_does_not_operate",
     "pky_12_sto_19_count_purge_counts_the_choice_and_the_purge_deletes_it",
+    "pky_12_tfa_8_delete_totp_if_passkey_factor_needs_the_choice",
+    "pky_12_tfa_8_disable_passkey_factor_if_totp_needs_an_active_totp_factor",
+    "pky_12_tfa_8_concurrent_removals_of_the_two_factors_leave_one",
 ];
 
 /// The name of each case of the OAuth client feature (STO-2): the cases of
