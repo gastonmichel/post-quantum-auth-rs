@@ -309,6 +309,15 @@
 <article class="decision" id="PKY-6">
   <header><span class="id">PKY-6</span><span class="chip later">Milestone 2</span><h3>The client uses the JSON helpers of the browser</h3></header>
   <p>The server sends and receives the standard JSON forms of the WebAuthn options and responses. The TypeScript client uses <code>PublicKeyCredential.parseCreationOptionsFromJSON</code>, <code>parseRequestOptionsFromJSON</code> and <code>credential.toJSON()</code>. It has a small fallback for browsers that do not have these helpers. The server and the client have no SimpleWebAuthn dependency.</p>
+  <p><strong>Details of the helpers</strong> (2026-12-24). We found these details during the work, and you did not decide them.</p>
+  <ul>
+    <li>An error of the browser gives the code <code>browser_error</code> with a <code>reason</code>: <code>canceled</code>, <code>already_registered</code>, <code>not_supported</code> or <code>unknown</code>. The result keeps the error of the browser.</li>
+    <li>Only a registration gives <code>already_registered</code>, for the error <code>InvalidStateError</code>. A browser that gives no credential gives <code>unknown</code>.</li>
+    <li>A browser without WebAuthn gives <code>not_supported</code>, and the client sends no request. Thus it does not end an open challenge.</li>
+    <li>Options that are not correct base64url give <code>invalid_response</code> with the status 200, and the client does not call the browser.</li>
+    <li>The client omits a <code>userHandle</code> that is <code>null</code>, because the type of the API does not permit <code>null</code> (<a href="../06-http-api.html#API-11">API-11</a>).</li>
+    <li>The fallback sends only the extension result <code>credProps</code>, because the server reads no other extension result.</li>
+  </ul>
 </article>
 
 <h2>Routes</h2>
