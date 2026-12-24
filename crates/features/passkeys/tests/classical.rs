@@ -680,3 +680,29 @@ fn classical_world_with(permit: bool) -> (World, FakeForeignVerifier) {
     });
     (world, fake)
 }
+
+#[test]
+fn pky_14_an_ml_dsa_key_with_a_different_stored_ml_dsa_algorithm_is_refused() {
+    // The test authenticator signs only with ML-DSA-65 (CRY-2). Thus the store gives the
+    // ML-DSA-65 key with the identifier of ML-DSA-44 or ML-DSA-87.
+    for wrong in [-48, -50] {
+        let (world, _) = classical_world();
+        let ada = world.client(1);
+        let authenticator = Authenticator::new(1);
+        ada.register(&world, &authenticator);
+        world
+            .ports
+            .store
+            .set_passkey_algorithm(&authenticator.credential_id, wrong);
+        // The sign-in.
+        let reply = world.passkey_sign_in(&authenticator, ada.user);
+        assert_eq!(reply.answer.code(), INVALID_CREDENTIALS, "{wrong}");
+        assert_eq!(open_sign_ins(&world), 1, "{wrong}");
+        // The second factor.
+        let flow = pending(&world, ada.user);
+        let options = flow.options(&world);
+        let credential = authenticator.get(&options.body, None);
+        let answer = flow.verify(&world, &credential);
+        assert_eq!(answer.code(), INVALID_CREDENTIALS, "{wrong}");
+    }
+}

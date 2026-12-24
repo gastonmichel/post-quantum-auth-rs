@@ -383,13 +383,19 @@ impl PasskeysFeature {
 
 /// Verifies the signature with the key of `passkey`. With no usable key, it verifies with a key
 /// of zeros and gives `false`. Thus each failure does the same work (QA-7).
+///
+/// The stored algorithm must be the algorithm of the key (PKY-14). If not, the key is not usable.
 fn signed(
     passkey: Option<&StoredPasskey>,
     auth_data: &[u8],
     digest: &[u8; 32],
     signature: &[u8],
 ) -> bool {
-    let key = passkey.and_then(|passkey| cose_key::parse(&passkey.public_key).ok());
+    let key = passkey.and_then(|passkey| {
+        let key = cose_key::parse(&passkey.public_key).ok()?;
+        let same = key.algorithm().cose_id() == i64::from(passkey.algorithm);
+        same.then_some(key)
+    });
     if let Some(key) = &key {
         return assertion::verify(key, auth_data, digest, signature).is_ok();
     }
