@@ -496,6 +496,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         pky_13_sign_up_with_passkey_gives_the_results_in_the_sequence_of_the_trait,
         pky_13_concurrent_sign_ups_with_one_link_create_one_user,
         pky_13_a_password_claim_and_a_passkey_sign_up_with_one_link_use_it_one_time,
+        pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing,
         pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey,
         pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one,
         pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges,

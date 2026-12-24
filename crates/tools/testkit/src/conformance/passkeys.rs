@@ -66,6 +66,7 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_13_sign_up_with_passkey_gives_the_results_in_the_sequence_of_the_trait",
     "pky_13_concurrent_sign_ups_with_one_link_create_one_user",
     "pky_13_a_password_claim_and_a_passkey_sign_up_with_one_link_use_it_one_time",
+    "pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -1595,4 +1596,24 @@ pub async fn pky_13_a_password_claim_and_a_passkey_sign_up_with_one_link_use_it_
     assert_eq!(results.iter().filter(|won| **won).count(), 1, "{results:?}");
     let user = store.find_user(ada.id).await.unwrap();
     assert_eq!(user.is_some(), results[1], "{results:?}");
+}
+
+/// PKY-13: the batch claims two different challenges. One open challenge as the link and as the
+/// challenge gives `ChallengeNotClaimed`. The batch writes nothing.
+pub async fn pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let open = link(1);
+    store.create_challenge(&open).await.unwrap();
+    let ada = new_user(2, "ada@example.com");
+    let written = passkey(2, ada.id);
+    let created = store.sign_up_with_passkey(&ada, &written, open.id, open.id, at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::ChallengeNotClaimed));
+    assert_eq!(store.find_user(ada.id).await, Ok(None));
+    assert_eq!(store.find_passkey(&written.credential_id).await, Ok(None));
 }

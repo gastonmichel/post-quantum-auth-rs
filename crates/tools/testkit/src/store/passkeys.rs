@@ -113,7 +113,8 @@ impl PasskeyStore for MemoryStore {
         if !claimable(&link) {
             return ready(Ok(PasskeySignUp::LinkNotClaimed));
         }
-        if !claimable(&challenge) {
+        // The claim of the link uses the link. Thus the same challenge cannot be claimed again.
+        if challenge == link || !claimable(&challenge) {
             return ready(Ok(PasskeySignUp::ChallengeNotClaimed));
         }
         if state.user_is_duplicate(user) {
