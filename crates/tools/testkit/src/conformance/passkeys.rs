@@ -15,7 +15,7 @@ use pqauth_types::{PasskeyId, UserId};
 use super::ConformanceStore;
 use super::fixtures::{
     assert_same_challenge, at, challenge, challenge_id, digest, given_pending, given_session,
-    given_user, read_challenge, user_id,
+    given_user, password, read_challenge, user_id,
 };
 use super::join::join_all;
 
@@ -1155,7 +1155,8 @@ where
     let store = case.store();
     let ada = given_user(store, 1).await;
     given_passkey(store, &passkey(1, ada.id)).await;
-    given_session(store, 1, ada.id).await;
+    let session = given_session(store, 1, ada.id).await;
+    let sign_in = given_pending(store, 2, ada.id).await;
     case.mark_user_deleted(ada.id, at(2)).await;
     let result = store
         .revoke_passkeys_added_since(ada.id, at(0), at(5))
@@ -1167,6 +1168,13 @@ where
         rows: 1,
     };
     assert!(plan.contains(&passkeys), "{plan:?}");
+    // The functions do not show a row of a deleted user. Thus the case restores the user and
+    // then reads the session and the open challenge, as the other STO-19 cases do.
+    assert_eq!(store.restore_user(ada.id).await, Ok(true));
+    let sessions = store.list_sessions(ada.id, at(1)).await.unwrap();
+    assert_eq!(sessions, vec![(session, vec![password(0)])]);
+    let kept = read_challenge(store, sign_in.id).await;
+    assert_eq!((kept.denied_after_sign_in, kept.consumed_at), (None, None));
 }
 
 /// PKY-4, PKY-10: a use that keeps the counter writes the time and the backed-up flag, and the
