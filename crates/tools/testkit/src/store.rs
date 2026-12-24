@@ -119,6 +119,12 @@ struct State {
     /// The principals whose purge in the maintenance call fails as a database that is
     /// not available fails (STO-9).
     unavailable_purges: Vec<PrincipalId>,
+    /// The count of the next deletions of the known devices that fail with
+    /// [`StoreError::Unavailable`] and change nothing (STO-3).
+    unavailable_device_deletions: u32,
+    /// The count of the next deletions of the sessions of a user that fail with
+    /// [`StoreError::Unavailable`] and change nothing (STO-3).
+    unavailable_session_deletions: u32,
     /// The end of the window of each counter of the table `pqauth_counters` (STO-8).
     counters: BTreeMap<String, Timestamp>,
     /// The TOTP factor of each user (TFA-3).
@@ -439,6 +445,18 @@ impl MemoryStore {
     /// [`StoreError::Unavailable`], as a database that is not available fails (STO-9).
     pub fn add_unavailable_purge(&self, owner: PrincipalId) {
         self.lock().unavailable_purges.push(owner);
+    }
+
+    /// Makes the next deletion of the known devices of a user fail with
+    /// [`StoreError::Unavailable`]. The deletion changes nothing (STO-3).
+    pub fn fail_next_device_deletion(&self) {
+        self.lock().unavailable_device_deletions += 1;
+    }
+
+    /// Makes the next deletion of the sessions of a user fail with
+    /// [`StoreError::Unavailable`]. The deletion changes nothing (STO-3).
+    pub fn fail_next_session_deletion(&self) {
+        self.lock().unavailable_session_deletions += 1;
     }
 
     /// Runs `request` one time, immediately before the next write of a profile. Thus a test
@@ -1721,6 +1739,10 @@ impl SessionStore for MemoryStore {
         except: Option<SessionId>,
     ) -> BoxFuture<'_, Result<Vec<SessionId>, StoreError>> {
         let mut state = self.lock();
+        if state.unavailable_session_deletions > 0 {
+            state.unavailable_session_deletions -= 1;
+            return ready(Err(StoreError::Unavailable));
+        }
         let ids: Vec<SessionId> = state
             .sessions
             .values()
@@ -2014,6 +2036,10 @@ impl DeviceStore for MemoryStore {
 
     fn delete_devices(&self, user: UserId) -> BoxFuture<'_, Result<(), StoreError>> {
         let mut state = self.lock();
+        if state.unavailable_device_deletions > 0 {
+            state.unavailable_device_deletions -= 1;
+            return ready(Err(StoreError::Unavailable));
+        }
         state.devices.retain(|_, device| device.user_id != user);
         // SES-10: the pending sign-ins of the deleted devices go with them, as `ON DELETE CASCADE` does.
         let State {

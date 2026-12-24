@@ -1671,3 +1671,98 @@ fn pky_11_sto_3_the_deny_emits_the_sessions_of_the_batch_and_gives_its_row_error
     let link = world.ports.store.challenge(id).unwrap();
     assert!(link.expires_at <= world.now());
 }
+
+/// A world with a [`RecordingRevocation`] that gives `gives`, and a log of the events (PKY-11).
+fn logged_revoking_world(
+    gives: Committed<Vec<SessionId>>,
+) -> (World, Arc<RecordingRevocation>, Arc<EventLog>) {
+    let log = Arc::new(EventLog::default());
+    let ports = TestPorts::new();
+    let revocation = Arc::new(RecordingRevocation {
+        fail: Mutex::new(0),
+        calls: Mutex::new(Vec::new()),
+        store: ports.store.clone(),
+        registration: Mutex::new(None),
+        gives: Mutex::new(gives),
+    });
+    let listener = Arc::clone(&log);
+    let feature = Revoking(Arc::clone(&revocation));
+    let world = World::with_ports(ports, move |builder| {
+        builder.feature(feature).feature(Listening(listener))
+    });
+    (world, revocation, log)
+}
+
+/// Gives the store error in the source of `error`.
+fn store_error(error: &AuthError) -> Option<StoreError> {
+    std::error::Error::source(error)?
+        .downcast_ref::<StoreError>()
+        .copied()
+}
+
+/// Does a deny after a completed sign-in. `fail` makes a step after the batch fail. Then it
+/// examines the first deny and a second deny (STO-3, SES-11).
+fn deny_with_a_failure_after_the_batch(
+    gives: Committed<Vec<SessionId>>,
+    fail: impl FnOnce(&pqauth_testkit::MemoryStore),
+    first_error: StoreError,
+) {
+    let (world, revocation, log) = logged_revoking_world(gives);
+    let user = world.user(1);
+    let mut attacker = Browser::default();
+    sign_in(&world, &mut attacker, user).unwrap();
+    let (id, token) = confirmation_link(&world);
+    confirm(&world, &mut attacker, id, &token).unwrap();
+    world.ports.spawner.run_until_idle();
+    let sent = world.ports.outbox.messages().len();
+    fail(&world.ports.store);
+    let error = deny(&world, id, &token).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Internal);
+    assert_eq!(store_error(&error), Some(first_error));
+    // The steps after the failure are done.
+    assert!(log.events().contains(&KernelEvent::SignInDenied(user)));
+    world.ports.spawner.run_until_idle();
+    let messages = world.ports.outbox.messages();
+    assert_eq!(messages.len(), sent + 1);
+    assert!(matches!(
+        messages.last(),
+        Some(OutboundEmail::ForcedPasswordReset(_))
+    ));
+    // A deletion failed. Thus the link stays open, and the client can send the deny again.
+    let link = world.ports.store.challenge(id).unwrap();
+    assert!(link.expires_at > world.now());
+    *revocation.gives.lock().unwrap() = Committed::readable(Vec::new());
+    deny(&world, id, &token).unwrap();
+    assert_eq!(revocation.calls.lock().unwrap().len(), 2);
+    assert_eq!(world.ports.store.session_count(user), 0);
+    assert!(world.ports.store.devices(user).is_empty());
+    let link = world.ports.store.challenge(id).unwrap();
+    assert!(link.expires_at <= world.now());
+}
+
+#[test]
+fn sto_3_ses_11_a_failed_device_deletion_after_the_batch_does_not_stop_the_steps() {
+    deny_with_a_failure_after_the_batch(
+        Committed::readable(Vec::new()),
+        pqauth_testkit::MemoryStore::fail_next_device_deletion,
+        StoreError::Unavailable,
+    );
+}
+
+#[test]
+fn sto_3_ses_11_a_failed_session_deletion_after_the_batch_does_not_stop_the_steps() {
+    deny_with_a_failure_after_the_batch(
+        Committed::readable(Vec::new()),
+        pqauth_testkit::MemoryStore::fail_next_session_deletion,
+        StoreError::Unavailable,
+    );
+}
+
+#[test]
+fn sto_3_ses_11_a_row_error_and_a_later_failure_give_the_row_error_and_keep_the_link_open() {
+    deny_with_a_failure_after_the_batch(
+        Committed::new(Vec::new(), Err(StoreError::InvalidRow)),
+        pqauth_testkit::MemoryStore::fail_next_device_deletion,
+        StoreError::InvalidRow,
+    );
+}
