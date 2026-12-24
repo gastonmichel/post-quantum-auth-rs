@@ -770,3 +770,42 @@ fn pky_14_tfa_8_without_the_verifier_two_deletions_at_the_same_time_keep_an_ml_d
     let kept: Vec<i32> = ids(&world, ada.user).iter().map(|(alg, _)| *alg).collect();
     assert_eq!(kept.iter().filter(|alg| **alg == -49).count(), 1);
 }
+
+#[test]
+fn pky_14_tfa_8_the_last_sign_in_method_gives_last_sign_in_method_under_the_rule() {
+    // With the verifier: one ML-DSA passkey and one classical passkey.
+    let (world, _) = classical_world();
+    world
+        .other_method
+        .store(false, core::sync::atomic::Ordering::SeqCst);
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::new(1));
+    ada.register(&world, &Authenticator::es256(2));
+    world
+        .factor
+        .rule
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    let ml_dsa = id_of(&world, ada.user, -49);
+    assert_eq!(
+        ada.delete(&world, &ml_dsa).code(),
+        (409, "last_sign_in_method")
+    );
+    assert_eq!(world.stored(ada.user).len(), 2);
+    // The passkey is the last factor and the last sign-in method.
+    let world = World::with_passkey_factor();
+    world
+        .other_method
+        .store(false, core::sync::atomic::Ordering::SeqCst);
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::new(1));
+    world
+        .factor
+        .rule
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    let ml_dsa = id_of(&world, ada.user, -49);
+    assert_eq!(
+        ada.delete(&world, &ml_dsa).code(),
+        (409, "last_sign_in_method")
+    );
+    assert_eq!(world.stored(ada.user).len(), 1);
+}

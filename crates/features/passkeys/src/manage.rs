@@ -91,7 +91,8 @@ impl PasskeysFeature {
         if !deleted {
             // The passkey is gone, or it is the last ML-DSA passkey of the user.
             self.passkey_of(user, id).await?;
-            if last_factor {
+            // PKY-14: the last sign-in method gives `last_sign_in_method`, also as the last factor.
+            if last_factor && free {
                 return Err(AuthError::new(ErrorCode::Conflict));
             }
             return Err(AuthError::new(ErrorCode::LastSignInMethod));
