@@ -84,6 +84,7 @@ export type CallbackInput = {
 
 export type Capabilities = {
   api_version: string;
+  classical_passkeys?: boolean | null;
   crypto_suite: string;
   features: Array<string>;
   global_roles: Array<RoleView>;

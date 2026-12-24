@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use pqauth_core::feature::FeatureId;
-use pqauth_core::{Auth, ConfigProblem};
+use pqauth_core::{Auth, ConfigProblem, ConfigWarning};
 use pqauth_passkeys::{PasskeysConfig, PasskeysFeature};
-use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures};
+use pqauth_testkit::{FakeForeignVerifier, MemoryKeyValue, TestPorts, fixtures};
 
 fn problems(config: PasskeysConfig, mailer: bool) -> Vec<ConfigProblem> {
     let ports = TestPorts::new();
@@ -131,4 +131,48 @@ fn pky_13_with_no_passkeys_feature_the_document_has_no_value() {
         .unwrap();
     let document = pqauth_core::deployment::capabilities(&auth);
     assert_eq!(document.sign_up_with_passkey, None);
+}
+
+/// Gives the `Auth` value with the passkeys feature of `config`.
+fn auth_with(config: PasskeysConfig) -> Auth {
+    let ports = TestPorts::new();
+    let builder = pqauth_testkit::builder(&ports).unwrap();
+    let feature = PasskeysFeature::new(config, builder.base_url_value(), ports.store.clone());
+    builder.feature(feature).build().unwrap()
+}
+
+#[test]
+fn pky_14_without_the_verifier_the_server_accepts_only_ml_dsa_passkeys() {
+    let config = PasskeysConfig::new("Example");
+    assert!(config.classical_verifier.is_none());
+    let auth = auth_with(config);
+    let document = pqauth_core::deployment::capabilities(&auth);
+    assert_eq!(document.classical_passkeys, Some(false));
+    assert!(!auth.warnings().contains(&ConfigWarning::ClassicalPasskeys));
+}
+
+#[test]
+fn pky_14_with_the_verifier_the_server_gives_a_warning_at_the_start() {
+    let mut config = PasskeysConfig::new("Example");
+    config.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+    let auth = auth_with(config);
+    assert!(auth.warnings().contains(&ConfigWarning::ClassicalPasskeys));
+    // PKY-3: the capabilities document says if the server accepts classical passkeys.
+    let document = pqauth_core::deployment::capabilities(&auth);
+    assert_eq!(document.classical_passkeys, Some(true));
+}
+
+#[test]
+fn pky_14_with_no_passkeys_feature_the_document_has_no_value_for_classical_passkeys() {
+    let ports = TestPorts::new();
+    let auth = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(pqauth_credentials::Credentials::new(
+            pqauth_credentials::CredentialsConfig::default(),
+            ports.store.clone(),
+        ))
+        .build()
+        .unwrap();
+    let document = pqauth_core::deployment::capabilities(&auth);
+    assert_eq!(document.classical_passkeys, None);
 }

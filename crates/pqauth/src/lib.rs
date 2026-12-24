@@ -28,6 +28,7 @@
 //! | `admin` | `pqauth-admin` | `pqauth::admin` |
 //! | `oauth-provider` | `pqauth-oauth-provider` | `pqauth::oauth_provider` |
 //! | `passkeys` | `pqauth-passkeys` (milestone 2) | `pqauth::passkeys` |
+//! | `interop-classical-webauthn` | `pqauth-interop-classical-webauthn` (milestone 2) | `pqauth::interop_classical_webauthn` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //! | `d1` | `pqauth-store-d1`, with the SQL of each enabled feature | `pqauth::store::d1` |
@@ -128,6 +129,20 @@ pub use pqauth_api_keys as api_keys;
 /// `passkeys`).
 #[cfg(feature = "passkeys")]
 pub use pqauth_passkeys as passkeys;
+
+/// The verifier of the classical passkeys, ES256 and Ed25519, only as a second factor (cargo
+/// feature `interop-classical-webauthn`, PKY-14).
+///
+/// The cargo feature alone changes nothing. Give the verifier to the passkeys feature:
+///
+/// ```ignore
+/// let mut config = pqauth::passkeys::PasskeysConfig::new("Example");
+/// config.classical_verifier = Some(std::sync::Arc::new(
+///     pqauth::interop_classical_webauthn::ClassicalWebAuthn::new(),
+/// ));
+/// ```
+#[cfg(feature = "interop-classical-webauthn")]
+pub use pqauth_interop_classical_webauthn as interop_classical_webauthn;
 
 /// The organizations, the members, the roles and the invitations (cargo feature `organizations`).
 #[cfg(feature = "organizations")]

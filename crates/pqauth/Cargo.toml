@@ -12,6 +12,7 @@ pqauth-admin = { workspace = true, optional = true }
 pqauth-api-keys = { workspace = true, optional = true }
 pqauth-core.workspace = true
 pqauth-credentials = { workspace = true, optional = true }
+pqauth-interop-classical-webauthn = { workspace = true, optional = true }
 pqauth-oauth-client = { workspace = true, optional = true }
 pqauth-oauth-provider = { workspace = true, optional = true }
 pqauth-organizations = { workspace = true, optional = true }
@@ -86,6 +87,9 @@ passkeys = [
     "pqauth-store-sqlite?/passkeys",
     "pqauth-store-d1?/passkeys",
 ]
+# The verifier of the classical passkeys (PKY-14). The application must also give it to the
+# passkeys feature. Thus this feature alone changes nothing.
+interop-classical-webauthn = ["dep:pqauth-interop-classical-webauthn"]
 # Each store feature adds one store crate (WS-3, STO-2).
 postgres = ["dep:pqauth-store-postgres"]
 sqlite = ["dep:pqauth-store-sqlite"]

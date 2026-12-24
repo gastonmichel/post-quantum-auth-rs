@@ -1018,6 +1018,9 @@ pub enum ConfigWarning {
     /// An email code is sufficient as the second factor of an administrator. A person who
     /// controls the mailbox can also reset the password (TFA-8).
     AdministratorEmailCode,
+    /// The server accepts classical passkeys as a second factor (PKY-14). A future quantum
+    /// attacker can forge such a passkey, but the attacker must still have the first factor.
+    ClassicalPasskeys,
 }
 
 impl fmt::Display for ConfigWarning {
@@ -1042,6 +1045,9 @@ impl fmt::Display for ConfigWarning {
             ),
             Self::NoInvitations => f.write_str(
                 "the sign-up mode is invitation only, but no feature has invitations, thus only the server-side API can create an account",
+            ),
+            Self::ClassicalPasskeys => f.write_str(
+                "the server accepts classical passkeys as a second factor, and these signatures are not quantum-safe",
             ),
         }
     }

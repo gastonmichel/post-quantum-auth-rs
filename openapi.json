@@ -586,6 +586,16 @@
           "api_version": {
             "type": "string"
           },
+          "classical_passkeys": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "crypto_suite": {
             "type": "string"
           },

@@ -13,7 +13,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
 use pqauth_core::sign_in::SignInOutput;
 use pqauth_core::store::Committed;
-use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
+use pqauth_core::{AuthError, ConfigProblem, ConfigWarning, Cx, ErrorCode};
 use pqauth_types::{SessionId, Timestamp, UserId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -389,6 +389,8 @@ impl Feature for PasskeysFeature {
         document.sign_in_methods.push(String::from("passkey"));
         // PKY-13: a page shows the passkey on the page of the link only with the setting.
         document.sign_up_with_passkey = Some(self.config.sign_up_with_passkey);
+        // PKY-3, PKY-14: the client can explain a failed registration.
+        document.classical_passkeys = Some(self.config.classical_verifier.is_some());
     }
 
     fn call<'a>(
@@ -402,6 +404,15 @@ impl Feature for PasskeysFeature {
 
     fn config_problems(&self) -> Vec<ConfigProblem> {
         problems(&self.config, &self.party)
+    }
+
+    // PKY-14: the server accepts classical passkeys.
+    fn config_warnings(&self) -> Vec<ConfigWarning> {
+        if self.config.classical_verifier.is_some() {
+            vec![ConfigWarning::ClassicalPasskeys]
+        } else {
+            Vec::new()
+        }
     }
 }
 

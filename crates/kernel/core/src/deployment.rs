@@ -66,6 +66,11 @@ crate::described! {
         /// absent with no passkeys feature.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sign_up_with_passkey: Option<bool>,
+        /// `true` if the server accepts classical passkeys as a second factor (PKY-3, PKY-14).
+        /// Thus the client can explain a failed registration. The value is absent with no
+        /// passkeys feature.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub classical_passkeys: Option<bool>,
         /// The definitions of the roles of an organization (ACC-1).
         pub organization_roles: Vec<RoleView>,
         /// The definitions of the global roles (ACC-1).
@@ -110,6 +115,7 @@ pub fn capabilities(auth: &Auth) -> Capabilities {
         password_policy: None,
         relaxed_device_confirmation: false,
         sign_up_with_passkey: None,
+        classical_passkeys: None,
         organization_roles: Vec::new(),
         global_roles: Vec::new(),
     };
