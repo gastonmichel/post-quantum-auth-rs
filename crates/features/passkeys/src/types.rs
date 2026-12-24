@@ -7,7 +7,8 @@
 
 use pqauth_core::describe::{Describe, Schema, SchemaField};
 use pqauth_core::described;
-use pqauth_types::{PasskeyId, Secret, Timestamp};
+use pqauth_core::sign_in::{ChallengeView, SessionView, UserView};
+use pqauth_types::{OrganizationId, PasskeyId, Secret, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::store::StoredPasskey;
@@ -394,6 +395,59 @@ described! {
     pub struct SignUpOptionsInput {
         /// The `pqc_` token of the sign-up link (CRD-4).
         pub token: LinkToken,
+    }
+}
+
+described! {
+    /// The input of `POST /v1/sign-up/passkey/verify` (PKY-13).
+    #[derive(Debug, Deserialize)]
+    pub struct SignUpVerifyInput {
+        /// The `pqc_` token of the sign-up link (CRD-4).
+        pub token: LinkToken,
+        /// The response of the browser in the JSON form of WebAuthn.
+        pub credential: RegistrationCredential,
+        /// The name of the passkey: 1 to 64 characters. The default is `Passkey`.
+        #[serde(default)]
+        pub name: Option<String>,
+    }
+}
+
+described! {
+    /// The output of `POST /v1/sign-up/passkey/verify`: the new user, and optionally a sign-in
+    /// result (PKY-13, API-7).
+    #[derive(Debug, Serialize)]
+    pub struct SignUpVerifyOutput {
+        /// The status.
+        pub status: SignUpStatus,
+        /// The new user.
+        pub user: UserView,
+        /// The session, for a complete sign-in. The token is never here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub session: Option<SessionView>,
+        /// The challenge, for a sign-in that must have a further factor.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub challenge: Option<ChallengeView>,
+        /// The organization that the user joined with the invitation of the sign-up (ORG-3).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub organization_id: Option<OrganizationId>,
+    }
+}
+
+/// The status of a sign-up with a passkey (PKY-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignUpStatus {
+    /// The user exists, and there is no session (CRD-4).
+    Verified,
+    /// The user exists, and the kernel issued a session.
+    Complete,
+    /// The user exists, and the user must answer a challenge.
+    ChallengeRequired,
+}
+
+impl Describe for SignUpStatus {
+    fn describe() -> Schema {
+        Schema::String
     }
 }
 

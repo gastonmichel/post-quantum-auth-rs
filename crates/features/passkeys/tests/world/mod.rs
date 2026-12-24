@@ -367,7 +367,7 @@ impl Feature for OtherMethod {
 }
 
 /// A fake two-factor feature: its gate asks each sign-in for a TOTP code (TFA-8).
-struct AskTotp;
+pub struct AskTotp;
 
 impl SignInGate for AskTotp {
     fn check<'a>(

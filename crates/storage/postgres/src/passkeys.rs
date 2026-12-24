@@ -3,11 +3,14 @@
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_core::user::User;
 use pqauth_passkeys::store::{
-    PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey, name_fits,
+    PasskeyCreated, PasskeySignUp, PasskeyStore, PasskeyUse, Revoked, RevokedPasskey,
+    StoredPasskey, name_fits,
 };
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 use sqlx::types::Uuid;
+use sqlx::{Postgres, Transaction};
 use time::OffsetDateTime;
 
 use pqauth_store_sql::rules::purpose_from_text;
@@ -17,6 +20,7 @@ use crate::convert::{count, digest, id, optional_time, optional_timestamp, time,
 use crate::error::store_error;
 use crate::sessions::{delete_user_sessions, lock_user_sessions};
 use crate::store::PgStore;
+use crate::users::insert_user;
 
 /// The columns of the find statement and of the list statement. Each row has one transport.
 struct Row {
@@ -82,6 +86,17 @@ impl PasskeyStore for PgStore {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         Box::pin(create(self, passkey, max, Some((challenge, now))))
+    }
+
+    fn sign_up_with_passkey<'a>(
+        &'a self,
+        user: &'a User,
+        passkey: &'a StoredPasskey,
+        link: ChallengeId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeySignUp, StoreError>> {
+        Box::pin(sign_up(self, user, passkey, (link, challenge), now))
     }
 
     fn find_passkey<'a>(
@@ -475,11 +490,7 @@ async fn create(
             return Ok(PasskeyCreated::ChallengeNotClaimed);
         }
     }
-    let free = sqlx::query_file_scalar!("sql/passkeys/credential_free.sql", passkey.credential_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|e| store_error(&e))?;
-    if free.is_none() {
+    if !credential_free(&mut transaction, passkey).await? {
         return Ok(PasskeyCreated::CredentialTaken);
     }
     let below = sqlx::query_file_scalar!(
@@ -493,6 +504,32 @@ async fn create(
     if below.is_none() {
         return Ok(PasskeyCreated::LimitReached);
     }
+    if !insert_passkey(&mut transaction, passkey).await? {
+        return Ok(PasskeyCreated::CredentialTaken);
+    }
+    transaction.commit().await.map_err(|e| store_error(&e))?;
+    Ok(PasskeyCreated::Created)
+}
+
+/// Gives `true` if no passkey has the credential identifier of `passkey`, in the transaction of
+/// the caller (PKY-4).
+async fn credential_free(
+    transaction: &mut Transaction<'_, Postgres>,
+    passkey: &StoredPasskey,
+) -> Result<bool, StoreError> {
+    let free = sqlx::query_file_scalar!("sql/passkeys/credential_free.sql", passkey.credential_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(free.is_some())
+}
+
+/// Writes the passkey `passkey` and its transports in the transaction of the caller (PKY-4).
+/// Gives `false`, and writes nothing, if the passkey row was not written.
+async fn insert_passkey(
+    transaction: &mut Transaction<'_, Postgres>,
+    passkey: &StoredPasskey,
+) -> Result<bool, StoreError> {
     // A value outside i16 is also outside the CHECK of the column (STO-13).
     let algorithm = i16::try_from(passkey.algorithm).map_err(|_| StoreError::Constraint)?;
     let result = sqlx::query_file!(
@@ -511,11 +548,11 @@ async fn create(
         time(passkey.created_at)?,
         optional_time(passkey.last_used_at)?,
     )
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(|e| store_error(&e))?;
     if result.rows_affected() != 1 {
-        return Ok(PasskeyCreated::CredentialTaken);
+        return Ok(false);
     }
     let transports: Vec<String> = passkey.transports.iter().cloned().collect();
     sqlx::query_file!(
@@ -523,9 +560,46 @@ async fn create(
         uuid(passkey.id)?,
         &transports,
     )
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(|e| store_error(&e))?;
+    Ok(true)
+}
+
+/// Claims the link and the challenge, and writes the user and the passkey in one batch
+/// (PKY-13, STO-3).
+///
+/// The batch locks the two challenge rows first, and then it writes the new rows. No other
+/// batch holds a row or a key that this batch writes and then waits for a challenge row of this
+/// batch. Thus the order makes no deadlock with the existing batches.
+async fn sign_up(
+    store: &PgStore,
+    user: &User,
+    passkey: &StoredPasskey,
+    (link, challenge): (ChallengeId, ChallengeId),
+    now: Timestamp,
+) -> Result<PasskeySignUp, StoreError> {
+    // An incorrect value comes before each other result (STO-13).
+    if !passkey.fits_the_columns() || passkey.user_id != user.id {
+        return Err(StoreError::Constraint);
+    }
+    // One batch: the claim of the link, the claim of the challenge, the principal and the user,
+    // the credential, the passkey, then its transports (PKY-13, STO-20). A result that writes
+    // nothing drops the transaction, and no row stays.
+    let mut transaction = store.pool.begin().await.map_err(|e| store_error(&e))?;
+    if !claim_challenge(&mut *transaction, link, now).await? {
+        return Ok(PasskeySignUp::LinkNotClaimed);
+    }
+    if !claim_challenge(&mut *transaction, challenge, now).await? {
+        return Ok(PasskeySignUp::ChallengeNotClaimed);
+    }
+    insert_user(&mut *transaction, user, now).await?;
+    if !credential_free(&mut transaction, passkey).await? {
+        return Ok(PasskeySignUp::CredentialTaken);
+    }
+    if !insert_passkey(&mut transaction, passkey).await? {
+        return Ok(PasskeySignUp::CredentialTaken);
+    }
     transaction.commit().await.map_err(|e| store_error(&e))?;
-    Ok(PasskeyCreated::Created)
+    Ok(PasskeySignUp::Created)
 }

@@ -3,9 +3,10 @@
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_core::user::User;
 use pqauth_passkeys::store::{
-    ML_DSA_ALGORITHMS, PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, RevokedPasskey,
-    StoredPasskey, name_fits, sign_count_accepted,
+    ML_DSA_ALGORITHMS, PasskeyCreated, PasskeySignUp, PasskeyStore, PasskeyUse, Revoked,
+    RevokedPasskey, StoredPasskey, name_fits, sign_count_accepted,
 };
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
@@ -90,6 +91,51 @@ impl PasskeyStore for MemoryStore {
             claimed.consumed_at = Some(now);
         }
         ready(created)
+    }
+
+    fn sign_up_with_passkey<'a>(
+        &'a self,
+        user: &'a User,
+        passkey: &'a StoredPasskey,
+        link: ChallengeId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeySignUp, StoreError>> {
+        let mut state = self.lock();
+        if !passkey.fits_the_columns() || passkey.user_id != user.id {
+            return ready(Err(StoreError::Constraint));
+        }
+        // The rules of `claim_challenge` (PKY-13).
+        let claimable = |id: &ChallengeId| {
+            let found = state.challenges.get(id);
+            found.is_some_and(|c| state.challenge_user_is_live(c) && open(c, now))
+        };
+        if !claimable(&link) {
+            return ready(Ok(PasskeySignUp::LinkNotClaimed));
+        }
+        if !claimable(&challenge) {
+            return ready(Ok(PasskeySignUp::ChallengeNotClaimed));
+        }
+        if state.user_is_duplicate(user) {
+            return ready(Err(StoreError::Constraint));
+        }
+        let mut rows = state.passkeys.values();
+        if rows.any(|row| row.credential_id == passkey.credential_id) {
+            return ready(Ok(PasskeySignUp::CredentialTaken));
+        }
+        if state.passkeys.contains_key(&passkey.id) {
+            return ready(Err(StoreError::Constraint));
+        }
+        state.insert_user_rows(user.clone());
+        state.user_created_at.insert(user.id, now);
+        state.user_updated_at.insert(user.id, now);
+        state.passkeys.insert(passkey.id, passkey.clone());
+        for id in [link, challenge] {
+            if let Some(claimed) = state.challenges.get_mut(&id) {
+                claimed.consumed_at = Some(now);
+            }
+        }
+        ready(Ok(PasskeySignUp::Created))
     }
 
     fn find_passkey<'a>(

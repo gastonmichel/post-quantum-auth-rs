@@ -35,14 +35,15 @@ pub use error::PasskeyError;
 pub use feature::{
     DeletePasskey, ListPasskeys, PasskeyFactorOptions, PasskeySignInOptions, PasskeySignInVerify,
     PasskeyStepUpOptions, PasskeysFeature, RegistrationOptions, RegistrationVerify, RenamePasskey,
-    SignUpOptions,
+    SignUpOptions, SignUpVerify,
 };
 pub use types::{
     AssertionCredential, AssertionResponse, AttestationResponse, AuthenticatorSelection,
     CreationOptions, CredentialDescriptor, CredentialParameters, CredentialProperties,
     ExtensionResults, Extensions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
     PasskeySignInOptionsInput, RegistrationCredential, RelyingPartyEntity, RenameInput,
-    RequestOptions, SignUpOptionsInput, UserEntity, VerifyInput,
+    RequestOptions, SignUpOptionsInput, SignUpStatus, SignUpVerifyInput, SignUpVerifyOutput,
+    UserEntity, VerifyInput,
 };
 
 /// The two ceremonies of WebAuthn.

@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{Committed, StoreError, TokenDigest};
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, StoredPasskey};
+use pqauth_core::user::User;
+use pqauth_passkeys::store::{
+    PasskeyCreated, PasskeySignUp, PasskeyStore, PasskeyUse, Revoked, StoredPasskey,
+};
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
@@ -95,6 +98,19 @@ impl PasskeyStore for HookedStore {
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         run(&self.hooks.before_write);
         self.inner.register_passkey(passkey, max, challenge, now)
+    }
+
+    fn sign_up_with_passkey<'a>(
+        &'a self,
+        user: &'a User,
+        passkey: &'a StoredPasskey,
+        link: ChallengeId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeySignUp, StoreError>> {
+        run(&self.hooks.before_write);
+        self.inner
+            .sign_up_with_passkey(user, passkey, link, challenge, now)
     }
 
     fn find_passkey<'a>(

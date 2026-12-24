@@ -5,10 +5,11 @@
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_core::user::User;
 #[doc(hidden)]
 pub use pqauth_passkeys::store as types;
 use pqauth_passkeys::store::{
-    PasskeyCreated, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey, name_fits,
+    PasskeyCreated, PasskeySignUp, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey, name_fits,
 };
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
@@ -20,6 +21,7 @@ use crate::convert::{
 };
 use crate::list::{List, ListStore, Query, Statement, changes_one, row, statement};
 use crate::sessions::{delete_user_sessions, deleted_ids};
+use crate::users::insert_user;
 
 row! {
     /// The columns of the find statement and of the list statement. Each row has one transport.
@@ -166,10 +168,7 @@ async fn create(
         );
     }
     list.must_exist(
-        statement!(
-            "sql/passkeys/credential_free.sql" => exists,
-            passkey.credential_id.as_slice()
-        ),
+        credential_free(passkey),
         Ok(PasskeyCreated::CredentialTaken),
     );
     list.must_exist(
@@ -180,6 +179,21 @@ async fn create(
         ),
         Ok(PasskeyCreated::LimitReached),
     );
+    insert_passkey(&mut list, passkey, Ok(PasskeyCreated::CredentialTaken));
+    list.run(store, |_| Ok(PasskeyCreated::Created)).await
+}
+
+/// The statement that finds no passkey with the credential identifier of `passkey` (PKY-4).
+fn credential_free(passkey: &StoredPasskey) -> Statement {
+    statement!(
+        "sql/passkeys/credential_free.sql" => exists,
+        passkey.credential_id.as_slice()
+    )
+}
+
+/// Adds the write of the passkey `passkey` and of its transports to `list` (PKY-4). If the
+/// passkey row is not written, the list gives `taken`.
+fn insert_passkey<T>(list: &mut List<T>, passkey: &StoredPasskey, taken: Result<T, StoreError>) {
     list.write_one(
         statement!(
             "sql/passkeys/passkey_create.sql",
@@ -197,7 +211,7 @@ async fn create(
             passkey.created_at.unix_micros(),
             optional_micros(passkey.last_used_at),
         ),
-        Ok(PasskeyCreated::CredentialTaken),
+        taken,
     );
     for transport in &passkey.transports {
         list.write(statement!(
@@ -206,7 +220,38 @@ async fn create(
             transport.as_str(),
         ));
     }
-    list.run(store, |_| Ok(PasskeyCreated::Created)).await
+}
+
+/// Claims the link and the challenge, and writes the user and the passkey in one list (PKY-13,
+/// STO-3).
+pub async fn sign_up_with_passkey(
+    store: &impl ListStore,
+    user: &User,
+    passkey: &StoredPasskey,
+    link: ChallengeId,
+    challenge: ChallengeId,
+    now: Timestamp,
+) -> Result<PasskeySignUp, StoreError> {
+    // An incorrect value comes before each other result (STO-13).
+    if !passkey.fits_the_columns() || passkey.user_id != user.id {
+        return Err(StoreError::Constraint);
+    }
+    // Claim the link, claim the challenge, write the principal and the user, examine the
+    // credential, write the passkey, then write the transports (PKY-13, STO-20). A user with the
+    // identifier or the address of an existing user stops the list with a constraint error.
+    let mut list = List::default();
+    list.write_one(
+        claim_challenge(link, now),
+        Ok(PasskeySignUp::LinkNotClaimed),
+    );
+    list.write_one(
+        claim_challenge(challenge, now),
+        Ok(PasskeySignUp::ChallengeNotClaimed),
+    );
+    insert_user(&mut list, user, now);
+    list.must_exist(credential_free(passkey), Ok(PasskeySignUp::CredentialTaken));
+    insert_passkey(&mut list, passkey, Ok(PasskeySignUp::CredentialTaken));
+    list.run(store, |_| Ok(PasskeySignUp::Created)).await
 }
 
 pub async fn find_passkey(
@@ -475,10 +520,10 @@ macro_rules! passkey_store {
             use $crate::passkeys as lists;
             use $crate::passkeys::reexport::{
                 BoxFuture, Challenge, ChallengeId, Committed, PasskeyId, StoreError, Timestamp,
-                TokenDigest, UserId,
+                TokenDigest, User, UserId,
             };
             use $crate::passkeys::types::{
-                PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, StoredPasskey,
+                PasskeyCreated, PasskeySignUp, PasskeyStore, PasskeyUse, Revoked, StoredPasskey,
             };
 
             impl PasskeyStore for $store {
@@ -498,6 +543,19 @@ macro_rules! passkey_store {
                     now: Timestamp,
                 ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
                     Box::pin(lists::register_passkey(self, passkey, max, challenge, now))
+                }
+
+                fn sign_up_with_passkey<'a>(
+                    &'a self,
+                    user: &'a User,
+                    passkey: &'a StoredPasskey,
+                    link: ChallengeId,
+                    challenge: ChallengeId,
+                    now: Timestamp,
+                ) -> BoxFuture<'a, Result<PasskeySignUp, StoreError>> {
+                    Box::pin(lists::sign_up_with_passkey(
+                        self, user, passkey, link, challenge, now,
+                    ))
                 }
 
                 fn find_passkey<'a>(
@@ -609,6 +667,7 @@ pub mod reexport {
     pub use pqauth_core::challenge::Challenge;
     pub use pqauth_core::ports::BoxFuture;
     pub use pqauth_core::store::{Committed, StoreError, TokenDigest};
+    pub use pqauth_core::user::User;
     pub use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 }
 

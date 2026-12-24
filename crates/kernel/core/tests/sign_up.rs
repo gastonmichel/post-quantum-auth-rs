@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use pqauth_core::contracts::KernelEvent;
 use pqauth_core::user::User;
-use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user, create_user_with};
+use pqauth_core::users::{
+    NewUser, SignUpMode, SignUpSource, create_user, create_user_with, create_user_with_id,
+};
 use pqauth_core::{AuthError, Caller, ErrorCode, FieldError};
 use pqauth_testkit::now_or_never;
 use pqauth_types::Email;
@@ -230,4 +232,42 @@ fn crd_1_create_user_accepts_a_user_with_no_address() {
         .unwrap()
         .unwrap();
     assert_eq!(user.email, None);
+}
+
+#[test]
+fn pky_13_create_user_with_id_gives_the_identifier_to_the_writer() {
+    let log = Arc::new(EventLog::default());
+    let world = World::with(|builder| builder.feature(Listening(log.clone())));
+    let id = pqauth_types::UserId::new(world.now(), [7; 10]).unwrap();
+    let store = world.auth.store();
+    let user = now_or_never(create_user_with_id(
+        &world.cx(Caller::default()),
+        id,
+        ada(),
+        SignUpSource::SignUp,
+        |user, at| async move { store.create_user(&user, at).await },
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(user.id, id);
+    assert_eq!(user.email_verified_at, Some(world.now()));
+    let stored = now_or_never(world.auth.store().find_user(id)).unwrap();
+    assert_eq!(stored, Ok(Some(user)));
+    assert_eq!(log.events(), [KernelEvent::UserCreated(id)]);
+}
+
+#[test]
+fn pky_13_create_user_with_id_obeys_the_mode_and_does_not_call_the_writer() {
+    let world = in_mode(SignUpMode::InvitationOnly);
+    let id = pqauth_types::UserId::new(world.now(), [7; 10]).unwrap();
+    let error = now_or_never(create_user_with_id(
+        &world.cx(Caller::default()),
+        id,
+        ada(),
+        SignUpSource::SignUp,
+        |_, _| async { panic!("the writer must not run") },
+    ))
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::SignUpNotPermitted);
 }

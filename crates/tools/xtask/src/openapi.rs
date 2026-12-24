@@ -110,7 +110,7 @@ mod tests {
     ///
     /// `oauth_client.callback` and `oauth_client.form_callback` also run hooks, but each
     /// answer of a callback is a redirect (OAC-1). Thus they are not in this list.
-    const HOOK_OPERATIONS: [&str; 10] = [
+    const HOOK_OPERATIONS: [&str; 11] = [
         "kernel.verify_challenge",
         "credentials.sign_in",
         "credentials.verify_email",
@@ -121,6 +121,7 @@ mod tests {
         "admin.delete_user",
         "admin.purge_user",
         "passkeys.sign_in_verify",
+        "passkeys.sign_up_verify",
     ];
 
     /// Gives the codes of the response with the status `status` of the operation `id` in
@@ -216,8 +217,10 @@ mod tests {
     #[test]
     fn api_10_pky_13_the_document_has_the_routes_of_the_sign_up_with_a_passkey() {
         let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
-        let operation = &document["paths"]["/v1/sign-up/passkey/options"]["post"];
-        assert!(operation.is_object(), "{operation}");
+        for path in ["/v1/sign-up/passkey/options", "/v1/sign-up/passkey/verify"] {
+            let operation = &document["paths"][path]["post"];
+            assert!(operation.is_object(), "{path}");
+        }
     }
 
     #[test]

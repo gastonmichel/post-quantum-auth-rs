@@ -24,7 +24,8 @@ use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
 use crate::support::{internal, notify_change, record_deleted, record_event};
 use crate::types::{
     CreationOptions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
-    PasskeySignInOptionsInput, RenameInput, RequestOptions, SignUpOptionsInput, VerifyInput,
+    PasskeySignInOptionsInput, RenameInput, RequestOptions, SignUpOptionsInput, SignUpVerifyInput,
+    SignUpVerifyOutput, VerifyInput,
 };
 
 /// The feature of the passkeys (PKY-9).
@@ -112,11 +113,16 @@ operation! {
     SignUpOptions = "passkeys.sign_up_options": SignUpOptionsInput => CreationOptions
 }
 
+operation! {
+    /// The operation of `POST /v1/sign-up/passkey/verify` (PKY-13).
+    SignUpVerify = "passkeys.sign_up_verify": SignUpVerifyInput => SignUpVerifyOutput
+}
+
 /// The count of the routes at the end of [`ROUTES`] that exist only with the setting
 /// `sign_up_with_passkey` (PKY-13).
-const SIGN_UP_ROUTES: usize = 1;
+const SIGN_UP_ROUTES: usize = 2;
 
-static ROUTES: [Route; 10] = [
+static ROUTES: [Route; 11] = [
     Route {
         method: Method::Post,
         path: "/v1/passkeys/registration/options",
@@ -309,6 +315,33 @@ static ROUTES: [Route; 10] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-up/passkey/verify",
+        operation: SignUpVerify::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<SignUpVerify>(
+                "Verifies the response of the browser, and creates the user with the passkey. Only the browser that signed up gets a session.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::SignUpNotPermitted,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::Unavailable,
+                    ErrorCode::RateLimited,
+                ],
+            )
+            .runs_hooks()
+        },
+    },
 ];
 
 impl Feature for PasskeysFeature {
@@ -398,6 +431,7 @@ impl PasskeysFeature {
             }
             PasskeyStepUpOptions::ID => encode(self.step_up_options(cx).await?),
             SignUpOptions::ID => reply(&self.sign_up_options(cx, decode(input)?).await?),
+            SignUpVerify::ID => encode(self.sign_up_verify(cx, decode(input)?).await?),
             ListPasskeys::ID => reply(&self.list(cx).await?),
             RenamePasskey::ID => {
                 let passkey = self.rename(cx, decode(input)?).await?;

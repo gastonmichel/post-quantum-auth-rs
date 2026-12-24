@@ -170,6 +170,44 @@ where
     W: FnOnce(User, Timestamp) -> F,
     F: Future<Output = Result<(), StoreError>>,
 {
+    create_user_as(cx, None, new, source, write).await
+}
+
+/// Creates a user with the identifier `id`, as [`create_user_with`] does (ARC-13, PKY-13).
+///
+/// Use this function when a flow must know the identifier before the user exists. For
+/// example, the user handle of a passkey contains it. The caller makes `id` from the clock
+/// port and the entropy port (STO-5).
+///
+/// # Errors
+///
+/// The errors of [`create_user_with`].
+pub async fn create_user_with_id<W, F>(
+    cx: &Cx<'_>,
+    id: UserId,
+    new: NewUser,
+    source: SignUpSource,
+    write: W,
+) -> Result<User, AuthError>
+where
+    W: FnOnce(User, Timestamp) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+{
+    create_user_as(cx, Some(id), new, source, write).await
+}
+
+/// The steps of [`create_user_with`]. With no `id`, the kernel makes a new identifier.
+async fn create_user_as<W, F>(
+    cx: &Cx<'_>,
+    id: Option<UserId>,
+    new: NewUser,
+    source: SignUpSource,
+    write: W,
+) -> Result<User, AuthError>
+where
+    W: FnOnce(User, Timestamp) -> F,
+    F: Future<Output = Result<(), StoreError>>,
+{
     let auth = cx.auth();
     if !auth.sign_up_mode().permits(source) {
         return Err(AuthError::new(ErrorCode::SignUpNotPermitted));
@@ -184,7 +222,10 @@ where
     let changes = user_creating(cx, &view).await?;
     let now = now(auth)?;
     let user = User {
-        id: new_id(auth, now, UserId::new)?,
+        id: match id {
+            Some(id) => id,
+            None => new_id(auth, now, UserId::new)?,
+        },
         email: view.email,
         email_verified_at: view.email_verified.then_some(now),
         name: changes.name.or(view.name),

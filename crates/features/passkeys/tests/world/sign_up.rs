@@ -5,15 +5,18 @@ use core::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use pqauth_codec::origin::TrustedOrigins;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::user::User;
+use pqauth_credentials::store::PendingSignUp;
 use pqauth_credentials::store::{CredentialStore as _, StoredPassword};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::Argon2Params;
+use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, ClientAddressSource};
 use pqauth_passkeys::{PasskeysConfig, PasskeysFeature};
-use pqauth_testkit::{FakeEntropy, MemoryEventSink, TestPorts, now_or_never};
-use pqauth_types::{Email, Secret, UserId};
+use pqauth_testkit::{FakeEntropy, MemoryEventSink, MemoryStore, TestPorts, now_or_never};
+use pqauth_types::{ChallengeId, Email, Secret, UserId};
 use serde_json::{Value, json};
 
 use super::hooks::{HookedStore, Hooks};
@@ -51,15 +54,15 @@ impl Link {
 impl World {
     /// Makes a world with the credentials feature and the setting `sign_up_with_passkey` on.
     pub fn sign_up() -> Self {
-        Self::sign_up_with(|_| {}, |_| {}, |builder| builder)
+        Self::sign_up_with(|_| {}, |_| {}, |builder, _| builder)
     }
 
     /// Makes a world of a sign-up with a change of the configuration of the passkeys, of the
-    /// credentials and of the builder.
+    /// credentials and of the builder. `configure` also gets the store.
     pub fn sign_up_with(
         passkeys: impl FnOnce(&mut PasskeysConfig),
         credentials: impl FnOnce(&mut CredentialsConfig),
-        configure: impl FnOnce(Builder) -> Builder,
+        configure: impl FnOnce(Builder, &MemoryStore) -> Builder,
     ) -> Self {
         let ports = TestPorts::new();
         let mut config = PasskeysConfig::new("Example");
@@ -83,7 +86,7 @@ impl World {
         let builder = builder
             .feature(feature)
             .feature(Credentials::new(settings, ports.store.clone()));
-        let auth = configure(builder).build().unwrap();
+        let auth = configure(builder, &ports.store).build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
             .bearer_transport(TrustedOrigins::default())
@@ -151,6 +154,47 @@ impl World {
             .unwrap()
             .unwrap();
         id
+    }
+
+    /// Writes the link `n` of a sign-up of `email` in the store, with no request, and gives it
+    /// (CRD-4). Thus a test can have a link in the closed mode.
+    pub fn stored_link(&self, n: u8, email: &str) -> Link {
+        let entropy = FakeEntropy::with_seed(0x11_00 + u64::from(n));
+        let link = token::generate(TokenKind::OneTime, &entropy).unwrap();
+        let binding = token::generate(TokenKind::OneTime, &entropy).unwrap();
+        let now = self.now();
+        let challenge = Challenge {
+            id: ChallengeId::new(now, [n; 10]).unwrap(),
+            purpose: ChallengePurpose::EmailVerification,
+            user_id: None,
+            secret_digest: Some(token::digest(&link)),
+            attempts: 0,
+            max_attempts: 5,
+            created_at: now,
+            expires_at: pqauth_types::Timestamp::from_unix_micros(
+                now.unix_micros() + 3_600_000_000,
+            )
+            .unwrap(),
+            consumed_at: None,
+            denied_after_sign_in: None,
+        };
+        let pending = PendingSignUp {
+            email: Email::new(email),
+            name: None,
+            invitation_digest: None,
+            binding_digest: token::digest(&binding),
+        };
+        now_or_never(
+            self.ports
+                .store
+                .replace_pending_sign_up(&challenge, &pending),
+        )
+        .unwrap()
+        .unwrap();
+        Link {
+            binding: Some(binding.expose_secret().to_owned()),
+            token: link.expose_secret().to_owned(),
+        }
     }
 
     /// Gives the token of the last `VerifyEmail` message.
