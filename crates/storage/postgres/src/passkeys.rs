@@ -368,6 +368,37 @@ impl PasskeyStore for PgStore {
         })
     }
 
+    fn delete_passkey_if_any_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch: the lock of the user, then the conditional delete (PKY-14, STO-3).
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            let locked = sqlx::query_file_scalar!(
+                "sql/passkeys/passkey_delete_any_user_lock.sql",
+                uuid(user)?
+            )
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if locked.is_none() {
+                return Ok(false);
+            }
+            let result = sqlx::query_file!(
+                "sql/passkeys/passkey_delete_if_any_other.sql",
+                uuid(id)?,
+                uuid(user)?
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
     fn revoke_passkeys_added_since(
         &self,
         user: UserId,

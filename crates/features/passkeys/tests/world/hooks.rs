@@ -220,6 +220,14 @@ impl PasskeyStore for HookedStore {
         self.inner.delete_passkey_if_other(user, id)
     }
 
+    fn delete_passkey_if_any_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        self.inner.delete_passkey_if_any_other(user, id)
+    }
+
     fn revoke_passkeys_added_since(
         &self,
         user: UserId,

@@ -361,3 +361,84 @@ fn pky_14_the_counter_of_a_classical_passkey_follows_pky_4() {
     assert_eq!(answer.code(), INVALID_CREDENTIALS);
     assert_eq!(world.stored(ada.user)[0].sign_count, 6);
 }
+
+// The deletion.
+
+/// Gives the identifiers of the stored passkeys of `user`, in the sequence of the store.
+fn ids(world: &World, user: UserId) -> Vec<(i32, String)> {
+    let rows = world.stored(user);
+    rows.iter()
+        .map(|row| (row.algorithm, row.id.to_string()))
+        .collect()
+}
+
+#[test]
+fn pky_14_without_the_rule_the_user_can_always_delete_a_classical_passkey() {
+    let (world, _) = classical_world();
+    world
+        .other_method
+        .store(false, core::sync::atomic::Ordering::SeqCst);
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::new(1));
+    ada.register(&world, &Authenticator::es256(2));
+    // The classical passkey is not a sign-in method. Thus the ML-DSA passkey stays.
+    let (_, classical) = ids(&world, ada.user)
+        .into_iter()
+        .find(|(alg, _)| *alg == -7)
+        .unwrap();
+    // The registrations used the limit of the send class (ARC-7).
+    world.advance(61);
+    assert_eq!(ada.delete(&world, &classical).status, 204);
+    let (_, ml_dsa) = ids(&world, ada.user).pop().unwrap();
+    assert_eq!(
+        ada.delete(&world, &ml_dsa).code(),
+        (409, "last_sign_in_method")
+    );
+}
+
+#[test]
+fn pky_14_tfa_8_with_the_rule_and_the_choice_the_last_classical_passkey_stays() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::ed25519(1));
+    world
+        .factor
+        .rule
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    let (_, id) = ids(&world, ada.user).pop().unwrap();
+    assert_eq!(ada.delete(&world, &id).code(), (409, "conflict"));
+    assert_eq!(world.stored(ada.user).len(), 1);
+    world
+        .factor
+        .choice_off
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    assert_eq!(ada.delete(&world, &id).status, 204);
+}
+
+#[test]
+fn pky_14_tfa_8_with_the_rule_and_the_choice_a_passkey_of_each_algorithm_keeps_the_factor() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::new(1));
+    ada.register(&world, &Authenticator::es256(2));
+    ada.register(&world, &Authenticator::ed25519(3));
+    world
+        .factor
+        .rule
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    // The registrations used the limit of the send class (ARC-7).
+    world.advance(61);
+    let rows = ids(&world, ada.user);
+    let of = |wanted: i32| {
+        rows.iter()
+            .find(|(alg, _)| *alg == wanted)
+            .unwrap()
+            .1
+            .clone()
+    };
+    // The user has a password. Thus the ML-DSA passkey can go, and a classical one stays.
+    assert_eq!(ada.delete(&world, &of(-49)).status, 204);
+    assert_eq!(ada.delete(&world, &of(-7)).status, 204);
+    assert_eq!(ada.delete(&world, &of(-8)).code(), (409, "conflict"));
+    assert_eq!(world.stored(ada.user).len(), 1);
+}

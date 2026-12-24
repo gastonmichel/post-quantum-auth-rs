@@ -54,6 +54,8 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest",
     "pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey",
     "pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one",
+    "pky_14_delete_passkey_if_any_other_keeps_the_last_passkey",
+    "pky_14_concurrent_deletions_of_the_last_two_passkeys_keep_one",
     "pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges",
     "sto_19_revoke_changes_nothing_for_a_deleted_user",
     "pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag",
@@ -1172,6 +1174,89 @@ pub async fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_on
     let results = join_all(vec![
         store.delete_passkey_if_other(ada.id, first.id),
         store.delete_passkey_if_other(ada.id, second.id),
+    ])
+    .await;
+    let deleted = results.iter().filter(|result| **result == Ok(true)).count();
+    assert_eq!(deleted, 1, "{results:?}");
+    assert_eq!(store.list_passkeys(ada.id).await.unwrap().len(), 1);
+}
+
+/// PKY-14: the delete keeps the last passkey of the user, of any algorithm. A passkey of a
+/// different user and of a deleted user stays.
+pub async fn pky_14_delete_passkey_if_any_other_keeps_the_last_passkey<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let bob = given_user(store, 2).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    given_passkey(store, &passkey(3, bob.id)).await;
+    assert_eq!(
+        store.delete_passkey_if_any_other(ada.id, first.id).await,
+        Ok(false)
+    );
+    let classical = StoredPasskey {
+        algorithm: -8,
+        public_key: vec![2; 44],
+        ..passkey(2, ada.id)
+    };
+    given_passkey(store, &classical).await;
+    assert_eq!(
+        store.delete_passkey_if_any_other(bob.id, first.id).await,
+        Ok(false)
+    );
+    // The classical passkey is a different passkey.
+    assert_eq!(
+        store.delete_passkey_if_any_other(ada.id, first.id).await,
+        Ok(true)
+    );
+    assert_eq!(store.find_passkey(&first.credential_id).await, Ok(None));
+    assert_eq!(
+        store
+            .delete_passkey_if_any_other(ada.id, classical.id)
+            .await,
+        Ok(false)
+    );
+    let left: Vec<PasskeyId> = store
+        .list_passkeys(ada.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(left, [classical.id]);
+    // The identifier, the credential and the transport rows of the deleted passkey are free.
+    given_passkey(store, &first).await;
+
+    case.mark_user_deleted(ada.id, at(9)).await;
+    assert_eq!(
+        store.delete_passkey_if_any_other(ada.id, first.id).await,
+        Ok(false)
+    );
+}
+
+/// PKY-14, STO-3: two deletions of the last two passkeys of a user at the same time delete one
+/// passkey. The other passkey stays as the second factor.
+pub async fn pky_14_concurrent_deletions_of_the_last_two_passkeys_keep_one<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = passkey(1, ada.id);
+    let second = StoredPasskey {
+        algorithm: -7,
+        public_key: vec![2; 77],
+        ..passkey(2, ada.id)
+    };
+    given_passkey(store, &first).await;
+    given_passkey(store, &second).await;
+    let results = join_all(vec![
+        store.delete_passkey_if_any_other(ada.id, first.id),
+        store.delete_passkey_if_any_other(ada.id, second.id),
     ])
     .await;
     let deleted = results.iter().filter(|result| **result == Ok(true)).count();

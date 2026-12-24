@@ -301,6 +301,25 @@ impl PasskeyStore for MemoryStore {
         ready(Ok(found && other))
     }
 
+    fn delete_passkey_if_any_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let found = state
+            .live_passkey(id)
+            .is_some_and(|row| row.user_id == user);
+        let other = state
+            .passkeys
+            .values()
+            .any(|row| row.user_id == user && row.id != id);
+        if found && other {
+            state.passkeys.remove(&id);
+        }
+        ready(Ok(found && other))
+    }
+
     fn revoke_passkeys_added_since(
         &self,
         user: UserId,
