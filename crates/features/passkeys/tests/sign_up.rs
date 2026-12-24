@@ -943,3 +943,66 @@ fn pky_13_org_3_the_sign_in_gate_sees_the_membership_of_the_invitation() {
     assert_eq!(*gate.seen.lock().unwrap(), [vec!["member".to_owned()]]);
     assert_eq!(invited.roles(user), ["member"]);
 }
+
+/// A step that a test runs one time.
+type Step = Box<dyn FnOnce() + Send>;
+
+/// A fake breach checker that runs a step one time and finds no password (CRD-7). The password
+/// path calls it after it read the open link and before it claims the link.
+#[derive(Clone, Default)]
+struct StepInBreachCheck(Arc<Mutex<Option<Step>>>);
+
+impl pqauth_core::breach::BreachChecker for StepInBreachCheck {
+    fn is_breached<'a>(
+        &'a self,
+        _password: &'a pqauth_types::Secret<String>,
+    ) -> BoxFuture<'a, Result<bool, pqauth_core::breach::BreachCheckError>> {
+        let step = self.0.lock().unwrap().take();
+        if let Some(step) = step {
+            step();
+        }
+        Box::pin(async { Ok(false) })
+    }
+}
+
+#[test]
+fn pky_13_a_passkey_that_uses_the_link_read_by_a_password_request_gives_one_user() {
+    let checker = StepInBreachCheck::default();
+    let world = Arc::new(World::sign_up_with(
+        |_| {},
+        |_| {},
+        |builder, _| builder.breach_checker(checker.clone()),
+    ));
+    let link = world.start_sign_up(ADA, None);
+    let options = options(&world, &link);
+    let result = Arc::new(Mutex::new(None));
+    let step = {
+        let (world, link, result) = (Arc::clone(&world), link.clone(), Arc::clone(&result));
+        let credential = Authenticator::new(1).create(&options);
+        move || {
+            let reply = world.sign_up_verify(&link, &credential, None);
+            *result.lock().unwrap() = Some(reply.answer.status);
+        }
+    };
+    // The passkey request runs after the password request read the open link.
+    *checker.0.lock().unwrap() = Some(Box::new(step));
+    let body = json!({"token": link.token, "password": GOOD});
+    let by_password = world.link_request(&link, "/v1/email/verify", &body);
+    assert_eq!(*result.lock().unwrap(), Some(200));
+    assert_eq!(
+        by_password.answer.code(),
+        (410, "challenge_consumed"),
+        "{:?}",
+        by_password.answer.body
+    );
+    assert!(by_password.cookie(SESSION).is_none());
+    // The passkey made the only user. The user has a passkey and no password.
+    let user = new_user(&options);
+    assert!(find_user(&world, user).is_some());
+    assert_eq!(world.stored(user).len(), 1);
+    let password = now_or_never(world.ports.store.find_password(user)).unwrap();
+    assert_eq!(password, Ok(None));
+    let body = json!({"email": ADA, "password": GOOD});
+    let signed_in = world.anonymous("/v1/sign-in/password", &body, None);
+    assert_ne!(signed_in.answer.status, 200, "{:?}", signed_in.answer.body);
+}
