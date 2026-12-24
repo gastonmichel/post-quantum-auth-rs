@@ -108,6 +108,88 @@ impl fmt::Display for KvError {
 
 impl std::error::Error for KvError {}
 
+pub use pqauth_crypto::Invalid;
+
+use crate::session::Strength;
+
+/// A signature algorithm of a third party (CRY-10).
+///
+/// This enum has only the algorithms of the classical passkeys (PKY-14). A later interop crate
+/// adds its algorithms. Thus a `match` must have a wildcard arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ForeignAlg {
+    /// ECDSA with P-256 and SHA-256 (COSE -7). The signature is in the DER form of WebAuthn
+    /// (an ASN.1 sequence of the two integers r and s).
+    Es256,
+    /// `EdDSA` with Ed25519 (COSE -8, RFC 8032). The signature has 64 bytes.
+    EdDsa,
+}
+
+impl ForeignAlg {
+    /// The strength class of a correct signature (CRY-10, SES-4). pqauth records it in the
+    /// methods of the session.
+    #[must_use]
+    pub const fn strength(self) -> Strength {
+        match self {
+            Self::Es256 | Self::EdDsa => Strength::Classical,
+        }
+    }
+}
+
+/// A public key of a third party (CRY-10). The variants hold the bytes of the key. The verifier
+/// examines that the key is correct for its curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ForeignKey<'a> {
+    /// A point of P-256: the two coordinates x and y, each one big-endian (SEC 1).
+    P256 {
+        /// The coordinate x.
+        x: &'a [u8; 32],
+        /// The coordinate y.
+        y: &'a [u8; 32],
+    },
+    /// An Ed25519 public key: the encoded point of RFC 8032, section 5.1.5.
+    Ed25519(&'a [u8; 32]),
+}
+
+/// The port that verifies a signature of a third party (CRY-10).
+///
+/// An interop crate implements it for its classical algorithms. Such a verifier only verifies:
+/// it never signs (POL-5). The facade gives it only when its cargo feature is on.
+pub trait ForeignVerifier: MaybeSend + MaybeSync {
+    /// Gives `true` if this verifier verifies `alg`.
+    fn supports(&self, alg: ForeignAlg) -> bool;
+
+    /// Examines that `key` is a correct key for `alg`, for example a point on the curve (PKY-14).
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] for a key that is not correct, or for an algorithm that the verifier does not
+    /// support.
+    fn check_key(&self, alg: ForeignAlg, key: &ForeignKey<'_>) -> Result<(), Invalid>;
+
+    /// Verifies the signature `sig` of `msg` with `key`.
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] for a wrong signature, a key that is not correct, or an algorithm that the
+    /// verifier does not support. The error gives no reason.
+    fn verify(
+        &self,
+        alg: ForeignAlg,
+        key: &ForeignKey<'_>,
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Result<(), Invalid>;
+}
+
+impl fmt::Debug for dyn ForeignVerifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ForeignVerifier")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
