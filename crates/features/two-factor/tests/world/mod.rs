@@ -3,6 +3,7 @@
 #![allow(dead_code, unreachable_pub)]
 
 pub mod double;
+pub mod passkey;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};

@@ -1,0 +1,364 @@
+//! The passkey as a second factor (PKY-12): the choice of the user, the gate, the answer, the
+//! notices and the rule of TFA-8.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use pqauth_core::contracts::{Authenticated, FactorKind, has_second_factor};
+use pqauth_core::mail::{OutboundEmail, SecondFactorChange};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sign_in::{SignInOutcome, complete_sign_in};
+use pqauth_core::{Caller, Cx};
+use pqauth_testkit::{TestPorts, now_or_never};
+use pqauth_two_factor::TwoFactorConfig;
+use pqauth_two_factor::store::TwoFactorStore as _;
+use pqauth_types::UserId;
+use world::passkey::FakePasskeys;
+use world::{Browser, World, json, problem, text, without_limits};
+
+/// A world with the fake passkeys feature, and the setting `required_for_all` if `required`.
+fn world_with(required: bool) -> (World, FakePasskeys) {
+    let passkeys = FakePasskeys::default();
+    let feature = passkeys.clone();
+    let mut config = TwoFactorConfig::default();
+    config.required_for_all = required;
+    let world = World::configured(
+        TestPorts::new(),
+        config,
+        |ports| ports.store.clone(),
+        move |builder| without_limits(builder).feature(feature),
+    );
+    (world, passkeys)
+}
+
+fn world() -> (World, FakePasskeys) {
+    world_with(false)
+}
+
+/// Turns on the choice for `user` with a fresh session, and gives the response body.
+fn enable(world: &World, user: UserId) -> serde_json::Value {
+    let mut browser = world.session_browser(user, 90);
+    let response = browser.post(world, "/v1/two-factor/passkey", "{}");
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    json(&response)
+}
+
+fn choice(world: &World, user: UserId) -> bool {
+    now_or_never(world.ports.store.has_passkey_factor(user))
+        .unwrap()
+        .unwrap()
+}
+
+fn changes(world: &World) -> Vec<SecondFactorChange> {
+    let change = |message| match message {
+        OutboundEmail::SecondFactorChanged(message) => Some(message.change),
+        _ => None,
+    };
+    world.messages().into_iter().filter_map(change).collect()
+}
+
+/// Signs `user` in with `method` as the first factor, and gives the outcome. An email link
+/// needs no confirmation of the browser (SES-10).
+fn first_factor(world: &World, user: UserId, method: AuthMethod) -> SignInOutcome {
+    let cx = Cx::new(&world.auth, Caller::default());
+    let strength = if method == AuthMethod::Passkey {
+        Strength::PostQuantum
+    } else {
+        Strength::Symmetric
+    };
+    let attempt = Authenticated::new(user).method(method, strength);
+    now_or_never(complete_sign_in(&cx, attempt))
+        .unwrap()
+        .unwrap()
+}
+
+fn methods(outcome: SignInOutcome) -> Vec<FactorKind> {
+    match outcome {
+        SignInOutcome::ChallengeRequired { methods, .. } => methods,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn pky_12_a_user_with_no_passkey_cannot_turn_on_the_choice() {
+    let (world, _) = world();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    let response = browser.post(&world, "/v1/two-factor/passkey", "{}");
+    assert_eq!(problem(&response), (409, String::from("conflict")));
+    assert!(!choice(&world, user));
+}
+
+#[test]
+fn pky_12_the_choice_needs_a_fresh_session() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    let mut browser = world.session_browser(user, 1);
+    world.advance(core::time::Duration::from_hours(1));
+    for response in [
+        browser.post(&world, "/v1/two-factor/passkey", "{}"),
+        browser.delete(&world, "/v1/two-factor/passkey"),
+    ] {
+        assert_eq!(
+            problem(&response),
+            (403, String::from("reauthentication_required"))
+        );
+    }
+    let response = Browser::default().post(&world, "/v1/two-factor/passkey", "{}");
+    assert_eq!(problem(&response), (401, String::from("unauthenticated")));
+    assert!(!choice(&world, user));
+}
+
+#[test]
+fn pky_12_turning_on_the_choice_gives_ten_recovery_codes_one_time() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    let body = enable(&world, user);
+    assert_eq!(body["recovery_codes"].as_array().unwrap().len(), 10);
+    assert!(choice(&world, user));
+    let mut browser = world.session_browser(user, 2);
+    let response = browser.post(&world, "/v1/two-factor/passkey", "{}");
+    assert_eq!(problem(&response), (409, String::from("already_exists")));
+    let status = json(&browser.get(&world, "/v1/two-factor"));
+    assert_eq!(status["passkey"], true);
+    assert_eq!(status["totp"], serde_json::Value::Null);
+    assert_eq!(status["recovery_codes"], 10);
+    assert_eq!(changes(&world), [SecondFactorChange::Added]);
+}
+
+#[test]
+fn pky_12_with_totp_the_codes_stay_and_the_list_is_empty() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    let (_, codes) = world.enrolled(user);
+    let body = enable(&world, user);
+    assert_eq!(body["recovery_codes"], serde_json::json!([]));
+    // An old code still operates.
+    let (id, mut browser) = world.pending(user);
+    let answer = serde_json::json!({"method": "recovery_code", "code": codes[0]});
+    let response = world.verify(&mut browser, id, &answer);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn pky_12_the_status_shows_no_choice_by_default() {
+    let (world, _) = world();
+    let user = world.user(1);
+    let mut browser = world.session_browser(user, 1);
+    assert_eq!(
+        json(&browser.get(&world, "/v1/two-factor"))["passkey"],
+        false
+    );
+}
+
+#[test]
+fn pky_12_the_gate_offers_the_passkey_and_a_recovery_code() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Passkey, FactorKind::RecoveryCode]);
+    world.enrolled(user);
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(
+        offered,
+        [
+            FactorKind::Totp,
+            FactorKind::Passkey,
+            FactorKind::RecoveryCode
+        ]
+    );
+}
+
+#[test]
+fn pky_12_a_passkey_answer_completes_the_sign_in_with_assurance_2() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let (id, mut browser) = world.pending(user);
+    let answer = serde_json::json!({"method": "passkey", "credential": "present"});
+    let response = world.verify(&mut browser, id, &answer);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    let session = json(&browser.get(&world, "/v1/session"));
+    assert_eq!(session["session"]["assurance"], 2);
+}
+
+#[test]
+fn pky_12_the_passkey_of_a_different_user_is_a_wrong_answer() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    let other = world.user(2);
+    passkeys.add(user);
+    enable(&world, user);
+    passkeys.remove(user);
+    passkeys.add(other);
+    // The fake gives the method only to a user with a passkey. Thus the user has no factor.
+    assert!(matches!(
+        first_factor(&world, user, AuthMethod::EmailLink),
+        SignInOutcome::Complete(_)
+    ));
+    passkeys.add(user);
+    let (id, mut browser) = world.pending(user);
+    passkeys.remove(user);
+    let answer = serde_json::json!({"method": "passkey", "credential": "present"});
+    let response = world.verify(&mut browser, id, &answer);
+    assert_eq!(
+        problem(&response),
+        (401, String::from("invalid_credentials"))
+    );
+}
+
+#[test]
+fn pky_12_the_choice_has_an_effect_only_while_the_user_has_a_passkey() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    passkeys.remove(user);
+    let cx = Cx::new(&world.auth, Caller::default());
+    assert!(!now_or_never(has_second_factor(&cx, user)).unwrap().unwrap());
+    assert!(matches!(
+        first_factor(&world, user, AuthMethod::EmailLink),
+        SignInOutcome::Complete(_)
+    ));
+    // The choice stays. A new passkey is a second factor immediately.
+    assert!(choice(&world, user));
+    passkeys.add(user);
+    assert!(now_or_never(has_second_factor(&cx, user)).unwrap().unwrap());
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Passkey, FactorKind::RecoveryCode]);
+}
+
+#[test]
+fn pky_12_after_a_passkey_sign_in_the_same_passkey_is_not_a_second_factor() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    assert!(matches!(
+        first_factor(&world, user, AuthMethod::Passkey),
+        SignInOutcome::Complete(_)
+    ));
+    world.enrolled(user);
+    let offered = methods(first_factor(&world, user, AuthMethod::Passkey));
+    assert_eq!(offered, [FactorKind::Totp, FactorKind::RecoveryCode]);
+}
+
+#[test]
+fn pky_12_turning_off_the_choice_deletes_the_last_codes_and_keeps_the_passkeys() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let mut browser = world.session_browser(user, 2);
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    assert_eq!(response.status(), 204, "{}", text(&response));
+    assert!(!choice(&world, user));
+    let status = json(&browser.get(&world, "/v1/two-factor"));
+    assert_eq!(status["passkey"], false);
+    assert_eq!(status["recovery_codes"], 0);
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    assert_eq!(problem(&response), (404, String::from("not_found")));
+    assert_eq!(
+        changes(&world),
+        [SecondFactorChange::Added, SecondFactorChange::Removed]
+    );
+    // The passkey stays a sign-in method: the fake still has it.
+    assert!(matches!(
+        first_factor(&world, user, AuthMethod::EmailLink),
+        SignInOutcome::Complete(_)
+    ));
+}
+
+#[test]
+fn pky_12_tfa_8_the_user_cannot_remove_the_choice_when_it_is_the_last_factor() {
+    let (world, passkeys) = world_with(true);
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let mut browser = world.session_browser(user, 2);
+    let response = browser.delete(&world, "/v1/two-factor/passkey");
+    assert_eq!(problem(&response), (409, String::from("conflict")));
+    assert!(choice(&world, user));
+}
+
+#[test]
+fn pky_12_tfa_8_with_two_factors_the_user_can_remove_one() {
+    for remove in ["/v1/two-factor/totp", "/v1/two-factor/passkey"] {
+        let (world, passkeys) = world_with(true);
+        let user = world.user(1);
+        passkeys.add(user);
+        enable(&world, user);
+        // The choice satisfies the rule. Thus the enrollment of TOTP is through the session.
+        world.enrolled(user);
+        let mut browser = world.session_browser(user, 2);
+        let response = browser.delete(&world, remove);
+        assert_eq!(response.status(), 204, "{remove}: {}", text(&response));
+        // The other factor is now the last factor.
+        let other = if remove.ends_with("totp") {
+            "/v1/two-factor/passkey"
+        } else {
+            "/v1/two-factor/totp"
+        };
+        let response = browser.delete(&world, other);
+        assert_eq!(
+            problem(&response),
+            (409, String::from("conflict")),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn pky_12_tfa_8_the_choice_without_a_passkey_is_not_a_different_factor() {
+    let (world, passkeys) = world_with(true);
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    world.enrolled(user);
+    passkeys.remove(user);
+    let mut browser = world.session_browser(user, 2);
+    let response = browser.delete(&world, "/v1/two-factor/totp");
+    assert_eq!(problem(&response), (409, String::from("conflict")));
+}
+
+#[test]
+fn pky_12_tfa_8_a_passkey_sign_in_without_user_verification_under_the_rule_asks_for_totp() {
+    let (world, passkeys) = world_with(true);
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let offered = methods(first_factor(&world, user, AuthMethod::Passkey));
+    assert_eq!(offered, [FactorKind::TotpEnrollment]);
+}
+
+#[test]
+fn pky_12_ses_5_totp_is_not_a_step_up_method_of_a_user_with_only_the_choice() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let cx = Cx::new(&world.auth, Caller::default());
+    let listed = now_or_never(pqauth_core::step_up::step_up_methods(
+        &cx,
+        user,
+        pqauth_core::route::Requirement::FreshSecondFactor,
+    ))
+    .unwrap()
+    .unwrap();
+    assert!(
+        !listed.contains(&pqauth_core::contracts::StepUpMethod::Totp),
+        "{listed:?}"
+    );
+    assert!(listed.contains(&pqauth_core::contracts::StepUpMethod::RecoveryCode));
+}

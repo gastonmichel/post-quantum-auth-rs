@@ -43,14 +43,15 @@ fn api_10_each_route_of_the_two_factor_feature_has_its_operation_and_its_errors(
         .routes()
         .filter(|route| route.path.starts_with("/v1/two-factor"))
         .collect();
-    assert_eq!(routes.len(), 6);
+    // PKY-12 added `POST` and `DELETE /v1/two-factor/passkey`.
+    assert_eq!(routes.len(), 8);
     let mut operations: Vec<&str> = routes
         .iter()
         .map(|route| route.operation.as_str())
         .collect();
     operations.sort_unstable();
     operations.dedup();
-    assert_eq!(operations.len(), 6);
+    assert_eq!(operations.len(), 8);
     for route in routes {
         let errors = (route.describe)().errors;
         assert!(

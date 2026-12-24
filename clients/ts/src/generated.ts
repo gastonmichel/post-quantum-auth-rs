@@ -822,6 +822,7 @@ export type TotpEnrollment = {
 };
 
 export type TwoFactorStatus = {
+  passkey: boolean;
   recovery_codes: number;
   totp?: string | null;
   trusted_devices: Array<DeviceSummary>;
@@ -3442,6 +3443,38 @@ const twoFactorDeleteTotp: Operation<TwoFactorDeleteTotpCode> = {
   changesSession: false,
 };
 
+export type TwoFactorDisablePasskeyOutput = undefined;
+
+export type TwoFactorDisablePasskeyCode = "conflict" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const twoFactorDisablePasskey: Operation<TwoFactorDisablePasskeyCode> = {
+  id: "two_factor.disable_passkey",
+  method: "DELETE",
+  path: "/v1/two-factor/passkey",
+  query: [],
+  body: null,
+  answer: "none",
+  codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type TwoFactorEnablePasskeyOutput = RecoveryCodes;
+
+export type TwoFactorEnablePasskeyCode = "already_exists" | "conflict" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const twoFactorEnablePasskey: Operation<TwoFactorEnablePasskeyCode> = {
+  id: "two_factor.enable_passkey",
+  method: "POST",
+  path: "/v1/two-factor/passkey",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["already_exists", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
 export type TwoFactorEnrollTotpOutput = TotpEnrollment;
 
 export type TwoFactorEnrollTotpCode = "already_exists" | "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
@@ -4278,6 +4311,18 @@ export interface Operations {
      */
     deleteTotp(options?: CallOptions): Promise<Result<TwoFactorDeleteTotpOutput, TwoFactorDeleteTotpCode>>;
     /**
+     * Turns off the passkey as a second factor. The passkeys stay as sign-in methods.
+     *
+     * `DELETE /v1/two-factor/passkey`
+     */
+    disablePasskey(options?: CallOptions): Promise<Result<TwoFactorDisablePasskeyOutput, TwoFactorDisablePasskeyCode>>;
+    /**
+     * Turns on the passkey as a second factor, and gives the recovery codes one time. The list is empty if the user has TOTP.
+     *
+     * `POST /v1/two-factor/passkey`
+     */
+    enablePasskey(options?: CallOptions): Promise<Result<TwoFactorEnablePasskeyOutput, TwoFactorEnablePasskeyCode>>;
+    /**
      * Starts a TOTP enrollment and gives the otpauth URI. The factor stays pending until a valid code confirms it.
      *
      * `POST /v1/two-factor/totp/enroll`
@@ -4452,6 +4497,8 @@ export function operations(send: Send): Operations {
       confirmEnrollment: (input, options) => send<TwoFactorConfirmEnrollmentOutput, TwoFactorConfirmEnrollmentCode>(twoFactorConfirmEnrollment, input, options),
       confirmTotp: (input, options) => send<TwoFactorConfirmTotpOutput, TwoFactorConfirmTotpCode>(twoFactorConfirmTotp, input, options),
       deleteTotp: (options) => send<TwoFactorDeleteTotpOutput, TwoFactorDeleteTotpCode>(twoFactorDeleteTotp, undefined, options),
+      disablePasskey: (options) => send<TwoFactorDisablePasskeyOutput, TwoFactorDisablePasskeyCode>(twoFactorDisablePasskey, undefined, options),
+      enablePasskey: (options) => send<TwoFactorEnablePasskeyOutput, TwoFactorEnablePasskeyCode>(twoFactorEnablePasskey, undefined, options),
       enrollTotp: (options) => send<TwoFactorEnrollTotpOutput, TwoFactorEnrollTotpCode>(twoFactorEnrollTotp, undefined, options),
       replaceRecoveryCodes: (options) => send<TwoFactorReplaceRecoveryCodesOutput, TwoFactorReplaceRecoveryCodesCode>(twoFactorReplaceRecoveryCodes, undefined, options),
       startEnrollment: (input, options) => send<TwoFactorStartEnrollmentOutput, TwoFactorStartEnrollmentCode>(twoFactorStartEnrollment, input, options),
