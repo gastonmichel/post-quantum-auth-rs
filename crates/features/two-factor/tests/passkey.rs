@@ -380,3 +380,32 @@ fn pky_12_only_totp_is_a_second_factor_without_a_passkey() {
     world.enrolled(user);
     assert!(without(&cx));
 }
+
+#[test]
+fn pky_12_ses_5_a_passkey_with_the_choice_off_does_not_stop_a_weak_step_up() {
+    use pqauth_core::step_up::check_weak_step_up;
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    let cx = Cx::new(&world.auth, Caller::default());
+    let weak = |cx: &Cx<'_>| now_or_never(check_weak_step_up(cx, user)).unwrap();
+    assert!(weak(&cx).is_ok());
+    // The list has the passkey also with the choice off.
+    let listed = now_or_never(pqauth_core::step_up::step_up_methods(
+        &cx,
+        user,
+        pqauth_core::route::Requirement::FreshSession,
+    ))
+    .unwrap()
+    .unwrap();
+    assert!(
+        listed.contains(&pqauth_core::contracts::StepUpMethod::Passkey),
+        "{listed:?}"
+    );
+    enable(&world, user);
+    let error = weak(&cx).unwrap_err();
+    assert_eq!(
+        error.code(),
+        pqauth_core::ErrorCode::ReauthenticationRequired
+    );
+}

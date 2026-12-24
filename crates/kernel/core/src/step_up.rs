@@ -14,7 +14,7 @@ use crate::sessions::email_code_is_second_factor;
 /// Gives the methods that `user` can use at this time for a step-up to `requirement` (SES-5).
 ///
 /// The email link and the provider show only for an account with no password and no second
-/// factor. The email code shows only for an account with no second factor, in a session with a
+/// factor. The passkey shows for each user with a passkey (PKY-12). The email code shows only for an account with no second factor, in a session with a
 /// password or a provider (TFA-6). For [`Requirement::FreshSecondFactor`], the list has only
 /// second factors.
 ///
@@ -101,6 +101,8 @@ async fn examine(
             FactorKind::EmailCode if !second_factor && after_other_factor(cx, user).await? => {
                 StepUpMethod::EmailCode
             }
+            // PKY-12: each user with a passkey can use it, also if it is not a second factor.
+            FactorKind::Passkey => StepUpMethod::Passkey,
             _ => continue,
         };
         if verifier.available(cx, user).await? {

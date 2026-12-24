@@ -442,3 +442,112 @@ fn pky_12_the_default_factor_without_passkey_is_the_value_of_has_second_factor()
     let value = now_or_never(has_second_factor_without_passkey(&cx, user)).unwrap();
     assert_eq!(value.unwrap(), false);
 }
+
+/// Writes a session of `user` with the one method `first` at assurance 1, and gives its token.
+fn session_with(world: &World, user: UserId, first: AuthMethod) -> String {
+    use pqauth_core::session::{MethodRecord, Session, SessionRows, SessionStore as _};
+    use pqauth_crypto::token::{self, TokenKind};
+    use pqauth_testkit::FakeEntropy;
+    use pqauth_types::SessionId;
+
+    let token = token::generate(TokenKind::Session, &FakeEntropy::with_seed(9)).unwrap();
+    let later = world.now_plus(Duration::from_hours(1));
+    let strength = if first == AuthMethod::Passkey {
+        Strength::PostQuantum
+    } else {
+        Strength::Symmetric
+    };
+    let rows = SessionRows {
+        session: Session {
+            id: SessionId::new(world.now(), [9; 10]).unwrap(),
+            user_id: user,
+            created_at: world.now(),
+            last_seen_at: world.now(),
+            idle_expires_at: later,
+            absolute_expires_at: later,
+            authenticated_at: world.now(),
+            assurance: 1,
+            fresh_assurance: 1,
+            classical: false,
+            persistent: true,
+            ip: None,
+            user_agent: None,
+        },
+        token_digest: token::digest(&token),
+        methods: vec![MethodRecord {
+            method: first,
+            strength,
+            at: world.now(),
+        }],
+    };
+    now_or_never(world.ports.store.create_session(&rows))
+        .unwrap()
+        .unwrap();
+    token.expose_secret().to_owned()
+}
+
+/// Proves presence again with a passkey and the body `body` in a session whose one method is
+/// `first`. Gives the assurance and the fresh assurance after the step-up.
+fn passkey_step_up(first: AuthMethod, body: &[u8]) -> (u8, u8) {
+    let world = world(SecondFactorRule::NotNecessary);
+    let user = world.user(1);
+    let token = session_with(&world, user, first);
+    let cx = world.cx_with_token(&token);
+    let input = ReauthenticateInput {
+        method: FactorKind::Passkey,
+    };
+    let reply = now_or_never(reauthenticate(&cx, &input, RawInput { body }))
+        .unwrap()
+        .unwrap();
+    let SessionEffect::Issue(issued) = reply.effects.session else {
+        panic!("the step-up does not issue the session");
+    };
+    let cx = world.cx_with_token(issued.token.expose_secret());
+    let session = &cx.session().unwrap().session;
+    (session.assurance, session.fresh_assurance)
+}
+
+#[test]
+fn pky_12_ses_5_a_passkey_step_up_with_user_verification_has_assurance_2() {
+    for first in [
+        AuthMethod::Passkey,
+        AuthMethod::Password,
+        AuthMethod::EmailLink,
+    ] {
+        assert_eq!(passkey_step_up(first, VERIFIED), (2, 2), "{first:?}");
+    }
+}
+
+#[test]
+fn pky_12_ses_5_without_user_verification_a_different_method_of_the_session_gives_assurance_2() {
+    for first in [
+        AuthMethod::Password,
+        AuthMethod::EmailLink,
+        AuthMethod::Provider,
+    ] {
+        assert_eq!(passkey_step_up(first, PRESENT), (2, 2), "{first:?}");
+    }
+}
+
+#[test]
+fn pky_12_ses_5_without_user_verification_a_session_of_passkeys_only_gets_assurance_1() {
+    assert_eq!(passkey_step_up(AuthMethod::Passkey, PRESENT), (1, 1));
+    // A handoff copies a session of a different browser. It is not a different proof here.
+    assert_eq!(passkey_step_up(AuthMethod::Handoff, PRESENT), (1, 1));
+}
+
+#[test]
+fn pky_12_ses_5_the_step_up_list_has_the_passkey_of_the_user() {
+    use pqauth_core::contracts::StepUpMethod;
+    use pqauth_core::route::Requirement;
+    use pqauth_core::step_up::step_up_methods;
+    let world = world(SecondFactorRule::NotNecessary);
+    let user = world.user(1);
+    let cx = world.cx(Caller::default());
+    for requirement in [Requirement::FreshSession, Requirement::FreshSecondFactor] {
+        let listed = now_or_never(step_up_methods(&cx, user, requirement))
+            .unwrap()
+            .unwrap();
+        assert!(listed.contains(&StepUpMethod::Passkey), "{listed:?}");
+    }
+}
