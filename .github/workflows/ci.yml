@@ -200,7 +200,8 @@ jobs:
       # The compressed size of the test Worker.
       - run: grep "bytes with gzip" "$RUNNER_TEMP/workers.txt" >> "$GITHUB_STEP_SUMMARY"
 
-  # The tests of the foundation crates run on wasm32-wasip1 in wasmtime (QA-1). The tests read
+  # The tests of the foundation crates and of the classical passkeys run on wasm32-wasip1 in
+  # wasmtime (QA-1, PKY-14). The tests read
   # their corpus files with absolute paths. Thus the runner gives the guest the checkout directory.
   # The command enables the password feature of pqauth-crypto, thus the password tests also run (WS-3).
   wasm32-wasip1:
@@ -213,7 +214,7 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
       - run: nix develop path:. -c wasmtime --version
-      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose -p pqauth-aws-sigv4 --features pqauth-crypto/password
+      - run: nix develop path:. -c cargo test --locked --target wasm32-wasip1 -p pqauth-types -p pqauth-codec -p pqauth-crypto -p pqauth-jose -p pqauth-aws-sigv4 -p pqauth-interop-classical-webauthn --features pqauth-crypto/password
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --dir=${{ github.workspace }}::${{ github.workspace }}
 
