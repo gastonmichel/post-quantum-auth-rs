@@ -30,8 +30,8 @@ impl Hooks {
         set(&self.before_write, step);
     }
 
-    /// Runs `step` one time, immediately after the next find of a registration challenge or of
-    /// a sign-in challenge.
+    /// Runs `step` one time, immediately after the next find of a registration challenge, of a
+    /// sign-in challenge or of a sign-up challenge.
     pub fn after_find_challenge(&self, step: impl FnOnce() + Send + 'static) {
         set(&self.after_find_challenge, step);
     }
@@ -174,6 +174,16 @@ impl PasskeyStore for HookedStore {
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
         let found = pqauth_testkit::now_or_never(self.inner.find_sign_in_challenge(digest));
+        let found = found.expect("the memory store waits for nothing");
+        run(&self.hooks.after_find_challenge);
+        Box::pin(async move { found })
+    }
+
+    fn find_sign_up_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let found = pqauth_testkit::now_or_never(self.inner.find_sign_up_challenge(digest));
         let found = found.expect("the memory store waits for nothing");
         run(&self.hooks.after_find_challenge);
         Box::pin(async move { found })

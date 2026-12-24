@@ -59,6 +59,7 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag",
     "pky_12_find_factor_challenge_gives_the_challenge_of_its_digest",
     "sto_19_find_factor_challenge_gives_no_challenge_of_a_deleted_user",
+    "pky_13_find_sign_up_challenge_gives_the_challenge_of_its_digest",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -973,6 +974,50 @@ pub async fn pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest<S: 
     assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(true));
     assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(false));
     let found = store.find_sign_in_challenge(&digest(1)).await.unwrap();
+    let claimed = Challenge {
+        consumed_at: Some(at(5)),
+        ..written
+    };
+    assert_same_challenge(&found.unwrap(), &claimed);
+}
+
+/// The open sign-up challenge `n` of a passkey (PKY-13). It has no user.
+fn sign_up(n: u8) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::PasskeySignUp,
+        max_attempts: 1,
+        ..challenge(n, None)
+    }
+}
+
+/// PKY-13: the find gives the sign-up challenge of the digest, also after a claim. A challenge
+/// with a different purpose or a different digest is not found.
+pub async fn pky_13_find_sign_up_challenge_gives_the_challenge_of_its_digest<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = sign_up(1);
+    store.create_challenge(&written).await.unwrap();
+    store.create_challenge(&sign_in(2)).await.unwrap();
+    store
+        .replace_challenge(&registration(3, ada.id))
+        .await
+        .unwrap();
+
+    let found = store.find_sign_up_challenge(&digest(1)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &written);
+    for other in [2, 3, 4] {
+        let found = store.find_sign_up_challenge(&digest(other)).await.unwrap();
+        assert!(found.is_none(), "{other}");
+    }
+    let found = store.find_sign_in_challenge(&digest(1)).await.unwrap();
+    assert!(found.is_none());
+
+    assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(true));
+    let found = store.find_sign_up_challenge(&digest(1)).await.unwrap();
     let claimed = Challenge {
         consumed_at: Some(at(5)),
         ..written

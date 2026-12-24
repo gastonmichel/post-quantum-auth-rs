@@ -208,6 +208,19 @@ impl PasskeyStore for MemoryStore {
         ready(Ok(found.cloned()))
     }
 
+    fn find_sign_up_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state.challenges.values().find(|c| {
+            c.purpose == ChallengePurpose::PasskeySignUp
+                && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+                && c.user_id.is_none()
+        });
+        ready(Ok(found.cloned()))
+    }
+
     fn find_factor_challenge<'a>(
         &'a self,
         digest: &'a TokenDigest,

@@ -51,6 +51,9 @@ pub enum ChallengePurpose {
     PasskeySecondFactor,
     /// A passkey step-up of a session that waits for the assertion of the browser (PKY-12).
     PasskeyStepUp,
+    /// A sign-up with a passkey that waits for the response of the browser (PKY-13). It has no
+    /// user, because the user does not exist.
+    PasskeySignUp,
 }
 
 impl ChallengePurpose {
@@ -75,6 +78,7 @@ impl ChallengePurpose {
             Self::PasskeySignIn => "passkey_sign_in",
             Self::PasskeySecondFactor => "passkey_second_factor",
             Self::PasskeyStepUp => "passkey_step_up",
+            Self::PasskeySignUp => "passkey_sign_up",
         }
     }
 }

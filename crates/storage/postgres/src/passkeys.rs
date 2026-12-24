@@ -296,6 +296,34 @@ impl PasskeyStore for PgStore {
         })
     }
 
+    fn find_sign_up_challenge<'a>(
+        &'a self,
+        secret: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        Box::pin(async move {
+            let secret = secret.as_bytes().as_slice();
+            let row = sqlx::query_file!("sql/passkeys/sign_up_challenge_find.sql", secret)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| store_error(&e))?;
+            row.map(|row| {
+                Ok(Challenge {
+                    id: id(row.id)?,
+                    purpose: purpose_from_text(&row.purpose)?,
+                    user_id: row.user_id.map(id).transpose()?,
+                    secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+                    attempts: count(row.attempts)?,
+                    max_attempts: count(row.max_attempts)?,
+                    created_at: timestamp(row.created_at)?,
+                    expires_at: timestamp(row.expires_at)?,
+                    consumed_at: optional_timestamp(row.consumed_at)?,
+                    denied_after_sign_in: row.denied_after_sign_in,
+                })
+            })
+            .transpose()
+        })
+    }
+
     fn delete_passkey_if_other(
         &self,
         user: UserId,

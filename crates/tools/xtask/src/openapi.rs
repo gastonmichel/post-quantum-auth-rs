@@ -42,8 +42,11 @@ pub fn auth() -> Result<Auth, String> {
     passwordless.second_factor = true;
     builder(&ports)
         .and_then(|builder| {
+            // PKY-13: the document also has the routes of the sign-up with a passkey.
+            let mut passkeys_config = PasskeysConfig::new("Example");
+            passkeys_config.sign_up_with_passkey = true;
             let passkeys = PasskeysFeature::new(
-                PasskeysConfig::new("Example"),
+                passkeys_config,
                 builder.base_url_value(),
                 ports.store.clone(),
             );
@@ -208,6 +211,13 @@ mod tests {
         let verify = &document["paths"]["/v1/sign-in/passkey/verify"]["post"];
         let text = verify.to_string();
         assert!(text.contains("token_transport"), "{text}");
+    }
+
+    #[test]
+    fn api_10_pky_13_the_document_has_the_routes_of_the_sign_up_with_a_passkey() {
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        let operation = &document["paths"]["/v1/sign-up/passkey/options"]["post"];
+        assert!(operation.is_object(), "{operation}");
     }
 
     #[test]

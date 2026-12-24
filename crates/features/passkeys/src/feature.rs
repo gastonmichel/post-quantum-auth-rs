@@ -24,7 +24,7 @@ use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
 use crate::support::{internal, notify_change, record_deleted, record_event};
 use crate::types::{
     CreationOptions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
-    PasskeySignInOptionsInput, RenameInput, RequestOptions, VerifyInput,
+    PasskeySignInOptionsInput, RenameInput, RequestOptions, SignUpOptionsInput, VerifyInput,
 };
 
 /// The feature of the passkeys (PKY-9).
@@ -107,7 +107,16 @@ operation! {
     PasskeyStepUpOptions = "passkeys.step_up_options": () => RequestOptions
 }
 
-static ROUTES: [Route; 9] = [
+operation! {
+    /// The operation of `POST /v1/sign-up/passkey/options` (PKY-13).
+    SignUpOptions = "passkeys.sign_up_options": SignUpOptionsInput => CreationOptions
+}
+
+/// The count of the routes at the end of [`ROUTES`] that exist only with the setting
+/// `sign_up_with_passkey` (PKY-13).
+const SIGN_UP_ROUTES: usize = 1;
+
+static ROUTES: [Route; 10] = [
     Route {
         method: Method::Post,
         path: "/v1/passkeys/registration/options",
@@ -277,6 +286,29 @@ static ROUTES: [Route; 9] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-up/passkey/options",
+        operation: SignUpOptions::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Token,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<SignUpOptions>(
+                "Gives the creation options of a sign-up with a passkey for the token of the sign-up link. The route does not use the link.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::SignUpNotPermitted,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for PasskeysFeature {
@@ -285,7 +317,11 @@ impl Feature for PasskeysFeature {
     }
 
     fn routes(&self) -> &'static [Route] {
-        &ROUTES
+        // PKY-13: without the setting, the routes of the sign-up give 404.
+        match ROUTES.split_last_chunk::<SIGN_UP_ROUTES>() {
+            Some((always, _)) if !self.config.sign_up_with_passkey => always,
+            _ => &ROUTES,
+        }
     }
 
     fn required_ports(&self) -> &'static [RequiredPort] {
@@ -361,6 +397,7 @@ impl PasskeysFeature {
                 encode(self.factor_options(cx, &id).await?)
             }
             PasskeyStepUpOptions::ID => encode(self.step_up_options(cx).await?),
+            SignUpOptions::ID => reply(&self.sign_up_options(cx, decode(input)?).await?),
             ListPasskeys::ID => reply(&self.list(cx).await?),
             RenamePasskey::ID => {
                 let passkey = self.rename(cx, decode(input)?).await?;

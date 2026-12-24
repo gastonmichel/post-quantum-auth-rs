@@ -7,8 +7,8 @@
 
 use pqauth_core::describe::{Describe, Schema, SchemaField};
 use pqauth_core::described;
-use pqauth_types::{PasskeyId, Timestamp};
-use serde::{Deserialize, Serialize};
+use pqauth_types::{PasskeyId, Secret, Timestamp};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::store::StoredPasskey;
 
@@ -363,6 +363,37 @@ described! {
     pub struct IdInput {
         /// The identifier of the passkey.
         pub id: String,
+    }
+}
+
+/// The token of a link in a JSON input (PKY-13). The text goes into the secret type at once, and
+/// its `Debug` form does not show it.
+pub struct LinkToken(pub(crate) Secret<String>);
+
+impl core::fmt::Debug for LinkToken {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl<'de> Deserialize<'de> for LinkToken {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| Self(Secret::new(text)))
+    }
+}
+
+impl Describe for LinkToken {
+    fn describe() -> Schema {
+        Schema::String
+    }
+}
+
+described! {
+    /// The input of `POST /v1/sign-up/passkey/options` (PKY-13).
+    #[derive(Debug, Deserialize)]
+    pub struct SignUpOptionsInput {
+        /// The `pqc_` token of the sign-up link (CRD-4).
+        pub token: LinkToken,
     }
 }
 

@@ -4,6 +4,7 @@
 
 pub mod authenticator;
 pub mod hooks;
+pub mod sign_up;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;

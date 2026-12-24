@@ -302,6 +302,16 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
 
+    /// Finds the challenge with the secret digest `digest` and the purpose `passkey_sign_up`
+    /// (PKY-13). One statement. Such a challenge has no user.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the expiry,
+    /// and the batch of the sign-up examines the expiry and the consumption again (ARC-6).
+    fn find_sign_up_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
     /// Finds the challenge with the secret digest `digest` and the purpose
     /// `passkey_second_factor` or `passkey_step_up`, for a user that is not deleted (PKY-12,
     /// STO-19). One statement.

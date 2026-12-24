@@ -108,7 +108,11 @@ fn pky_13_the_capabilities_document_says_if_the_setting_is_on() {
             pqauth_credentials::CredentialsConfig::default(),
             ports.store.clone(),
         );
-        let auth = builder.feature(feature).feature(credentials).build().unwrap();
+        let auth = builder
+            .feature(feature)
+            .feature(credentials)
+            .build()
+            .unwrap();
         let document = pqauth_core::deployment::capabilities(&auth);
         assert_eq!(document.sign_up_with_passkey, Some(on));
     }

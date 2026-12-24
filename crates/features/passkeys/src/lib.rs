@@ -25,6 +25,7 @@ mod manage;
 mod registration;
 mod second_factor;
 mod sign_in;
+mod sign_up;
 pub mod store;
 mod support;
 mod types;
@@ -34,13 +35,14 @@ pub use error::PasskeyError;
 pub use feature::{
     DeletePasskey, ListPasskeys, PasskeyFactorOptions, PasskeySignInOptions, PasskeySignInVerify,
     PasskeyStepUpOptions, PasskeysFeature, RegistrationOptions, RegistrationVerify, RenamePasskey,
+    SignUpOptions,
 };
 pub use types::{
     AssertionCredential, AssertionResponse, AttestationResponse, AuthenticatorSelection,
     CreationOptions, CredentialDescriptor, CredentialParameters, CredentialProperties,
     ExtensionResults, Extensions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
     PasskeySignInOptionsInput, RegistrationCredential, RelyingPartyEntity, RenameInput,
-    RequestOptions, UserEntity, VerifyInput,
+    RequestOptions, SignUpOptionsInput, UserEntity, VerifyInput,
 };
 
 /// The two ceremonies of WebAuthn.

@@ -388,6 +388,24 @@ pub async fn find_sign_in_challenge(
     .await
 }
 
+pub async fn find_sign_up_challenge(
+    store: &impl ListStore,
+    secret: &TokenDigest,
+) -> Result<Option<Challenge>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/passkeys/sign_up_challenge_find.sql" => ChallengeRow,
+        secret.as_bytes().as_slice(),
+    ));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
+            return Ok(None);
+        };
+        challenge(&row).map(Some)
+    })
+    .await
+}
+
 pub async fn delete_passkey_if_other(
     store: &impl ListStore,
     user: UserId,
@@ -555,6 +573,13 @@ macro_rules! passkey_store {
                     secret: &'a TokenDigest,
                 ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
                     Box::pin(lists::find_sign_in_challenge(self, secret))
+                }
+
+                fn find_sign_up_challenge<'a>(
+                    &'a self,
+                    secret: &'a TokenDigest,
+                ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+                    Box::pin(lists::find_sign_up_challenge(self, secret))
                 }
 
                 fn delete_passkey_if_other(
