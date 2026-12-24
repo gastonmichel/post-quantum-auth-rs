@@ -928,18 +928,22 @@ pub async fn verify_challenge(
     let window = until(now, challenge.expires_at);
     let limit = Some((id, challenge.max_attempts, window));
     count_second_factor_answer(cx, user_id, limit).await?;
-    if let Err(error) = verifier.verify(cx, user_id, Some(id), answer).await {
-        // TFA-7: an error of the server is not a wrong answer.
-        if !count_wrong_second_factor(cx, user_id, &error).await? {
+    // PKY-12: the verifier gives the strength of the factor.
+    let proof = match verifier.verify_answer(cx, user_id, Some(id), answer).await {
+        Ok(proof) => proof,
+        Err(error) => {
+            // TFA-7: an error of the server is not a wrong answer.
+            if !count_wrong_second_factor(cx, user_id, &error).await? {
+                return Err(error);
+            }
+            auth.store().count_failure(id, now).await?;
+            let failed = Event::new(EventKind::ChallengeFailed(id), Outcome::Failure)
+                .subject(user_id)
+                .method(second);
+            record(cx, failed).await;
             return Err(error);
         }
-        auth.store().count_failure(id, now).await?;
-        let failed = Event::new(EventKind::ChallengeFailed(id), Outcome::Failure)
-            .subject(user_id)
-            .method(second);
-        record(cx, failed).await;
-        return Err(error);
-    }
+    };
     if !auth.store().claim_challenge(id, now).await? {
         return Err(AuthError::new(ErrorCode::ChallengeConsumed));
     }
@@ -950,7 +954,7 @@ pub async fn verify_challenge(
         pending.first,
         MethodRecord {
             method: second,
-            strength: Strength::Symmetric,
+            strength: proof.strength,
             at: now,
         },
     ];
@@ -1142,12 +1146,14 @@ async fn complete_provider_sign_in(
     sign_in_reply(cx, outcome)
 }
 
-/// Gives the session method of a second factor, or `None` for a kind that is not a second factor of milestone 1.
+/// Gives the session method of a second factor, or `None` for a kind that is not a second factor.
 pub(crate) fn second_factor(kind: FactorKind) -> Option<AuthMethod> {
     match kind {
         FactorKind::Totp => Some(AuthMethod::Totp),
         FactorKind::RecoveryCode => Some(AuthMethod::RecoveryCode),
         FactorKind::EmailCode => Some(AuthMethod::EmailCode),
+        // PKY-12: a passkey answers a challenge after a different first factor.
+        FactorKind::Passkey => Some(AuthMethod::Passkey),
         _ => None,
     }
 }

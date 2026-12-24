@@ -626,7 +626,7 @@ pub enum Proof {
     Passkey,
     /// Only a passkey without user verification: assurance 1 (PKY-10).
     PasskeyNotVerified,
-    /// A passkey without user verification and an email code: assurance 2 (TFA-6).
+    /// A passkey and an email code at assurance 2 (TFA-6, PKY-12).
     PasskeyEmail,
 }
 
