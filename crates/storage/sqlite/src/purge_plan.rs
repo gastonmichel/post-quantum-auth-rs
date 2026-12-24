@@ -34,6 +34,8 @@ row! { StepUpsRow { step_ups: i64 } }
 row! { CodesRow { codes: i64 } }
 #[cfg(feature = "two-factor")]
 row! { TotpRow { totp: i64 } }
+#[cfg(feature = "two-factor")]
+row! { ChoicesRow { choices: i64 } }
 #[cfg(feature = "oauth-client")]
 row! { IdentitiesRow { identities: i64 } }
 #[cfg(feature = "oauth-client")]
@@ -111,6 +113,11 @@ pub async fn count_purge(
     #[cfg(feature = "two-factor")]
     let recovery_codes = list
         .read(statement!("sql/two_factor/recovery_codes_count_purge.sql" => CodesRow, text(user)));
+    #[cfg(feature = "two-factor")]
+    let passkey_factors = list.read(statement!(
+        "sql/two_factor/passkey_factors_count_purge.sql" => ChoicesRow,
+        text(user)
+    ));
     #[cfg(feature = "oauth-client")]
     let identities = list.read(
         statement!("sql/oauth_client/identities_count_purge.sql" => IdentitiesRow, text(user)),
@@ -206,6 +213,11 @@ pub async fn count_purge(
             (
                 "pqauth_recovery_codes",
                 one(&mut results, &recovery_codes)?.codes,
+            ),
+            #[cfg(feature = "two-factor")]
+            (
+                "pqauth_passkey_factors",
+                one(&mut results, &passkey_factors)?.choices,
             ),
             #[cfg(feature = "oauth-client")]
             (

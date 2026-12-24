@@ -7,7 +7,9 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_testkit::MemoryStore;
-use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TwoFactorStore};
+use pqauth_two_factor::store::{
+    FactorRemoval, NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore,
+};
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 /// A hook that runs one time after a call of `find_totp`.
@@ -218,6 +220,57 @@ impl TwoFactorStore for Hooked {
         }
         let result = result.unwrap_or(Err(StoreError::Unavailable));
         Box::pin(async move { result })
+    }
+
+    fn has_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        call!(
+            self,
+            "has_passkey_factor",
+            self.inner.has_passkey_factor(user)
+        )
+    }
+
+    fn enable_passkey_factor<'a>(
+        &'a self,
+        user: UserId,
+        now: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<PasskeyFactorEnabled, StoreError>> {
+        call!(
+            self,
+            "enable_passkey_factor",
+            self.inner.enable_passkey_factor(user, now, codes)
+        )
+    }
+
+    fn disable_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        call!(
+            self,
+            "disable_passkey_factor",
+            self.inner.disable_passkey_factor(user)
+        )
+    }
+
+    fn delete_totp_if_passkey_factor(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        call!(
+            self,
+            "delete_totp_if_passkey_factor",
+            self.inner.delete_totp_if_passkey_factor(user)
+        )
+    }
+
+    fn disable_passkey_factor_if_totp(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>> {
+        call!(
+            self,
+            "disable_passkey_factor_if_totp",
+            self.inner.disable_passkey_factor_if_totp(user)
+        )
     }
 
     fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {

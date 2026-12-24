@@ -115,6 +115,31 @@ pub struct NewRecoveryCode {
     pub created_at: Timestamp,
 }
 
+/// The result of [`TwoFactorStore::enable_passkey_factor`] (PKY-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PasskeyFactorEnabled {
+    /// The store wrote the choice and replaced the recovery codes of the user.
+    WithNewCodes,
+    /// The store wrote the choice. The user has an active TOTP factor, thus the recovery codes
+    /// of the user stay.
+    WithKeptCodes,
+    /// The choice was on. The store wrote nothing.
+    AlreadyOn,
+}
+
+/// The result of a removal of a second factor that must not be the last one (PKY-12, TFA-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FactorRemoval {
+    /// The store removed the factor.
+    Removed,
+    /// The user does not have the factor. The store wrote nothing.
+    NotFound,
+    /// The factor is the last second factor of the user. The store wrote nothing.
+    LastFactor,
+}
+
 /// The repository trait of the two-factor feature (STO-2).
 ///
 /// Each batch that changes a factor also ends the skips of the user (TFA-5). The last steps
@@ -183,6 +208,9 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
 
     /// Deletes the TOTP factor of the user `user` and each recovery code of the user (TFA-8).
     /// One batch (STO-3). Gives `true` if the batch deleted an active factor.
+    ///
+    /// If the user has the choice of [`enable_passkey_factor`](Self::enable_passkey_factor),
+    /// the recovery codes stay (PKY-12).
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
 
     /// Does the batch of [`delete_totp`](Self::delete_totp), and gives the result of the commit also if
@@ -204,7 +232,9 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     /// only if the factor is the enrollment `enrollment` (TFA-8). One batch (STO-3).
     ///
     /// Gives `true` if the batch deleted the factor. Gives `false`, and changes no row, for a
-    /// different enrollment, for a pending factor and for no factor.
+    /// different enrollment, for a pending factor and for no factor. If the user has the choice
+    /// of [`enable_passkey_factor`](Self::enable_passkey_factor), the recovery codes stay
+    /// (PKY-12).
     fn delete_enrollment(
         &self,
         user: UserId,
@@ -212,11 +242,13 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
 
     /// Removes the second factors of the user `user` for the application (TFA-4): the TOTP
-    /// factor and each recovery code. One batch (STO-3).
+    /// factor, the choice of the passkey as a second factor (PKY-12) and each recovery code.
+    /// One batch (STO-3).
     ///
-    /// The batch locks the user first. If it deleted an active factor, it also writes the
-    /// deny mark on each second-factor sign-in of the user at `now`, also on a sign-in that
-    /// is in progress (SES-11). Gives `true` if the batch deleted an active factor. Gives
+    /// The batch locks the user first. If it deleted an active factor or the choice, it also
+    /// writes the deny mark on each second-factor sign-in of the user at `now`, also on a
+    /// sign-in that is in progress (SES-11). Gives `true` if the batch deleted an active factor
+    /// or the choice. Gives
     /// [`StoreError::Deleted`], and writes nothing, for an unknown user and for a deleted
     /// user (STO-19).
     fn remove_factors(
@@ -249,8 +281,9 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
     ///
     /// The batch locks the active factor of the user first. Thus two batches of one user run
     /// one after the other, and one set stays. Gives `false`, and writes nothing, when the user
-    /// has no active factor. Gives [`StoreError::Constraint`], and writes nothing, for a
-    /// duplicate code.
+    /// has no active factor and not the choice of
+    /// [`enable_passkey_factor`](Self::enable_passkey_factor) (PKY-12). Gives
+    /// [`StoreError::Constraint`], and writes nothing, for a duplicate code.
     fn replace_recovery_codes<'a>(
         &'a self,
         user: UserId,
@@ -269,6 +302,61 @@ pub trait TwoFactorStore: MaybeSend + MaybeSync {
         mac: &'a Tag,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Option<u32>, StoreError>>;
+
+    /// Gives `true` if the user `user` turned on the passkey as a second factor (PKY-12). One
+    /// statement. Gives `false` for a deleted user (STO-19).
+    fn has_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Writes the choice of the user `user` to use a passkey as a second factor at `now`
+    /// (PKY-12). One batch (STO-3).
+    ///
+    /// The batch locks the user first. If the user has no active TOTP factor, the batch
+    /// replaces the recovery codes of the user with `codes`. Else the recovery codes stay. The
+    /// batch ends the skips of the user (TFA-5). Gives [`PasskeyFactorEnabled::AlreadyOn`], and
+    /// writes nothing, when the choice is on. Gives [`StoreError::Deleted`], and writes nothing,
+    /// for an unknown user and for a deleted user (STO-19). Gives [`StoreError::Constraint`],
+    /// and writes nothing, for a duplicate code.
+    fn enable_passkey_factor<'a>(
+        &'a self,
+        user: UserId,
+        now: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<PasskeyFactorEnabled, StoreError>>;
+
+    /// Deletes the choice of the user `user` to use a passkey as a second factor (PKY-12). One
+    /// batch (STO-3).
+    ///
+    /// If the user has no active TOTP factor, the batch also deletes each recovery code of the
+    /// user. The batch ends the skips of the user (TFA-5). Gives `false`, and changes no row,
+    /// when the choice is off. The passkeys stay.
+    fn disable_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Deletes the active TOTP factor of the user `user`, but only if the user has the choice of
+    /// [`enable_passkey_factor`](Self::enable_passkey_factor) (PKY-12, TFA-8). One batch (STO-3).
+    ///
+    /// The batch examines the two conditions after the lock of the user. Thus of two removals at
+    /// the same time, the second one sees the result of the first one. The recovery codes stay.
+    /// The batch ends the skips of the user (TFA-5). Gives [`FactorRemoval::NotFound`], and
+    /// writes nothing, with no active factor and for a deleted user (STO-19). Gives
+    /// [`FactorRemoval::LastFactor`], and writes nothing, when the choice is off.
+    fn delete_totp_if_passkey_factor(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>>;
+
+    /// Deletes the choice of the user `user` to use a passkey as a second factor, but only if the
+    /// user has an active TOTP factor (PKY-12, TFA-8). One batch (STO-3).
+    ///
+    /// The batch examines the two conditions after the lock of the user, as
+    /// [`delete_totp_if_passkey_factor`](Self::delete_totp_if_passkey_factor) does. The recovery
+    /// codes stay. The batch ends the skips of the user (TFA-5). Gives
+    /// [`FactorRemoval::NotFound`], and writes nothing, when the choice is off and for a deleted
+    /// user (STO-19). Gives [`FactorRemoval::LastFactor`], and writes nothing, with no active
+    /// TOTP factor.
+    fn disable_passkey_factor_if_totp(
+        &self,
+        user: UserId,
+    ) -> BoxFuture<'_, Result<FactorRemoval, StoreError>>;
 
     /// Gives the count of the unused recovery codes of the user `user`. One statement.
     /// Gives 0 for a deleted user (STO-19).

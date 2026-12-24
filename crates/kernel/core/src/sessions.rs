@@ -614,18 +614,20 @@ pub async fn prepare_step_up(
         strength,
         at,
     };
-    prepare_rotation(cx, resolved, Some(record)).await
+    prepare_rotation(cx, resolved, Some(record), false).await
 }
 
 async fn rotate(cx: &Cx<'_>, method: Option<MethodRecord>) -> Result<IssuedSession, AuthError> {
     let resolved = session_for(cx, Requirement::Session)?;
-    write_rotation(cx, prepare_rotation(cx, resolved, method).await?).await
+    write_rotation(cx, prepare_rotation(cx, resolved, method, false).await?).await
 }
 
+/// `user_verified` is `true` for a passkey with user verification (PKY-12).
 async fn prepare_rotation(
     cx: &Cx<'_>,
     resolved: &ResolvedSession,
     method: Option<MethodRecord>,
+    user_verified: bool,
 ) -> Result<PreparedStepUp, AuthError> {
     let session = &resolved.session;
     let token = new_token(cx.auth(), TokenKind::Session)?;
@@ -633,6 +635,9 @@ async fn prepare_rotation(
         Some(record) if matches!(record.method, AuthMethod::Totp | AuthMethod::RecoveryCode) => 2,
         Some(record) if record.method == AuthMethod::EmailCode => {
             email_code_assurance(cx, resolved).await?
+        }
+        Some(record) if record.method == AuthMethod::Passkey => {
+            passkey_assurance(cx, resolved, user_verified).await?
         }
         Some(_) => 1,
         None => session.fresh_assurance,
@@ -698,6 +703,26 @@ pub fn step_up_reply(issued: IssuedSession) -> Reply<CurrentSession> {
 async fn email_code_assurance(cx: &Cx<'_>, resolved: &ResolvedSession) -> Result<u8, AuthError> {
     let second_factor = email_code_is_second_factor(cx, resolved).await?;
     Ok(if second_factor { 2 } else { 1 })
+}
+
+/// Gives the assurance of a step-up with a passkey (PKY-12, SES-5).
+///
+/// With user verification, the passkey is two proofs. Without it, the step-up has assurance 2
+/// only if the session has a method that is not a passkey. A handoff copies a session of a
+/// different browser, thus it does not count here.
+async fn passkey_assurance(
+    cx: &Cx<'_>,
+    resolved: &ResolvedSession,
+    user_verified: bool,
+) -> Result<u8, AuthError> {
+    if user_verified {
+        return Ok(2);
+    }
+    let methods = session_methods(cx, resolved).await?;
+    let other = methods
+        .iter()
+        .any(|record| !matches!(record.method, AuthMethod::Passkey | AuthMethod::Handoff));
+    Ok(if other { 2 } else { 1 })
 }
 
 /// Gives the method records of the session `resolved` (SES-4). The list is empty if the session
@@ -876,14 +901,34 @@ pub async fn reauthenticate(
     let (Some(method), Some(verifier)) = (method, verifier) else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
-    // TFA-7: a step-up counts on the same lock as a pending challenge.
-    crate::limits::check_second_factor_lock(cx, user).await?;
-    crate::limits::count_second_factor_answer(cx, user, None).await?;
-    if let Err(error) = verifier.verify(cx, user, None, answer).await {
-        crate::limits::count_wrong_second_factor(cx, user, &error).await?;
-        return Err(error);
+    // PKY-12: a passkey does not count on the user. Its verifier counts the answer on its own
+    // challenge (TFA-6).
+    let passkey = input.method == FactorKind::Passkey;
+    if !passkey {
+        // TFA-7: a step-up counts on the same lock as a pending challenge.
+        crate::limits::check_second_factor_lock(cx, user).await?;
+        crate::limits::count_second_factor_answer(cx, user, None).await?;
     }
-    let issued = step_up(cx, method, Strength::Symmetric).await?;
+    // PKY-12: the verifier gives the strength and the user verification of the factor.
+    let proof = match verifier.verify_answer(cx, user, None, answer).await {
+        Ok(proof) => proof,
+        Err(error) => {
+            if !passkey {
+                crate::limits::count_wrong_second_factor(cx, user, &error).await?;
+            }
+            return Err(error);
+        }
+    };
+    let resolved = session_for(cx, Requirement::Session)?;
+    let at = now(cx.auth())?;
+    check_account(cx, resolved.user.id).await?;
+    let record = MethodRecord {
+        method,
+        strength: proof.strength,
+        at,
+    };
+    let prepared = prepare_rotation(cx, resolved, Some(record), proof.user_verified).await?;
+    let issued = write_rotation(cx, prepared).await?;
     Ok(step_up_reply(issued))
 }
 

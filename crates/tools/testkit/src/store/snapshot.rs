@@ -365,6 +365,7 @@ impl MemoryStore {
             counters,
             totp,
             recovery_codes,
+            passkey_factors,
             oauth_flows,
             identities,
             signing_keys,
@@ -402,6 +403,7 @@ impl MemoryStore {
         out.table("counters", counters);
         out.revealed("totp", totp);
         out.table("recovery_codes", recovery_codes);
+        out.table("passkey_factors", passkey_factors);
         out.table("oauth_flows", oauth_flows);
         out.table("identities", identities);
         out.revealed("signing_keys", signing_keys);

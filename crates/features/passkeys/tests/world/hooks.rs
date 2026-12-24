@@ -179,6 +179,13 @@ impl PasskeyStore for HookedStore {
         Box::pin(async move { found })
     }
 
+    fn find_factor_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        self.inner.find_factor_challenge(digest)
+    }
+
     fn delete_passkey_if_other(
         &self,
         user: UserId,

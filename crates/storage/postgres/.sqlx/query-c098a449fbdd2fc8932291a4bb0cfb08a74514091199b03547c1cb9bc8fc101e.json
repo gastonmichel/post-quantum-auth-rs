@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Counts the rows of the choice of a passkey that a purge of a user removes (PKY-12, STO-2,\n-- STO-19). The kernel statement user_count_purge.sql first finds the deleted user.\n-- Parameters: $1 the identifier of the user.\nSELECT count(*) AS \"choices!\" FROM pqauth_passkey_factors WHERE user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "choices!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c098a449fbdd2fc8932291a4bb0cfb08a74514091199b03547c1cb9bc8fc101e"
+}

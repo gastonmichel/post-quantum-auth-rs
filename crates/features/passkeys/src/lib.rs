@@ -23,6 +23,7 @@ mod error;
 mod feature;
 mod manage;
 mod registration;
+mod second_factor;
 mod sign_in;
 pub mod store;
 mod support;
@@ -31,8 +32,8 @@ mod types;
 pub use config::{PasskeysConfig, UserVerification};
 pub use error::PasskeyError;
 pub use feature::{
-    DeletePasskey, ListPasskeys, PasskeySignInOptions, PasskeySignInVerify, PasskeysFeature,
-    RegistrationOptions, RegistrationVerify, RenamePasskey,
+    DeletePasskey, ListPasskeys, PasskeyFactorOptions, PasskeySignInOptions, PasskeySignInVerify,
+    PasskeyStepUpOptions, PasskeysFeature, RegistrationOptions, RegistrationVerify, RenamePasskey,
 };
 pub use types::{
     AssertionCredential, AssertionResponse, AttestationResponse, AuthenticatorSelection,

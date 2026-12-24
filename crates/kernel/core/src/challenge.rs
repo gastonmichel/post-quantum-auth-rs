@@ -46,6 +46,11 @@ pub enum ChallengePurpose {
     PasskeyRegistration,
     /// A passkey sign-in that waits for the assertion of the browser (PKY-10). It has no user.
     PasskeySignIn,
+    /// A passkey as the second factor of a pending sign-in that waits for the assertion of the
+    /// browser (PKY-12).
+    PasskeySecondFactor,
+    /// A passkey step-up of a session that waits for the assertion of the browser (PKY-12).
+    PasskeyStepUp,
 }
 
 impl ChallengePurpose {
@@ -68,6 +73,8 @@ impl ChallengePurpose {
             Self::OAuthLogoutRequest => "oauth_logout_request",
             Self::PasskeyRegistration => "passkey_registration",
             Self::PasskeySignIn => "passkey_sign_in",
+            Self::PasskeySecondFactor => "passkey_second_factor",
+            Self::PasskeyStepUp => "passkey_step_up",
         }
     }
 }
@@ -192,8 +199,8 @@ pub trait ChallengeStore: MaybeSend + MaybeSync {
     ///
     /// The statement applies the rules of `deny_challenge` to each challenge
     /// of `user` with the purpose `sign_in_pending`, `device_confirmation`,
-    /// `email_sign_in` (PWL-1), `handoff` (PWL-7), `step_up` (SES-5) or
-    /// `passkey_registration` (PKY-9).
+    /// `email_sign_in` (PWL-1), `handoff` (PWL-7), `step_up` (SES-5),
+    /// `passkey_registration` (PKY-9), `passkey_second_factor` or `passkey_step_up` (PKY-12).
     ///
     /// There is one difference: the statement also marks a claimed challenge
     /// after its expiry, because its sign-in can still be in progress. An

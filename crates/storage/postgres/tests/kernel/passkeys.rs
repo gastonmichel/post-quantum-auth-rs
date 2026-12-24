@@ -545,3 +545,41 @@ fn sto_3_a_corrupt_session_row_drops_the_batch_of_a_deny() {
         assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
     });
 }
+
+/// The deletions of the two ML-DSA passkeys of a user start at the same time, and each one waits
+/// for the lock of the user. Each statement examines the other passkey after the lock. Thus one
+/// passkey stays (PKY-10, PKY-12).
+#[test]
+fn pky_12_two_deletions_of_the_last_two_passkeys_at_the_same_time_leave_one() {
+    let database = TestDatabase::migrated("pky_12_delete_race");
+    run(async {
+        let (store, pool, user) = given_store(&database).await;
+        let rows = [1, 2].map(|n| StoredPasskey {
+            credential_id: vec![n; 32],
+            ..passkey(n, user)
+        });
+        for row in &rows {
+            let created = store.create_passkey(row, DEFAULT_MAX_PASSKEYS).await;
+            assert_eq!(created, Ok(PasskeyCreated::Created));
+        }
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query(include_str!("../sql/principal_update_lock.sql"))
+            .bind(uuid(user))
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let tasks = rows.map(|row| {
+            let store = store.clone();
+            tokio::spawn(async move { store.delete_passkey_if_other(user, row.id).await })
+        });
+        commit_when_connections_wait(&pool, lock, 2, &tasks).await;
+        let mut found = Vec::new();
+        for task in tasks {
+            found.push(task.await.unwrap());
+        }
+        let deleted = found.iter().filter(|r| **r == Ok(true));
+        assert_eq!(deleted.count(), 1, "{found:?}");
+        assert!(found.contains(&Ok(false)), "{found:?}");
+        assert_eq!(store.list_passkeys(user).await.unwrap().len(), 1);
+    });
+}

@@ -1,6 +1,6 @@
 //! The routes that manage the factors of the user of the session (TFA-3, TFA-4, TFA-8):
-//! the status, the TOTP enrollment in two calls, the removal and a new set of recovery
-//! codes.
+//! the status, the TOTP enrollment in two calls, the removal, the passkey as a second factor
+//! (PKY-12) and a new set of recovery codes.
 
 use core::fmt;
 use core::time::Duration;
@@ -11,6 +11,7 @@ use pqauth_core::mail::SecondFactorChange;
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::route::Requirement;
 use pqauth_core::sessions::require;
+use pqauth_core::store::StoreError;
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::seal::{self, SealPurpose};
@@ -19,8 +20,12 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::config::TwoFactorConfig;
-use crate::factors::{new_recovery_codes, open_secret, resealed, unix_seconds};
-use crate::store::{StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore};
+use crate::factors::{
+    active, has_passkey, new_recovery_codes, open_secret, resealed, unix_seconds,
+};
+use crate::store::{
+    FactorRemoval, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
+};
 use crate::support::{SecretText, before, internal, new_id, notify_change, now};
 use crate::{base32, totp};
 
@@ -67,6 +72,26 @@ impl Operation for DeleteTotp {
     type Output = ();
 }
 
+/// The operation that turns on the passkey as a second factor (PKY-12).
+#[derive(Debug)]
+pub struct EnablePasskey;
+
+impl Operation for EnablePasskey {
+    const ID: OperationId = OperationId::new("two_factor.enable_passkey");
+    type Input = ();
+    type Output = RecoveryCodes;
+}
+
+/// The operation that turns off the passkey as a second factor (PKY-12).
+#[derive(Debug)]
+pub struct DisablePasskey;
+
+impl Operation for DisablePasskey {
+    const ID: OperationId = OperationId::new("two_factor.disable_passkey");
+    type Input = ();
+    type Output = ();
+}
+
 /// The operation that makes a new set of recovery codes (TFA-4).
 #[derive(Debug)]
 pub struct ReplaceRecoveryCodes;
@@ -94,6 +119,9 @@ pqauth_core::described! {
         /// The state of the TOTP factor: `active`, `pending`, or `null` with no factor or
         /// with a pending factor older than 10 minutes.
         pub totp: Option<String>,
+        /// `true` if the user turned on the passkey as a second factor (PKY-12). The choice
+        /// has an effect only while the user has a passkey.
+        pub passkey: bool,
         /// The count of the recovery codes that remain.
         pub recovery_codes: u64,
         /// The known devices that skip the second factor at this time (TFA-5).
@@ -147,6 +175,7 @@ pub async fn get_status(
 ) -> Result<Reply<TwoFactorStatus>, AuthError> {
     let user = session_user(cx)?;
     let totp = store.find_totp(user.id).await?;
+    let passkey = store.has_passkey_factor(user.id).await?;
     let recovery_codes = store.count_recovery_codes(user.id).await?;
     // TFA-3: a pending factor older than 10 minutes does not show.
     let expired = before(now(cx.auth())?, PENDING_FOR)?;
@@ -155,6 +184,7 @@ pub async fn get_status(
     trusted_devices.retain(|device| device.skip_second_factor_until.is_some());
     Ok(Reply::new(TwoFactorStatus {
         totp: totp.map(|row| row.status.as_str().to_owned()),
+        passkey,
         recovery_codes: u64::from(recovery_codes),
         trusted_devices,
     }))
@@ -325,15 +355,17 @@ pub(crate) async fn activate(
 /// # Errors
 ///
 /// Returns `unauthenticated` with no session, `reauthentication_required` for a session
-/// that is not fresh, `conflict` if a second factor is necessary for the user, `not_found` with
-/// no active factor, the error of a rule, or an internal error.
+/// that is not fresh, `not_found` with no active factor, `conflict` if a second factor is
+/// necessary for the user and the passkey is not a second factor of the user (PKY-12), the error
+/// of a rule, or an internal error.
 pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Reply<()>, AuthError> {
     let user = fresh_session_user(cx)?;
     // TFA-8: a rule can start to apply after this read and before the deletion. The result is
     // the result of a removal immediately before the change of the rule: the user has no factor,
     // and the next sign-in asks for the enrollment. Thus a second read is not necessary.
+    // PKY-12: the passkey as a different active factor permits the removal.
     if second_factor_rule(cx, user.id).await? != SecondFactorRule::NotNecessary {
-        return Err(AuthError::new(ErrorCode::Conflict));
+        return delete_totp_under_rule(cx, store, &user).await;
     }
     let (deleted, rows) = store.delete_totp_committed(user.id).await?.into_parts();
     if !deleted {
@@ -342,6 +374,99 @@ pub async fn delete_totp(cx: &Cx<'_>, store: &dyn TwoFactorStore) -> Result<Repl
     notice_after_change(cx, &user, SecondFactorChange::Removed);
     // STO-3: the error of a corrupt row comes after the steps.
     rows?;
+    Ok(Reply::new(()))
+}
+
+/// Removes the TOTP factor of `user` while a rule of TFA-8 applies (PKY-12). The passkey must
+/// stay a second factor of the user.
+///
+/// The store examines the choice in the batch of the deletion. Thus a removal of the choice at
+/// the same time cannot also succeed. The passkeys feature holds the passkeys. Thus the read of
+/// the passkey is before the batch (ARC-5). While the choice is on, the passkeys feature keeps
+/// the last passkey.
+async fn delete_totp_under_rule(
+    cx: &Cx<'_>,
+    store: &dyn TwoFactorStore,
+    user: &User,
+) -> Result<Reply<()>, AuthError> {
+    let removal = if has_passkey(cx, user.id).await? {
+        store.delete_totp_if_passkey_factor(user.id).await?
+    } else if active(store, user.id).await? {
+        FactorRemoval::LastFactor
+    } else {
+        FactorRemoval::NotFound
+    };
+    match removal {
+        FactorRemoval::Removed => {}
+        FactorRemoval::LastFactor => return Err(AuthError::new(ErrorCode::Conflict)),
+        _ => return Err(AuthError::new(ErrorCode::NotFound)),
+    }
+    notice_after_change(cx, user, SecondFactorChange::Removed);
+    Ok(Reply::new(()))
+}
+
+/// Turns on the passkey as a second factor: `POST /v1/two-factor/passkey` (PKY-12, TFA-4).
+///
+/// One batch writes the choice and ten recovery codes. The response gives the codes one time.
+/// If the user has TOTP, the recovery codes of the user stay, and the list is empty.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, `reauthentication_required` for a session
+/// that is not fresh, `conflict` for a user with no passkey, `already_exists` when the choice is
+/// on, or an internal error.
+pub async fn enable_passkey(
+    cx: &Cx<'_>,
+    store: &dyn TwoFactorStore,
+) -> Result<Reply<RecoveryCodes>, AuthError> {
+    let user = fresh_session_user(cx)?;
+    if !has_passkey(cx, user.id).await? {
+        return Err(AuthError::new(ErrorCode::Conflict));
+    }
+    let (codes, rows) = new_recovery_codes(cx.auth(), user.id)?;
+    let at = now(cx.auth())?;
+    let recovery_codes = match store.enable_passkey_factor(user.id, at, &rows).await {
+        Ok(PasskeyFactorEnabled::WithNewCodes) => codes,
+        Ok(PasskeyFactorEnabled::WithKeptCodes) => Vec::new(),
+        Ok(_) => return Err(AuthError::new(ErrorCode::AlreadyExists)),
+        // STO-19: a deletion of the user won the race.
+        Err(StoreError::Deleted) => return Err(AuthError::new(ErrorCode::NotFound)),
+        Err(error) => return Err(error.into()),
+    };
+    notice_after_change(cx, &user, SecondFactorChange::Added);
+    Ok(Reply::new(RecoveryCodes { recovery_codes }))
+}
+
+/// Turns off the passkey as a second factor: `DELETE /v1/two-factor/passkey` (PKY-12, TFA-8).
+///
+/// The passkeys stay as sign-in methods. If the user has no TOTP, the recovery codes go away.
+///
+/// # Errors
+///
+/// Returns `unauthenticated` with no session, `reauthentication_required` for a session
+/// that is not fresh, `not_found` when the choice is off, `conflict` if a second factor is
+/// necessary for the user and the user has no TOTP, the error of a rule, or an internal error.
+pub async fn disable_passkey(
+    cx: &Cx<'_>,
+    store: &dyn TwoFactorStore,
+) -> Result<Reply<()>, AuthError> {
+    let user = fresh_session_user(cx)?;
+    // TFA-8: the same race as for `delete_totp` gives the same result. Under the rule, the store
+    // examines TOTP in the batch of the deletion. Thus a removal of TOTP at the same time cannot
+    // also succeed.
+    let removed = if second_factor_rule(cx, user.id).await? == SecondFactorRule::NotNecessary {
+        store.disable_passkey_factor(user.id).await?
+    } else {
+        match store.disable_passkey_factor_if_totp(user.id).await? {
+            FactorRemoval::Removed => true,
+            FactorRemoval::LastFactor => return Err(AuthError::new(ErrorCode::Conflict)),
+            _ => false,
+        }
+    };
+    if !removed {
+        return Err(AuthError::new(ErrorCode::NotFound));
+    }
+    notice_after_change(cx, &user, SecondFactorChange::Removed);
     Ok(Reply::new(()))
 }
 

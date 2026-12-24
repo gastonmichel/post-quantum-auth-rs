@@ -84,6 +84,7 @@ pub async fn sto_19_restore_user_brings_back_a_deleted_user_and_its_owned_rows<
 
 /// STO-19: the plan of a purge counts the rows that the purge removes in each table.
 /// The store counts only for a deleted user.
+#[allow(clippy::too_many_lines)] // It is a table of the rows of each feature.
 pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user_only<
     S: ConformanceStore,
 >(
@@ -140,8 +141,12 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
         .iter()
         .copied()
         .chain(
-            [("pqauth_totp", 0), ("pqauth_recovery_codes", 0)]
-                .map(|(table, rows)| TableRows { table, rows }),
+            [
+                ("pqauth_totp", 0),
+                ("pqauth_recovery_codes", 0),
+                ("pqauth_passkey_factors", 0),
+            ]
+            .map(|(table, rows)| TableRows { table, rows }),
         )
         .collect();
     let plan: Vec<TableRows> = store

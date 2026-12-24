@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes a recovery code that is not used, for a user with no active TOTP factor (PKY-12,\n-- TFA-4). The batch that writes the choice of a passkey runs it.\n-- Parameters: ? the identifier, ? the user, ? the key version of the MAC, ? the MAC,\n-- ? created_at, ? the user.\nINSERT INTO pqauth_recovery_codes (id, user_id, mac_key_version, mac, created_at, used_at)\nSELECT ?, ?, ?, ?, ?, NULL\nWHERE NOT EXISTS (\n    SELECT 1 FROM pqauth_totp AS t WHERE t.user_id = ? AND t.status = 'active'\n)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "cf36ea9903c596855fc83fa67bcd667d7aff9274453f2ca3d9adac9b1fe885d4"
+}

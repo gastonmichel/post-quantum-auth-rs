@@ -57,6 +57,8 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges",
     "sto_19_revoke_changes_nothing_for_a_deleted_user",
     "pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag",
+    "pky_12_find_factor_challenge_gives_the_challenge_of_its_digest",
+    "sto_19_find_factor_challenge_gives_no_challenge_of_a_deleted_user",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -976,6 +978,69 @@ pub async fn pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest<S: 
         ..written
     };
     assert_same_challenge(&found.unwrap(), &claimed);
+}
+
+/// Gives the challenge `n` of `user` with the purpose `purpose`.
+fn factor(n: u8, user: UserId, purpose: ChallengePurpose) -> Challenge {
+    Challenge {
+        purpose,
+        max_attempts: 5,
+        ..challenge(n, Some(user))
+    }
+}
+
+/// PKY-12: the find gives the challenge of a second factor or of a step-up of the digest, also
+/// after a claim. A challenge with a different purpose or a different digest is not found.
+pub async fn pky_12_find_factor_challenge_gives_the_challenge_of_its_digest<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let second = factor(1, ada.id, ChallengePurpose::PasskeySecondFactor);
+    let step_up = factor(2, ada.id, ChallengePurpose::PasskeyStepUp);
+    store.replace_challenge(&second).await.unwrap();
+    store.replace_challenge(&step_up).await.unwrap();
+    store.create_challenge(&sign_in(3)).await.unwrap();
+    store
+        .replace_challenge(&registration(4, ada.id))
+        .await
+        .unwrap();
+
+    let found = store.find_factor_challenge(&digest(1)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &second);
+    let found = store.find_factor_challenge(&digest(2)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &step_up);
+    for other in [3, 4, 5] {
+        let found = store.find_factor_challenge(&digest(other)).await.unwrap();
+        assert!(found.is_none(), "{other}");
+    }
+
+    assert_eq!(store.claim_challenge(second.id, at(5)).await, Ok(true));
+    let found = store.find_factor_challenge(&digest(1)).await.unwrap();
+    let claimed = Challenge {
+        consumed_at: Some(at(5)),
+        ..second
+    };
+    assert_same_challenge(&found.unwrap(), &claimed);
+}
+
+/// STO-19: the challenge of a second factor or of a step-up of a deleted user is not found.
+pub async fn sto_19_find_factor_challenge_gives_no_challenge_of_a_deleted_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let second = factor(1, ada.id, ChallengePurpose::PasskeySecondFactor);
+    store.replace_challenge(&second).await.unwrap();
+    case.mark_user_deleted(ada.id, at(1)).await;
+    let found = store.find_factor_challenge(&digest(1)).await;
+    assert!(matches!(found, Ok(None)), "{found:?}");
 }
 
 /// PKY-10: the delete keeps the last ML-DSA passkey of the user. A passkey with a classical

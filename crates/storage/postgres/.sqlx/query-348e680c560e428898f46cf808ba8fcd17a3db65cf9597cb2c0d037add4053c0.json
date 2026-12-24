@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the choice of a user whose principal is not deleted to use a passkey as a second\n-- factor (PKY-12, STO-19, STO-20).\n-- Parameters: $1 the user.\nSELECT 1 AS \"on!\"\nFROM pqauth_passkey_factors AS f\nJOIN pqauth_principals AS pr ON pr.id = f.user_id\nWHERE f.user_id = $1 AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "on!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "348e680c560e428898f46cf808ba8fcd17a3db65cf9597cb2c0d037add4053c0"
+}

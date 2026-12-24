@@ -131,6 +131,8 @@ struct State {
     totp: BTreeMap<UserId, pqauth_two_factor::store::StoredTotp>,
     /// The recovery code rows (TFA-4).
     recovery_codes: BTreeMap<pqauth_types::RecoveryCodeId, two_factor::RecoveryRow>,
+    /// The time of the choice of each user to use a passkey as a second factor (PKY-12).
+    passkey_factors: BTreeMap<UserId, Timestamp>,
     /// The flow rows of the provider sign-in (OAC-1).
     oauth_flows: BTreeMap<ChallengeId, pqauth_oauth_client::store::OAuthFlow>,
     /// The identities of the users at the providers (OAC-5).
@@ -223,6 +225,7 @@ impl State {
         self.email_changes.remove(&user);
         self.totp.remove(&user);
         self.recovery_codes.retain(|_, row| row.user_id != user);
+        self.passkey_factors.remove(&user);
         self.passkeys.retain(|_, row| row.user_id != user);
         self.identities
             .retain(|_, row| row.identity.user_id != user);
@@ -702,6 +705,8 @@ impl UserStore for MemoryStore {
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
                         | ChallengePurpose::PasskeyRegistration
+                        | ChallengePurpose::PasskeySecondFactor
+                        | ChallengePurpose::PasskeyStepUp
                 )
         }) {
             deny(challenge, at);
@@ -834,6 +839,10 @@ impl UserStore for MemoryStore {
                         .filter(|row| row.user_id == id)
                         .count(),
                 ),
+            ),
+            (
+                "pqauth_passkey_factors",
+                count(usize::from(state.passkey_factors.contains_key(&id))),
             ),
             ("pqauth_identities", count(identities.clone().count())),
             (
@@ -1230,6 +1239,8 @@ impl CredentialStore for MemoryStore {
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
                         | ChallengePurpose::PasskeyRegistration
+                        | ChallengePurpose::PasskeySecondFactor
+                        | ChallengePurpose::PasskeyStepUp
                 )
         }) {
             deny(sign_in, now);
@@ -1300,7 +1311,9 @@ impl CredentialStore for MemoryStore {
                 | ChallengePurpose::EmailSignIn
                 | ChallengePurpose::Handoff
                 | ChallengePurpose::StepUp
-                | ChallengePurpose::PasskeyRegistration => {
+                | ChallengePurpose::PasskeyRegistration
+                | ChallengePurpose::PasskeySecondFactor
+                | ChallengePurpose::PasskeyStepUp => {
                     deny(challenge, now);
                 }
                 ChallengePurpose::PasswordReset if challenge.expires_at > now => {
@@ -1603,6 +1616,8 @@ fn deny_user_sign_ins(state: &mut State, user: UserId, now: Timestamp) {
                     | ChallengePurpose::Handoff
                     | ChallengePurpose::StepUp
                     | ChallengePurpose::PasskeyRegistration
+                    | ChallengePurpose::PasskeySecondFactor
+                    | ChallengePurpose::PasskeyStepUp
             )
     }) {
         deny(challenge, now);
@@ -1869,6 +1884,8 @@ impl ChallengeStore for MemoryStore {
                         | ChallengePurpose::Handoff
                         | ChallengePurpose::StepUp
                         | ChallengePurpose::PasskeyRegistration
+                        | ChallengePurpose::PasskeySecondFactor
+                        | ChallengePurpose::PasskeyStepUp
                 )
         }) {
             deny(challenge, now);

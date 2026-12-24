@@ -57,3 +57,26 @@ fn pky_10_oac_5_the_delete_route_documents_the_error_last_sign_in_method() {
         "{delete}"
     );
 }
+
+#[test]
+fn pky_12_api_10_the_answer_of_a_factor_and_the_passkey_sign_in_share_one_assertion() {
+    let world = World::new();
+    let ada = world.client(1);
+    let answer = ada.send(
+        &world,
+        http::Method::GET,
+        "/v1/openapi.json",
+        &serde_json::json!({}),
+    );
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let schemas = &answer.body["components"]["schemas"];
+    let reference = "#/components/schemas/AssertionCredential";
+    assert_eq!(
+        schemas["PasskeySignInInput"]["properties"]["credential"]["$ref"],
+        reference
+    );
+    for input in ["VerifyChallengeInput", "StepUpInput"] {
+        let credential = &schemas[input]["properties"]["credential"];
+        assert_eq!(credential["anyOf"][0]["$ref"], reference, "{input}");
+    }
+}

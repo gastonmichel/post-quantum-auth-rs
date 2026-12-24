@@ -50,7 +50,7 @@
   <p class="why"><b>Why this is safe to add</b> An attacker must forge a sign-in signature at the time of the sign-in. Thus traffic that a person records today is of no use to a future quantum attacker. If such an attacker forges the passkey later, the attacker must still have the first factor. The first factor is quantum-safe. A factor that is never sufficient alone cannot make an account weaker than the account is without it. Against the attackers of today, it makes relayed and pasted credentials useless, because the signature is bound to the origin of the site.</p>
   <ul>
     <li>Users can still type recovery codes and TOTP codes. On an unknown browser, device confirmation is still necessary for these factors (<a href="sessions.html#SES-10">SES-10</a>).</li>
-    <li>A phishing page can ask for a code in place of the passkey. Thus the application has a setting that is off by default (decided on 2026-12-22). The setting applies to a user who has a passkey. When it is on, a TOTP code and an email code are not a second factor for this user. A recovery code always operates, because a user can lose the device.</li>
+    <li>A phishing page can ask for a code in place of the passkey. Thus the application has a setting that is off by default (decided on 2026-12-22). The setting applies to a user who has a passkey. When it is on, a TOTP code and an email code are not a second factor for this user. A recovery code always operates, because a user can lose the device. <a href="#PKY-12">PKY-12</a> gives the details.</li>
     <li>The interop crate stays opt-in and isolated (<a href="../01-principles.html#POL-1">POL-1</a>). A deployment that does not enable it accepts only ML-DSA passkeys.</li>
     <li>This decision changes <a href="#PKY-2">PKY-2</a> and <a href="#PKY-3">PKY-3</a> below. We wrote those records at a time when a classical passkey was permitted as the only factor.</li>
   </ul>
@@ -229,6 +229,74 @@
   <p class="alt"><b>Rejected</b> To keep all passkeys with only a notice, as for API keys. To delete all passkeys at each reset and each deny.</p>
 </article>
 
+<article class="decision" id="PKY-12">
+  <header><span class="id">PKY-12</span><span class="chip agreed">Agreed</span><h3>The user turns on the passkey as a second factor</h3></header>
+  <p>You decided on 2026-12-24 that a new passkey does not start a second-factor challenge. The passkey is a sign-in method at first. The user then turns on "also ask for my passkey", and gets the recovery codes.</p>
+  <p>The two-factor feature holds this choice, because it holds the recovery codes. The passkeys feature verifies the signature. It gives the kernel a <code>FactorVerifier</code> with the method <code>passkey</code>. Thus the two features do not depend on each other (<a href="../05-architecture.html#ARC-5">ARC-5</a>).</p>
+  <p><strong>To turn it on and off:</strong></p>
+  <ul>
+    <li><code>POST /v1/two-factor/passkey</code> turns it on. The session must be fresh. A user with no passkey gets <code>conflict</code>, and a second request gets <code>already_exists</code>.</li>
+    <li>One batch writes the choice and ten recovery codes. The answer shows the codes one time. If the user has TOTP, the recovery codes of the user stay, and the list in the answer is empty.</li>
+    <li><code>DELETE /v1/two-factor/passkey</code> turns it off. The session must be fresh. The passkeys stay as sign-in methods.</li>
+    <li>The recovery codes stay while the user has one of the two factors. The removal of the last factor deletes them.</li>
+    <li>Each change sends <code>SecondFactorChanged</code> and clears the skips of the known devices (<a href="two-factor.html#TFA-5">TFA-5</a>).</li>
+    <li>The choice has an effect only while the user has a passkey. If the user deletes the last passkey, the choice stays in the database. A new passkey is then a second factor immediately.</li>
+    <li>The removal of the factors by the application also turns off the choice (<a href="two-factor.html#TFA-4">TFA-4</a>). The passkeys stay.</li>
+  </ul>
+  <p><strong>The sign-in:</strong></p>
+  <ul>
+    <li>After the first factor, the gate offers <code>passkey</code> and <code>recovery_code</code>. If the user has TOTP, it also offers <code>totp</code>.</li>
+    <li>A user with this choice has a second factor (<a href="two-factor.html#TFA-8">TFA-8</a>). Thus the email code of <a href="two-factor.html#TFA-6">TFA-6</a> is not for this user.</li>
+    <li><code>POST /v1/challenges/{id}/passkey-options</code> gives the options. It examines the binding secret of the challenge (<a href="../06-http-api.html#API-7">API-7</a>). The options contain the passkeys of the user.</li>
+    <li>The WebAuthn challenge belongs to the pending sign-in. It is single-use, and it does not live longer than the pending sign-in. A new request ends the earlier one.</li>
+    <li>The answer goes to <code>POST /v1/challenges/{id}/verify</code> with the members <code>method</code> and <code>credential</code>. The checks of the signature, the flags and the counter are the checks of <a href="#PKY-10">PKY-10</a>.</li>
+    <li>The passkey must belong to the user of the pending sign-in. A missing user handle is permitted here, because the server knows the user. A different user handle is an error.</li>
+    <li>User verification is not necessary, because the first factor is a different proof. The session gets the method <code>passkey</code> and assurance 2.</li>
+    <li>The confirmation of an unknown browser stays before the second factor, as for each other factor (<a href="sessions.html#SES-10">SES-10</a>).</li>
+  </ul>
+  <p><strong>After a sign-in with a passkey</strong> and no user verification, the same passkey is not a second factor. The gate then offers <code>totp</code> and <code>recovery_code</code> to a user with TOTP. For a user with no TOTP, the sign-in completes at assurance 1.</p>
+  <p><strong>The step-up:</strong></p>
+  <ul>
+    <li>Each user with a passkey can use it for a step-up, also if the choice is off. The list of methods has <code>passkey</code> for this user.</li>
+    <li><code>POST /v1/reauthenticate/passkey/options</code> gives the options. The WebAuthn challenge belongs to the session that asked for it. The answer goes to <code>POST /v1/reauthenticate</code>.</li>
+    <li>With user verification, the step-up has assurance 2. Without it, the step-up has assurance 2 only if the session has a method that is not a passkey. If not, it has assurance 1.</li>
+    <li>If the choice is off, the passkey does not stop a step-up with an email link or a provider (<a href="sessions.html#SES-5">SES-5</a>).</li>
+  </ul>
+  <p><strong>The limits.</strong> An answer with a passkey counts on the five answers of its challenge. It does not count on the limits of the user, and a lock of the user does not stop it. Nobody can guess a signature. Thus a person who knows only the password cannot stop a user with a passkey (<a href="two-factor.html#TFA-7">TFA-7</a>).</p>
+  <p><strong>A necessary second factor:</strong></p>
+  <ul>
+    <li>A passkey after a different first factor satisfies the two values of the rule. It is not the mailbox. Thus the strict rule accepts each session that has the method <code>passkey</code> and assurance 2.</li>
+    <li>If the rule applies, the user cannot remove the last second factor. The error is <code>conflict</code>. The store examines the other factor in the batch of the removal. Thus two removals at the same time cannot remove the two factors.</li>
+    <li>If the rule applies and the choice is on, the user cannot delete the last ML-DSA passkey, also when the user has TOTP. The user first turns off the choice. The statement that deletes the passkey examines the other passkeys of the user.</li>
+    <li>If the rule applies and the choice is off, a password sign-in still asks for the enrollment of TOTP.</li>
+  </ul>
+  <p><strong>The setting that refuses codes</strong> (<a href="#PKY-8">PKY-8</a>) is <code>refuse_codes_with_passkey</code> of the two-factor configuration. The default is false. It applies to a user who has a passkey and an active second factor: TOTP or the choice.</p>
+  <ul>
+    <li>With the setting, the gate offers only <code>passkey</code> and <code>recovery_code</code> to this user. The step-up list also does not have the codes.</li>
+    <li>The server also refuses such a code if the client sends it.</li>
+    <li>A user with TOTP and a passkey gets this rule also if the choice is off. This user already has recovery codes.</li>
+    <li>For a user with a passkey and no second factor, the email code of the application stays. Without this exception, the setting removes the only second factor of the user.</li>
+    <li>After a sign-in with a passkey, the setting does not apply, because the user already gave a proof that a phishing page cannot get.</li>
+  </ul>
+  <p><strong>The details of the implementation</strong> (decided on 2026-12-24):</p>
+  <ul>
+    <li><code>GET /v1/two-factor</code> has the member <code>passkey</code>. It shows the stored choice, also when the user has no passkey at this time.</li>
+    <li>If the rule applies, <code>DELETE /v1/two-factor/passkey</code> turns off the choice only if the user has TOTP. If not, the answer is <code>conflict</code>, also when the user has no passkey. When the choice is off, the answer is <code>not_found</code>.</li>
+    <li>If the rule applies, <code>DELETE /v1/two-factor/totp</code> deletes TOTP only if the choice is on and the user has a passkey. If not, the answer is <code>conflict</code>. With no TOTP, the answer is <code>not_found</code>.</li>
+    <li>When the choice is on, the activation of TOTP still writes new recovery codes. The deletion of a TOTP enrollment that is not active keeps the codes.</li>
+    <li>A new request for the options ends the earlier WebAuthn challenge of the same user and the same purpose. This is also true for a different pending sign-in.</li>
+    <li>The WebAuthn challenge of a second factor accepts one correct answer. A wrong answer does not end it, and it counts only on the five answers of the pending sign-in. The WebAuthn challenge of a step-up accepts five answers.</li>
+    <li>The options keep the configured value of <code>userVerification</code>. But the server does not make user verification necessary for the second factor or for the step-up.</li>
+    <li>Each refused answer with a passkey gives <code>invalid_credentials</code>. The limit of each identifier (<a href="../05-architecture.html#ARC-7">ARC-7</a>) also applies to these answers.</li>
+    <li>For the assurance of a step-up without user verification, a handoff is not a different method.</li>
+    <li>The setting that refuses codes also refuses a TOTP step-up in a session of a passkey. The exception after a sign-in with a passkey is only for the sign-in.</li>
+    <li>A TOTP code that the setting refuses counts on the limits of the user only in a step-up. In a sign-in, the kernel refuses the method before it examines an answer, as for each method that the gate did not offer (<a href="two-factor.html#TFA-1">TFA-1</a>).</li>
+    <li>The capabilities document (<a href="../06-http-api.html#API-9">API-9</a>) does not show the setting. The gate and the step-up list already give the correct methods to the client.</li>
+  </ul>
+  <p><strong>Cost to know.</strong> Many users do not turn on the choice. For these users, a stolen password and the confirmation link are sufficient. We recommend that the application shows the choice after the registration of a passkey.</p>
+  <p class="alt"><b>Rejected</b> Each passkey turns on the second factor (this was the recommendation). A user who loses the device and the codes then loses the account. A passkey as a second factor only together with TOTP.</p>
+</article>
+
 <article class="decision" id="PKY-5">
   <header><span class="id">PKY-5</span><span class="chip agreed">Agreed</span><h3>pqauth decodes CBOR with its own strict decoder for a subset</h3></header>
   <p>For WebAuthn, pqauth must decode two small maps. It must also find the end of one CBOR item in the authenticator data. A decoder of about 200 lines in <code>pqauth-codec</code> does this. It accepts only definite-length, canonical forms and the types that WebAuthn uses (unsigned and negative integers, byte strings, text strings, arrays, maps). It rejects all other input, and this includes duplicate map keys and trailing bytes. No other part of pqauth uses CBOR.</p>
@@ -254,6 +322,8 @@
 <tr><td><code>GET /v1/passkeys</code></td><td>session</td><td>A list with id, name, algorithm, strength, backed up, created, last used</td></tr>
 <tr><td><code>PATCH /v1/passkeys/{id}</code></td><td>session</td><td>Changes the name</td></tr>
 <tr><td><code>DELETE /v1/passkeys/{id}</code></td><td>fresh session</td><td><code>204</code>. The server refuses the request if the passkey is the last sign-in method.</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/passkey-options</code></td><td>the binding secret of the challenge</td><td>The request options as JSON, with the passkeys of the user (PKY-12)</td></tr>
+<tr><td><code>POST /v1/reauthenticate/passkey/options</code></td><td>session</td><td>The request options as JSON, with the passkeys of the user (PKY-12)</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>

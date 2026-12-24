@@ -192,7 +192,8 @@ fn tfa_8_the_status_of_a_user_with_no_factor() {
     let body = json(&browser.get(&world, "/v1/two-factor"));
     assert_eq!(
         body,
-        serde_json::json!({"totp": null, "recovery_codes": 0, "trusted_devices": []})
+        // PKY-12 added the member `passkey`.
+        serde_json::json!({"totp": null, "passkey": false, "recovery_codes": 0, "trusted_devices": []})
     );
 }
 
@@ -207,7 +208,8 @@ fn tfa_8_delete_removes_the_factor_and_the_codes_and_sends_a_notice() {
     let body = json(&browser.get(&world, "/v1/two-factor"));
     assert_eq!(
         body,
-        serde_json::json!({"totp": null, "recovery_codes": 0, "trusted_devices": []})
+        // PKY-12 added the member `passkey`.
+        serde_json::json!({"totp": null, "passkey": false, "recovery_codes": 0, "trusted_devices": []})
     );
     assert!(matches!(
         world.first_factor(user),

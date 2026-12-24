@@ -341,6 +341,35 @@ pub async fn find_registration_challenge(
     .await
 }
 
+pub async fn find_factor_challenge(
+    store: &impl ListStore,
+    secret: &TokenDigest,
+) -> Result<Option<Challenge>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/passkeys/factor_challenge_find.sql" => ChallengeRow,
+        secret.as_bytes().as_slice(),
+    ));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
+            return Ok(None);
+        };
+        Ok(Some(Challenge {
+            id: id(&row.id)?,
+            purpose: purpose_from_text(&row.purpose)?,
+            user_id: row.user_id.as_deref().map(id).transpose()?,
+            secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+            attempts: count(row.attempts)?,
+            max_attempts: count(row.max_attempts)?,
+            created_at: timestamp(row.created_at)?,
+            expires_at: timestamp(row.expires_at)?,
+            consumed_at: optional_timestamp(row.consumed_at)?,
+            denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
+        }))
+    })
+    .await
+}
+
 pub async fn find_sign_in_challenge(
     store: &impl ListStore,
     secret: &TokenDigest,
@@ -512,6 +541,13 @@ macro_rules! passkey_store {
                     secret: &'a TokenDigest,
                 ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
                     Box::pin(lists::find_registration_challenge(self, secret))
+                }
+
+                fn find_factor_challenge<'a>(
+                    &'a self,
+                    secret: &'a TokenDigest,
+                ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+                    Box::pin(lists::find_factor_challenge(self, secret))
                 }
 
                 fn find_sign_in_challenge<'a>(

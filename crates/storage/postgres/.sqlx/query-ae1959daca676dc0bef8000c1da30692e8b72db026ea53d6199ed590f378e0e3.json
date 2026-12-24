@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Deletes the choice of a user to use a passkey as a second factor (PKY-12, TFA-4). The\n-- passkeys stay.\n-- Parameters: $1 the user.\nDELETE FROM pqauth_passkey_factors WHERE user_id = $1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae1959daca676dc0bef8000c1da30692e8b72db026ea53d6199ed590f378e0e3"
+}

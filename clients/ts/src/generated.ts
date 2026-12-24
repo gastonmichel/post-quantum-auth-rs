@@ -803,6 +803,7 @@ export type StartStepUpInput = {
 
 export type StepUpInput = {
   code?: string | null;
+  credential?: AssertionCredential | null;
   method: string;
   password?: string | null;
 };
@@ -822,6 +823,7 @@ export type TotpEnrollment = {
 };
 
 export type TwoFactorStatus = {
+  passkey: boolean;
   recovery_codes: number;
   totp?: string | null;
   trusted_devices: Array<DeviceSummary>;
@@ -875,6 +877,7 @@ export type UserView = {
 
 export type VerifyChallengeInput = {
   code?: string | null;
+  credential?: AssertionCredential | null;
   method: string;
   token?: string | null;
   trust_device?: boolean;
@@ -1949,6 +1952,7 @@ const kernelListSessions: Operation<KernelListSessionsCode> = {
 
 export type KernelReauthenticateInput = {
   code?: string;
+  credential?: AssertionCredential;
   method: string;
   password?: string;
 };
@@ -1964,7 +1968,7 @@ const kernelReauthenticate: Operation<KernelReauthenticateCode> = {
   method: "POST",
   path: "/v1/reauthenticate",
   query: [],
-  body: ["code", "method", "password"],
+  body: ["code", "credential", "method", "password"],
   answer: "json",
   codes: ["account_disabled", "internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: true,
@@ -2050,6 +2054,7 @@ const kernelSignOut: Operation<KernelSignOutCode> = {
 export type KernelVerifyChallengeInput = {
   id: string;
   code?: string;
+  credential?: AssertionCredential;
   method: string;
   token?: string;
   trust_device?: boolean;
@@ -2066,7 +2071,7 @@ const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
   method: "POST",
   path: "/v1/challenges/{id}/verify",
   query: [],
-  body: ["code", "method", "token", "trust_device"],
+  body: ["code", "credential", "method", "token", "trust_device"],
   answer: "json",
   codes: ["account_disabled", "challenge_consumed", "challenge_expired", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
@@ -3051,6 +3056,26 @@ const passkeysDelete: Operation<PasskeysDeleteCode> = {
   changesSession: false,
 };
 
+export type PasskeysFactorOptionsInput = {
+  id: string;
+};
+
+export type PasskeysFactorOptionsOutput = RequestOptions;
+
+export type PasskeysFactorOptionsCode = "challenge_consumed" | "challenge_expired" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const passkeysFactorOptions: Operation<PasskeysFactorOptionsCode> = {
+  id: "passkeys.factor_options",
+  method: "POST",
+  path: "/v1/challenges/{id}/passkey-options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["challenge_consumed", "challenge_expired", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
 export type PasskeysListOutput = PasskeyList;
 
 export type PasskeysListCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
@@ -3162,6 +3187,22 @@ const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
   codes: ["account_disabled", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
   changesSession: true,
+};
+
+export type PasskeysStepUpOptionsOutput = RequestOptions;
+
+export type PasskeysStepUpOptionsCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysStepUpOptions: Operation<PasskeysStepUpOptionsCode> = {
+  id: "passkeys.step_up_options",
+  method: "POST",
+  path: "/v1/reauthenticate/passkey/options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
 };
 
 export type PasswordlessCompleteEmailSignInInput = {
@@ -3438,6 +3479,38 @@ const twoFactorDeleteTotp: Operation<TwoFactorDeleteTotpCode> = {
   body: null,
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type TwoFactorDisablePasskeyOutput = undefined;
+
+export type TwoFactorDisablePasskeyCode = "conflict" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const twoFactorDisablePasskey: Operation<TwoFactorDisablePasskeyCode> = {
+  id: "two_factor.disable_passkey",
+  method: "DELETE",
+  path: "/v1/two-factor/passkey",
+  query: [],
+  body: null,
+  answer: "none",
+  codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type TwoFactorEnablePasskeyOutput = RecoveryCodes;
+
+export type TwoFactorEnablePasskeyCode = "already_exists" | "conflict" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const twoFactorEnablePasskey: Operation<TwoFactorEnablePasskeyCode> = {
+  id: "two_factor.enable_passkey",
+  method: "POST",
+  path: "/v1/two-factor/passkey",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["already_exists", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: false,
   changesSession: false,
 };
@@ -4152,6 +4225,12 @@ export interface Operations {
      */
     delete(input: PasskeysDeleteInput, options?: CallOptions): Promise<Result<PasskeysDeleteOutput, PasskeysDeleteCode>>;
     /**
+     * Gives the request options of a passkey as the second factor of a pending sign-in. A new request ends the earlier challenge.
+     *
+     * `POST /v1/challenges/{id}/passkey-options`
+     */
+    factorOptions(input: PasskeysFactorOptionsInput, options?: CallOptions): Promise<Result<PasskeysFactorOptionsOutput, PasskeysFactorOptionsCode>>;
+    /**
      * Lists the passkeys of the user, without the public keys and the credential identifiers.
      *
      * `GET /v1/passkeys`
@@ -4187,6 +4266,12 @@ export interface Operations {
      * `POST /v1/sign-in/passkey/verify`
      */
     signInVerify(input: PasskeysSignInVerifyInput, options?: CallOptions): Promise<Result<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>>;
+    /**
+     * Gives the request options of a passkey step-up of the session. A new request ends the earlier challenge.
+     *
+     * `POST /v1/reauthenticate/passkey/options`
+     */
+    stepUpOptions(options?: CallOptions): Promise<Result<PasskeysStepUpOptionsOutput, PasskeysStepUpOptionsCode>>;
   };
   passwordless: {
     /**
@@ -4277,6 +4362,18 @@ export interface Operations {
      * `DELETE /v1/two-factor/totp`
      */
     deleteTotp(options?: CallOptions): Promise<Result<TwoFactorDeleteTotpOutput, TwoFactorDeleteTotpCode>>;
+    /**
+     * Turns off the passkey as a second factor. The passkeys stay as sign-in methods.
+     *
+     * `DELETE /v1/two-factor/passkey`
+     */
+    disablePasskey(options?: CallOptions): Promise<Result<TwoFactorDisablePasskeyOutput, TwoFactorDisablePasskeyCode>>;
+    /**
+     * Turns on the passkey as a second factor, and gives the recovery codes one time. The list is empty if the user has TOTP.
+     *
+     * `POST /v1/two-factor/passkey`
+     */
+    enablePasskey(options?: CallOptions): Promise<Result<TwoFactorEnablePasskeyOutput, TwoFactorEnablePasskeyCode>>;
     /**
      * Starts a TOTP enrollment and gives the otpauth URI. The factor stays pending until a valid code confirms it.
      *
@@ -4426,12 +4523,14 @@ export function operations(send: Send): Operations {
     },
     passkeys: {
       delete: (input, options) => send<PasskeysDeleteOutput, PasskeysDeleteCode>(passkeysDelete, input, options),
+      factorOptions: (input, options) => send<PasskeysFactorOptionsOutput, PasskeysFactorOptionsCode>(passkeysFactorOptions, input, options),
       list: (options) => send<PasskeysListOutput, PasskeysListCode>(passkeysList, undefined, options),
       registrationOptions: (options) => send<PasskeysRegistrationOptionsOutput, PasskeysRegistrationOptionsCode>(passkeysRegistrationOptions, undefined, options),
       registrationVerify: (input, options) => send<PasskeysRegistrationVerifyOutput, PasskeysRegistrationVerifyCode>(passkeysRegistrationVerify, input, options),
       rename: (input, options) => send<PasskeysRenameOutput, PasskeysRenameCode>(passkeysRename, input, options),
       signInOptions: (options) => send<PasskeysSignInOptionsOutput, PasskeysSignInOptionsCode>(passkeysSignInOptions, undefined, options),
       signInVerify: (input, options) => send<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>(passkeysSignInVerify, input, options),
+      stepUpOptions: (options) => send<PasskeysStepUpOptionsOutput, PasskeysStepUpOptionsCode>(passkeysStepUpOptions, undefined, options),
     },
     passwordless: {
       completeEmailSignIn: (input, options) => send<PasswordlessCompleteEmailSignInOutput, PasswordlessCompleteEmailSignInCode>(passwordlessCompleteEmailSignIn, input, options),
@@ -4452,6 +4551,8 @@ export function operations(send: Send): Operations {
       confirmEnrollment: (input, options) => send<TwoFactorConfirmEnrollmentOutput, TwoFactorConfirmEnrollmentCode>(twoFactorConfirmEnrollment, input, options),
       confirmTotp: (input, options) => send<TwoFactorConfirmTotpOutput, TwoFactorConfirmTotpCode>(twoFactorConfirmTotp, input, options),
       deleteTotp: (options) => send<TwoFactorDeleteTotpOutput, TwoFactorDeleteTotpCode>(twoFactorDeleteTotp, undefined, options),
+      disablePasskey: (options) => send<TwoFactorDisablePasskeyOutput, TwoFactorDisablePasskeyCode>(twoFactorDisablePasskey, undefined, options),
+      enablePasskey: (options) => send<TwoFactorEnablePasskeyOutput, TwoFactorEnablePasskeyCode>(twoFactorEnablePasskey, undefined, options),
       enrollTotp: (options) => send<TwoFactorEnrollTotpOutput, TwoFactorEnrollTotpCode>(twoFactorEnrollTotp, undefined, options),
       replaceRecoveryCodes: (options) => send<TwoFactorReplaceRecoveryCodesOutput, TwoFactorReplaceRecoveryCodesCode>(twoFactorReplaceRecoveryCodes, undefined, options),
       startEnrollment: (input, options) => send<TwoFactorStartEnrollmentOutput, TwoFactorStartEnrollmentCode>(twoFactorStartEnrollment, input, options),

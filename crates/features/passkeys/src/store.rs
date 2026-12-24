@@ -302,6 +302,18 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
 
+    /// Finds the challenge with the secret digest `digest` and the purpose
+    /// `passkey_second_factor` or `passkey_step_up`, for a user that is not deleted (PKY-12,
+    /// STO-19). One statement.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the purpose,
+    /// the user and the expiry, and the claim examines the expiry and the consumption again
+    /// (ARC-6).
+    fn find_factor_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
     /// Deletes the passkey `id` of `user` with its transports, only if the user has a different
     /// passkey with an algorithm of [`ML_DSA_ALGORITHMS`] (PKY-10, STO-14). One statement, or one
     /// batch that locks the user first (STO-3).

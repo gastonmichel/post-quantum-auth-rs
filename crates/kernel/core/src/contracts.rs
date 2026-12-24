@@ -98,6 +98,25 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 
+    /// Verifies the answer as [`verify`](Self::verify), and gives the proof of the answer
+    /// (PKY-12). The kernel calls this function.
+    ///
+    /// The default calls [`verify`](Self::verify) and gives [`FactorProof::default`]: a
+    /// symmetric factor with no user verification. A verifier with a different proof, for example
+    /// a passkey, implements this function.
+    fn verify_answer<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        challenge: Option<ChallengeId>,
+        answer: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<FactorProof, AuthError>> {
+        Box::pin(async move {
+            self.verify(cx, user, challenge, answer).await?;
+            Ok(FactorProof::default())
+        })
+    }
+
     /// Gives `true` if `user` can answer with this verifier at this time (SES-5). The default
     /// is `true`.
     ///
@@ -111,6 +130,35 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
         _user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async { Ok(true) })
+    }
+}
+
+/// The proof of a correct answer that a [`FactorVerifier`] gives to the kernel (PKY-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FactorProof {
+    /// The strength of the factor (SES-4). The session keeps it with the method.
+    pub strength: Strength,
+    /// `true` if the authenticator verified the user for a passkey answer (PKY-12). Set `true`
+    /// only if the flag UV of the signed authenticator data is set.
+    pub user_verified: bool,
+}
+
+impl FactorProof {
+    /// Makes the proof of an answer with `strength` and the user verification `user_verified`.
+    #[must_use]
+    pub const fn new(strength: Strength, user_verified: bool) -> Self {
+        Self {
+            strength,
+            user_verified,
+        }
+    }
+}
+
+impl Default for FactorProof {
+    /// A symmetric factor with no user verification, for example a TOTP code.
+    fn default() -> Self {
+        Self::new(Strength::Symmetric, false)
     }
 }
 
@@ -239,6 +287,19 @@ pub trait SecondFactorStatus: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Gives `true` if `user` turned on the passkey as a second factor in this feature (PKY-12),
+    /// also while the user has no passkey. The default is `false`.
+    ///
+    /// The passkeys feature uses the value through [`has_passkey_choice`]. Under a rule of TFA-8,
+    /// the user cannot delete the last ML-DSA passkey while the choice is on.
+    fn has_passkey_choice<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// The rule "this user can never skip the second factor on a known device" (TFA-5, TFA-8).
@@ -388,6 +449,8 @@ pub trait FirstFactorStatus: MaybeSend + MaybeSync {
 pub enum StepUpMethod {
     /// The password of the user.
     Password,
+    /// A passkey (PKY-12).
+    Passkey,
     /// A TOTP code.
     Totp,
     /// A recovery code.
@@ -406,6 +469,7 @@ impl StepUpMethod {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Password => "password",
+            Self::Passkey => "passkey",
             Self::Totp => "totp",
             Self::RecoveryCode => "recovery_code",
             Self::EmailCode => "email_code",
@@ -1183,6 +1247,22 @@ impl Contracts {
 pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
     for status in &cx.auth().contracts().second_factor_statuses {
         if status.has_second_factor(cx, user).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Gives `true` if a feature says that `user` turned on the passkey as a second factor (PKY-12).
+///
+/// With no feature that gives the value, no user has the choice.
+///
+/// # Errors
+///
+/// Returns the error of a feature, for example an internal error of its store.
+pub async fn has_passkey_choice(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+    for status in &cx.auth().contracts().second_factor_statuses {
+        if status.has_passkey_choice(cx, user).await? {
             return Ok(true);
         }
     }

@@ -1,6 +1,6 @@
 //! The contracts of the feature with the kernel (ARC-5, TFA-1, TFA-8): the sign-in gate,
 //! the verifiers of a TOTP code and of a recovery code, and the value "the user has a
-//! second factor". This module also makes and examines the recovery codes (TFA-4).
+//! second factor", with the passkey as a second factor (PKY-12). This module also makes and examines the recovery codes (TFA-4).
 
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use pqauth_core::contracts::{
 use pqauth_core::feature::RawInput;
 use pqauth_core::mail::{OutboundEmail, RecoveryCodeUsed, SecondFactorChange};
 use pqauth_core::ports::BoxFuture;
+use pqauth_core::session::AuthMethod;
 use pqauth_core::sign_in::skips_second_factor;
 use pqauth_core::store::{Committed, StoreError};
 use pqauth_core::user::User;
@@ -26,10 +27,12 @@ use crate::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
 use crate::support::{SecretText, internal, new_id, now, request_data, send_mail};
 use crate::{recovery, totp};
 
-/// The gate: a user with an active factor must answer a TOTP code or a recovery code (TFA-1),
-/// but not on a known device that skips the second factor (TFA-5).
+/// The gate: a user with an active factor must answer a TOTP code, a passkey or a recovery code
+/// (TFA-1, PKY-12), but not on a known device that skips the second factor (TFA-5).
 pub(crate) struct Gate {
     pub(crate) store: Arc<dyn TwoFactorStore>,
+    /// The setting `refuse_codes_with_passkey` (PKY-12).
+    pub(crate) refuse_codes: bool,
 }
 
 impl SignInGate for Gate {
@@ -39,17 +42,35 @@ impl SignInGate for Gate {
         attempt: &'a Authenticated,
     ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
         Box::pin(async move {
+            let user = attempt.user_id;
+            let totp = active(self.store.as_ref(), user).await?;
+            // PKY-12: after a sign-in with a passkey, the same passkey is not a second factor.
+            let passkey = attempt.method != AuthMethod::Passkey
+                && passkey_factor(cx, self.store.as_ref(), user).await?;
             // TFA-5: a device with a valid skip signs in with the first factor only.
-            if active(self.store.as_ref(), attempt.user_id).await?
-                && !skips_second_factor(cx, attempt.user_id).await?
-            {
-                Ok(GateDecision::Challenge(vec![
-                    FactorKind::Totp,
-                    FactorKind::RecoveryCode,
-                ]))
-            } else {
-                Ok(GateDecision::Permit)
+            if !(totp || passkey) || skips_second_factor(cx, user).await? {
+                return Ok(GateDecision::Permit);
             }
+            // PKY-12: with the setting, a code is not a second factor of a user with a passkey.
+            // After a sign-in with a passkey, the setting does not apply.
+            if self.refuse_codes
+                && attempt.method != AuthMethod::Passkey
+                && has_passkey(cx, user).await?
+            {
+                return Ok(GateDecision::Challenge(vec![
+                    FactorKind::Passkey,
+                    FactorKind::RecoveryCode,
+                ]));
+            }
+            let mut methods = Vec::with_capacity(3);
+            if totp {
+                methods.push(FactorKind::Totp);
+            }
+            if passkey {
+                methods.push(FactorKind::Passkey);
+            }
+            methods.push(FactorKind::RecoveryCode);
+            Ok(GateDecision::Challenge(methods))
         })
     }
 }
@@ -57,6 +78,15 @@ impl SignInGate for Gate {
 /// The verifier of a TOTP code (TFA-3).
 pub(crate) struct TotpVerifier {
     pub(crate) store: Arc<dyn TwoFactorStore>,
+    /// The setting `refuse_codes_with_passkey` (PKY-12).
+    pub(crate) refuse_codes: bool,
+}
+
+impl TotpVerifier {
+    /// Gives `true` if the setting refuses a TOTP code of `user` for a step-up (PKY-12).
+    async fn refused(&self, cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+        Ok(self.refuse_codes && has_passkey(cx, user).await?)
+    }
 }
 
 impl FactorVerifier for TotpVerifier {
@@ -68,10 +98,15 @@ impl FactorVerifier for TotpVerifier {
         &'a self,
         cx: &'a Cx<'a>,
         user: UserId,
-        _challenge: Option<ChallengeId>,
+        challenge: Option<ChallengeId>,
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
+            // PKY-12: the gate does not offer the code of a pending sign-in, and the kernel
+            // refuses a method that the gate did not offer (TFA-1).
+            if challenge.is_none() && self.refused(cx, user).await? {
+                return Err(AuthError::new(ErrorCode::ValidationFailed));
+            }
             let code = answer_code(answer)?;
             let auth = cx.auth();
             let Some(stored) = self.store.find_totp(user).await? else {
@@ -92,6 +127,18 @@ impl FactorVerifier for TotpVerifier {
             } else {
                 Err(wrong())
             }
+        })
+    }
+
+    /// PKY-12: a user with only the passkey as a second factor has no TOTP code. With the
+    /// setting, a user with a passkey cannot use the code.
+    fn available<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            Ok(active(self.store.as_ref(), user).await? && !self.refused(cx, user).await?)
         })
     }
 }
@@ -151,10 +198,22 @@ pub(crate) struct Status {
 impl SecondFactorStatus for Status {
     fn has_second_factor<'a>(
         &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move {
+            let store = self.store.as_ref();
+            Ok(active(store, user).await? || passkey_factor(cx, store, user).await?)
+        })
+    }
+
+    /// PKY-12: the stored choice, also while the user has no passkey.
+    fn has_passkey_choice<'a>(
+        &'a self,
         _cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
-        Box::pin(async move { active(self.store.as_ref(), user).await })
+        Box::pin(async move { Ok(self.store.has_passkey_factor(user).await?) })
     }
 }
 
@@ -198,8 +257,30 @@ impl SecondFactorRemoval for Removal {
     }
 }
 
+/// Gives `true` if `user` has a passkey: the verifier of the method `passkey` can answer for
+/// the user (PKY-12). The passkeys feature gives this verifier. Thus this feature reads no table
+/// of the passkeys feature (ARC-5).
+pub(crate) async fn has_passkey(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+    for verifier in cx.auth().contracts().factor_verifiers() {
+        if verifier.kind() == FactorKind::Passkey && verifier.available(cx, user).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Gives `true` if the passkey is a second factor of `user`: the choice is on and the user has
+/// a passkey (PKY-12).
+pub(crate) async fn passkey_factor(
+    cx: &Cx<'_>,
+    store: &dyn TwoFactorStore,
+    user: UserId,
+) -> Result<bool, AuthError> {
+    Ok(store.has_passkey_factor(user).await? && has_passkey(cx, user).await?)
+}
+
 /// Gives `true` if `user` has an active TOTP factor.
-async fn active(store: &dyn TwoFactorStore, user: UserId) -> Result<bool, AuthError> {
+pub(crate) async fn active(store: &dyn TwoFactorStore, user: UserId) -> Result<bool, AuthError> {
     let stored = store.find_totp(user).await?;
     Ok(stored.is_some_and(|row| row.status == TotpStatus::Active))
 }

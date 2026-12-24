@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, KeyUse};
+use pqauth_core::contracts::{Contracts, FactorKind, KeyUse};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -19,9 +19,9 @@ use crate::enrollment::{
 use crate::factors::{Gate, RecoveryCodeVerifier, Removal, Status, TotpVerifier};
 use crate::import::{ImportTotp, import_totp};
 use crate::manage::{
-    ClearTrustedDevice, ConfirmTotp, DeleteTotp, EnrollTotp, GetTwoFactor, ReplaceRecoveryCodes,
-    clear_trusted_device, confirm_totp, delete_totp, enroll_totp, get_status,
-    replace_recovery_codes,
+    ClearTrustedDevice, ConfirmTotp, DeleteTotp, DisablePasskey, EnablePasskey, EnrollTotp,
+    GetTwoFactor, ReplaceRecoveryCodes, clear_trusted_device, confirm_totp, delete_totp,
+    disable_passkey, enable_passkey, enroll_totp, get_status, replace_recovery_codes,
 };
 use crate::store::TwoFactorStore;
 
@@ -58,7 +58,7 @@ const PENDING: [ErrorCode; 6] = [
     ErrorCode::RateLimited,
 ];
 
-static ROUTES: [Route; 8] = [
+static ROUTES: [Route; 10] = [
     Route {
         method: Method::Get,
         path: "/v1/two-factor",
@@ -123,6 +123,49 @@ static ROUTES: [Route; 8] = [
         describe: || {
             OperationDoc::of::<DeleteTotp>(
                 "Removes the TOTP factor and the recovery codes.",
+                &[
+                    FRESH[0],
+                    FRESH[1],
+                    FRESH[2],
+                    ErrorCode::NotFound,
+                    ErrorCode::Conflict,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/two-factor/passkey",
+        operation: EnablePasskey::ID,
+        input: InputSource::None,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<EnablePasskey>(
+                "Turns on the passkey as a second factor, and gives the recovery codes one time. The list is empty if the user has TOTP.",
+                &[
+                    FRESH[0],
+                    FRESH[1],
+                    FRESH[2],
+                    ErrorCode::Conflict,
+                    ErrorCode::AlreadyExists,
+                    ErrorCode::NotFound,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Delete,
+        path: "/v1/two-factor/passkey",
+        operation: DisablePasskey::ID,
+        input: InputSource::None,
+        requires: Requirement::FreshSession,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<DisablePasskey>(
+                "Turns off the passkey as a second factor. The passkeys stay as sign-in methods.",
                 &[
                     FRESH[0],
                     FRESH[1],
@@ -229,9 +272,11 @@ impl Feature for TwoFactor {
         // TFA-1: the gate runs after each first factor. The verifiers answer the challenge.
         reg.sign_in_gate(Arc::new(Gate {
             store: Arc::clone(&self.store),
+            refuse_codes: self.config.refuse_codes_with_passkey,
         }));
         reg.factor_verifier(Arc::new(TotpVerifier {
             store: Arc::clone(&self.store),
+            refuse_codes: self.config.refuse_codes_with_passkey,
         }));
         reg.factor_verifier(Arc::new(RecoveryCodeVerifier {
             store: Arc::clone(&self.store),
@@ -268,6 +313,8 @@ impl Feature for TwoFactor {
                 EnrollTotp::ID => encode(enroll_totp(cx, &self.config, store).await?),
                 ConfirmTotp::ID => encode(confirm_totp(cx, store, decode(input)?).await?),
                 DeleteTotp::ID => encode(delete_totp(cx, store).await?),
+                EnablePasskey::ID => encode(enable_passkey(cx, store).await?),
+                DisablePasskey::ID => encode(disable_passkey(cx, store).await?),
                 StartEnrollment::ID => {
                     encode(start_enrollment(cx, &self.config, store, &decode(input)?).await?)
                 }
@@ -295,6 +342,15 @@ impl Feature for TwoFactor {
     fn required_ports(&self) -> &'static [RequiredPort] {
         // TFA-4, TFA-8: each change of a factor sends a notice.
         &[RequiredPort::Mailer]
+    }
+
+    fn required_factors(&self) -> Vec<FactorKind> {
+        // PKY-12: the setting that refuses the codes needs the verifier of the passkeys feature.
+        if self.config.refuse_codes_with_passkey {
+            vec![FactorKind::Passkey]
+        } else {
+            Vec::new()
+        }
     }
 }
 

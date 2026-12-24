@@ -765,9 +765,10 @@ fn pky_10_tfa_8_a_handoff_from_a_passkey_without_user_verification_follows_the_r
         // Without user verification, the session has assurance 1.
         (Necessary, 1, &[Passkey][..], refused),
         (NecessaryNotMailbox, 1, &[Passkey], refused),
-        // An email code gives assurance 2, but the strict rule refuses the mailbox.
+        // PKY-12: each session with a passkey at assurance 2 has a proof that is not the
+        // mailbox. Thus the strict rule also accepts it.
         (Necessary, 2, &[Passkey, EmailCode], Ok(())),
-        (NecessaryNotMailbox, 2, &[Passkey, EmailCode], refused),
+        (NecessaryNotMailbox, 2, &[Passkey, EmailCode], Ok(())),
     ] {
         let world = world(value, Has::Nothing);
         let user = world.user(1);

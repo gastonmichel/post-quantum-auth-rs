@@ -49,6 +49,18 @@ cases! { qa_3_d1_runs_each_case_of_the_two_factor_suite, TWO_FACTOR_CASES;
     tfa_3_import_totp_writes_an_active_factor_one_time,
     tfa_3_import_totp_that_fails_writes_nothing,
     tfa_3_concurrent_imports_give_one_success,
+    pky_12_enable_passkey_factor_writes_the_choice_and_the_codes,
+    pky_12_enable_passkey_factor_keeps_the_codes_of_an_active_totp_factor,
+    pky_12_concurrent_enables_give_one_choice_and_one_set,
+    pky_12_disable_passkey_factor_deletes_the_choice_and_the_last_codes,
+    pky_12_the_codes_stay_while_the_user_has_one_of_the_two_factors,
+    pky_12_replace_recovery_codes_accepts_the_choice,
+    pky_12_remove_factors_removes_the_choice_and_the_totp_factor,
+    pky_12_sto_19_the_choice_of_a_deleted_user_does_not_operate,
+    pky_12_sto_19_count_purge_counts_the_choice_and_the_purge_deletes_it,
+    pky_12_tfa_8_delete_totp_if_passkey_factor_needs_the_choice,
+    pky_12_tfa_8_disable_passkey_factor_if_totp_needs_an_active_totp_factor,
+    pky_12_tfa_8_concurrent_removals_of_the_two_factors_leave_one,
 }
 
 fn now() -> Check<Timestamp> {

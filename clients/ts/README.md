@@ -97,6 +97,7 @@ while (challenge) {
 - Only a client with the bearer transport gets `binding`. A browser has this secret in a cookie.
 - An incorrect answer gives `invalid_credentials`. The challenge stays open until the limit of attempts, thus you can ask the user again.
 - The methods `totp`, `recovery_code` and `email_code` take the field `code`. The method `device_confirmation` takes the field `token`, from the link in the email.
+- The method `passkey` takes the field `credential`: the assertion of the browser in the JSON form of WebAuthn (PKY-12). Get the options first with `client.passkeys.factorOptions`.
 - For the method `totp_enrollment`, use `client.twoFactor.startEnrollment` and `client.twoFactor.confirmEnrollment`.
 
 ## Prove presence again
@@ -115,7 +116,7 @@ if (result.code === "reauthentication_required") {
 }
 ```
 
-The method `email_link` uses `client.passwordless.requestEmailStepUp`. The method `provider` uses `client.oauthClient.startStepUp`.
+The method `email_link` uses `client.passwordless.requestEmailStepUp`. The method `provider` uses `client.oauthClient.startStepUp`. The method `passkey` takes the field `credential`, with the options of `client.passkeys.stepUpOptions`.
 
 ## Session store
 

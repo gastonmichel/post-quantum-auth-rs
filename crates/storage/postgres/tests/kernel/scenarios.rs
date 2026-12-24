@@ -36,3 +36,10 @@ pqauth_testkit::two_factor_scenarios! { harness;
     #[test] fn tfa_1_scenario_a_deletion_ends_the_pending_challenge;
     #[test] fn tfa_1_scenario_an_email_change_ends_the_pending_challenge;
 }
+
+// The scenarios of a passkey as a second factor also need the two-factor feature and the
+// passkeys feature (PKY-12).
+#[cfg(all(feature = "two-factor", feature = "passkeys"))]
+pqauth_testkit::passkey_factor_scenarios! { harness;
+    #[test] fn pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up;
+}

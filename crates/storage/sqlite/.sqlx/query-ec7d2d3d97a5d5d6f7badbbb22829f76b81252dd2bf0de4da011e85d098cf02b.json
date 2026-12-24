@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Writes the choice of a user to use a passkey as a second factor (PKY-12). The batch finds\n-- the user first. A choice that exists stays, and the statement then changes no row.\n-- Parameters: ? the user, ? created_at.\nINSERT INTO pqauth_passkey_factors (user_id, created_at)\nVALUES (?, ?)\nON CONFLICT (user_id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ec7d2d3d97a5d5d6f7badbbb22829f76b81252dd2bf0de4da011e85d098cf02b"
+}

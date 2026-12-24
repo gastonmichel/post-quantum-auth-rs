@@ -469,3 +469,19 @@ test("api_7_ses_5_the_code_of_a_factor_goes_in_the_body", async () => {
   deepEqual(sent[0]?.body, { ...answer, token_transport: "cookie" });
   deepEqual(sent[1]?.body, { ...answer, token_transport: "cookie" });
 });
+
+test("pky_12_api_7_the_assertion_of_a_passkey_goes_in_the_body", async () => {
+  const { fetch, sent } = fakeFetch(json({ status: "complete" }), json({ status: "complete" }));
+  const client = createClient({ baseUrl, fetch });
+  const credential = {
+    id: "Y3JlZA",
+    rawId: "Y3JlZA",
+    type: "public-key",
+    response: { clientDataJSON: "e30", authenticatorData: "AAAA", signature: "c2ln" },
+  };
+  const answer = { method: "passkey", credential };
+  await client.kernel.verifyChallenge({ id: "c1", ...answer });
+  await client.kernel.reauthenticate(answer);
+  deepEqual(sent[0]?.body, { ...answer, token_transport: "cookie" });
+  deepEqual(sent[1]?.body, { ...answer, token_transport: "cookie" });
+});

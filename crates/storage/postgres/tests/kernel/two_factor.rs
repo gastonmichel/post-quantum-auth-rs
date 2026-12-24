@@ -16,12 +16,14 @@ use pqauth_crypto::password::PasswordHash;
 use pqauth_crypto::seal::Sealed;
 use pqauth_store_postgres::PgStore;
 use pqauth_two_factor::store::{
-    NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _,
+    FactorRemoval, NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore as _,
 };
 use pqauth_types::{ChallengeId, DeviceId, Email, EnrollmentId, RecoveryCodeId, Timestamp, UserId};
 use sqlx::types::Uuid;
 
-use crate::support::{TestDatabase, commit_when_a_connection_waits, run};
+use crate::support::{
+    TestDatabase, commit_when_a_connection_waits, commit_when_connections_wait, run,
+};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_unix_micros(1_796_460_191_000_000 + seconds * 1_000_000).unwrap()
@@ -433,5 +435,42 @@ fn tfa_3_tfa_4_an_import_during_a_removal_keeps_its_recovery_codes() {
         assert_eq!(import.await.unwrap(), Ok(true));
         assert!(store.find_totp(user_id()).await.unwrap().is_some());
         assert_eq!(store.count_recovery_codes(user_id()).await, Ok(2));
+    });
+}
+
+/// The removal of TOTP and the removal of the choice start at the same time, and each one waits
+/// for the lock of the user. Each batch examines the other factor after the lock. Thus the second
+/// batch sees the result of the first one, and the user keeps one factor (PKY-12, TFA-8).
+#[test]
+fn pky_12_tfa_8_two_removals_of_the_two_factors_at_the_same_time_leave_one() {
+    let database = TestDatabase::migrated("pky_12_last_factor");
+    run(async {
+        let pool = database.pool().await;
+        let store = PgStore::new(pool.clone());
+        Change::Delete.given(&store).await;
+        let enabled = store.enable_passkey_factor(user_id(), at(1), &[]).await;
+        assert!(enabled.is_ok(), "{enabled:?}");
+        let sql = include_str!("../../sql/kernel/user_sessions_lock.sql");
+        let held = lock_row(&pool, sql, user_id().to_string()).await;
+        let totp = {
+            let store = store.clone();
+            tokio::spawn(async move { store.delete_totp_if_passkey_factor(user_id()).await })
+        };
+        let choice = {
+            let store = store.clone();
+            tokio::spawn(async move { store.disable_passkey_factor_if_totp(user_id()).await })
+        };
+        let tasks = [totp, choice];
+        commit_when_connections_wait(&pool, held, 2, &tasks).await;
+        let mut results = Vec::new();
+        for task in tasks {
+            results.push(task.await.unwrap().unwrap());
+        }
+        let removed = results.iter().filter(|r| **r == FactorRemoval::Removed);
+        assert_eq!(removed.count(), 1, "{results:?}");
+        assert!(results.contains(&FactorRemoval::LastFactor), "{results:?}");
+        let totp = store.find_totp(user_id()).await.unwrap().is_some();
+        let choice = store.has_passkey_factor(user_id()).await.unwrap();
+        assert!(totp != choice, "TOTP: {totp}, choice: {choice}");
     });
 }

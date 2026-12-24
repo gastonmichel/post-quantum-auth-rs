@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::config::{PasskeysConfig, RelyingParty, problems};
+use crate::second_factor::PasskeyVerifier;
 use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
 use crate::support::{internal, notify_change, record_deleted, record_event};
 use crate::types::{
@@ -96,7 +97,17 @@ operation! {
     PasskeySignInVerify = "passkeys.sign_in_verify": PasskeySignInInput => SignInOutput
 }
 
-static ROUTES: [Route; 7] = [
+operation! {
+    /// The operation of `POST /v1/challenges/{id}/passkey-options` (PKY-12).
+    PasskeyFactorOptions = "passkeys.factor_options": IdInput => RequestOptions
+}
+
+operation! {
+    /// The operation of `POST /v1/reauthenticate/passkey/options` (PKY-12).
+    PasskeyStepUpOptions = "passkeys.step_up_options": () => RequestOptions
+}
+
+static ROUTES: [Route; 9] = [
     Route {
         method: Method::Post,
         path: "/v1/passkeys/registration/options",
@@ -226,6 +237,46 @@ static ROUTES: [Route; 7] = [
             .issues_session()
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/challenges/{id}/passkey-options",
+        operation: PasskeyFactorOptions::ID,
+        input: InputSource::Path,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<PasskeyFactorOptions>(
+                "Gives the request options of a passkey as the second factor of a pending sign-in. A new request ends the earlier challenge.",
+                &[
+                    ErrorCode::NotFound,
+                    ErrorCode::ChallengeConsumed,
+                    ErrorCode::ChallengeExpired,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/reauthenticate/passkey/options",
+        operation: PasskeyStepUpOptions::ID,
+        input: InputSource::None,
+        requires: Requirement::Session,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<PasskeyStepUpOptions>(
+                "Gives the request options of a passkey step-up of the session. A new request ends the earlier challenge.",
+                &[
+                    ErrorCode::Unauthenticated,
+                    ErrorCode::ReauthenticationRequired,
+                    ErrorCode::RateLimited,
+                ],
+            )
+        },
+    },
 ];
 
 impl Feature for PasskeysFeature {
@@ -247,6 +298,12 @@ impl Feature for PasskeysFeature {
         reg.first_factor_status(Arc::new(SignInMethod(self.store.clone())));
         // PKY-11: a deny after a completed sign-in deletes the new passkeys.
         reg.passkey_revocation(Arc::new(Revocation(self.store.clone())));
+        // PKY-12: a passkey answers a second-factor challenge and a step-up.
+        reg.factor_verifier(Arc::new(PasskeyVerifier(Self {
+            store: self.store.clone(),
+            config: self.config.clone(),
+            party: self.party.clone(),
+        })));
     }
 
     fn capabilities(&self, document: &mut Capabilities) {
@@ -288,6 +345,11 @@ impl PasskeysFeature {
                 encode(self.sign_in_options(cx).await?)
             }
             PasskeySignInVerify::ID => encode(self.sign_in_verify(cx, decode(input)?).await?),
+            PasskeyFactorOptions::ID => {
+                let IdInput { id } = decode(input)?;
+                encode(self.factor_options(cx, &id).await?)
+            }
+            PasskeyStepUpOptions::ID => encode(self.step_up_options(cx).await?),
             ListPasskeys::ID => reply(&self.list(cx).await?),
             RenamePasskey::ID => {
                 let passkey = self.rename(cx, decode(input)?).await?;

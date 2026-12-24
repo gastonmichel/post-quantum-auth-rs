@@ -81,3 +81,27 @@ fn ws_3_the_passkeys_feature_adds_its_sql_to_each_enabled_store() {
         assert!(migrations.iter().any(|m| m.namespace == "passkeys"));
     }
 }
+
+/// PKY-12: with the two-factor feature, the facade adds the routes of a passkey as a second
+/// factor and for a step-up, and it accepts the setting `refuse_codes_with_passkey`.
+#[cfg(feature = "two-factor")]
+#[test]
+fn pky_12_the_facade_adds_the_routes_of_a_passkey_as_a_second_factor() {
+    let ports = TestPorts::new();
+    let mut two_factor = pqauth::two_factor::TwoFactorConfig::default();
+    two_factor.refuse_codes_with_passkey = true;
+    let auth = builder(&ports)
+        .unwrap()
+        .passkeys(PasskeysConfig::new("Example"))
+        .two_factor(two_factor)
+        .build()
+        .unwrap();
+    let paths: Vec<&str> = auth.routes().map(|route| route.path).collect();
+    for path in [
+        "/v1/challenges/{id}/passkey-options",
+        "/v1/reauthenticate/passkey/options",
+        "/v1/two-factor/passkey",
+    ] {
+        assert!(paths.contains(&path), "{path}");
+    }
+}

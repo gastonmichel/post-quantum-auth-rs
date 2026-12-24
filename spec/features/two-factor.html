@@ -29,7 +29,7 @@
 <article class="decision" id="TFA-1">
   <header><span class="id">TFA-1</span><span class="chip agreed">Agreed</span><h3>Second factors connect to the kernel gate for sign-in</h3></header>
   <p>The feature registers a <code>SignInGate</code> and <code>FactorVerifier</code>s (<a href="../05-architecture.html#ARC-5">ARC-5</a>). The gate runs after each successful first factor. This applies to the password, the email link, OAuth and future methods, and these methods get the gate with no extra work. The gate examines if the user has an active second factor and if this device is trusted. If a factor is necessary, the kernel stores a <code>sign_in_pending</code> challenge and returns <code>challenge_required</code>. The kernel does not create a session until the user answers the challenge.</p>
-  <p>Device confirmation (<a href="sessions.html#SES-10">SES-10</a>) is a separate kernel gate. It runs for each unknown browser, if the user has a second factor or not. From milestone 2, a passkey is one of the second factors (<a href="passkeys.html#PKY-8">PKY-8</a>).</p>
+  <p>Device confirmation (<a href="sessions.html#SES-10">SES-10</a>) is a separate kernel gate. It runs for each unknown browser, if the user has a second factor or not. From milestone 2, a passkey is one of the second factors, if the user turns it on (<a href="passkeys.html#PKY-12">PKY-12</a>).</p>
   <p><strong>The email code after an email link</strong> (decided on 2026-12-10). The gate does not ask for an email code when the first factor is an email link or an email code (<a href="sessions.html#SES-4">SES-4</a>). A second message to the same mailbox proves nothing new. If the email code is the only second factor of the user, the sign-in completes at assurance 1. If the user has a different second factor, the gate asks for that factor. A route that must have a second factor refuses a session of assurance 1.</p>
   <p><strong>The factors of a challenge</strong> (decided on 2026-12-11). When the gate asks for a second factor, it gives the kernel the list of the factor kinds that this user can use. The kernel stores the list on the pending sign-in row. It refuses each other kind with <code>validation_failed</code> before it calls a verifier. Thus a feature cannot omit this check. The sign-in response gives the same list to the client.</p>
   <p>You confirmed this record on 2026-12-09, in a group of 26 records.</p>
@@ -203,7 +203,7 @@
     <li><code>POST /v1/challenges/{id}/totp-enrollment/confirm</code> takes the code. It activates the factor, completes the challenge, and gives the session and the recovery codes one time. The session has the method <code>totp</code> and assurance 2.</li>
     <li>The two routes examine the binding secret of the challenge (<a href="../06-http-api.html#API-7">API-7</a>). Without it, the answer is <code>not_found</code>. The limits of <a href="#TFA-7">TFA-7</a> apply to each code, because this code completes a sign-in.</li>
     <li>If the user activates TOTP in a different session before the confirmation, the server refuses the enrollment. The user signs in again with TOTP.</li>
-    <li>If the rule applies to a user, the removal of the TOTP factor by that user gives <code>conflict</code>. The removal by the application (<a href="#TFA-4">TFA-4</a>) stays possible, and the user then enrolls again at the next sign-in.</li>
+    <li>If the rule applies to a user, the user cannot remove TOTP if it is the last second factor. The error is <code>conflict</code> (<a href="passkeys.html#PKY-12">PKY-12</a>). The removal by the application (<a href="#TFA-4">TFA-4</a>) stays possible, and the user then enrolls again at the next sign-in.</li>
     <li>The rule does not end a session that exists. If the server cannot read the rule, it refuses the sign-in.</li>
   </ul>
     <p><strong>Results of the enrollment in the sign-in</strong> (decided on 2026-12-15):</p>
@@ -216,7 +216,7 @@
     <li>A skip (<a href="#TFA-5">TFA-5</a>) satisfies the rule only for a factor that the rule accepts. With the strict value, the user must have TOTP. An email code counts only after a password or a provider.</li>
     <li>The enrollment gives no option to trust the device.</li>
     <li>The rule also applies to a handoff (<a href="passwordless.html#PWL-7">PWL-7</a>). A user who must enroll gets <code>permission_denied</code>. The source session can be older than the rule or than the factor. If the user has a factor that the rule accepts, the handoff is correct.</li>
-    <li>If the rule applies, <code>DELETE</code> of TOTP gives <code>conflict</code>, also when the user has no factor.</li>
+    <li>If the rule applies, <code>DELETE</code> of TOTP gives <code>conflict</code>, also when the user has no factor. A user with a passkey as a different active factor can remove TOTP.</li>
     <li>The kernel does not examine that a feature has the enrollment routes. A feature that gives the rule must examine this and report a problem to the builder.</li>
   </ul>
   <p class="alt"><b>Rejected</b> Optional for all users by default (the recommendation). Necessary for each password account by default. A restricted session that can call only the enrollment routes (the earlier draft). A full session with blocked routes.</p>
@@ -232,9 +232,11 @@
 <tr><td><code>DELETE /v1/two-factor/totp</code></td><td>fresh session</td><td><code>204</code></td></tr>
 <tr><td><code>POST /v1/challenges/{id}/totp-enrollment</code></td><td>the binding secret of the challenge</td><td><code>{"otpauth_uri", "secret"}</code> (<a href="#TFA-8">TFA-8</a>)</td></tr>
 <tr><td><code>POST /v1/challenges/{id}/totp-enrollment/confirm</code></td><td>the binding secret of the challenge</td><td>The session and <code>{"recovery_codes": […]}</code> (<a href="#TFA-8">TFA-8</a>)</td></tr>
+<tr><td><code>POST /v1/two-factor/passkey</code></td><td>fresh session</td><td><code>{"recovery_codes": […]}</code> (<a href="passkeys.html#PKY-12">PKY-12</a>)</td></tr>
+<tr><td><code>DELETE /v1/two-factor/passkey</code></td><td>fresh session</td><td><code>204</code></td></tr>
 <tr><td><code>POST /v1/two-factor/recovery-codes</code></td><td>fresh session</td><td>A new set of recovery codes</td></tr>
 <tr><td><code>DELETE /v1/two-factor/trusted-devices/{id}</code></td><td>session</td><td><code>204</code>. It clears only the skip flag of the device (<a href="#TFA-5">TFA-5</a>). To revoke the device, use <code>DELETE /v1/devices/{id}</code>.</td></tr>
-<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>challenge binding (<a href="../06-http-api.html#API-7">API-7</a>)</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code", "code", "trust_device"}</code>. The route returns a sign-in result. The route refuses the method <code>totp_enrollment</code>.</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>challenge binding (<a href="../06-http-api.html#API-7">API-7</a>)</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code" | "passkey", "code", "credential", "trust_device"}</code>. The method <code>passkey</code> takes the member <code>credential</code> (<a href="passkeys.html#PKY-12">PKY-12</a>). The route returns a sign-in result. The route refuses the method <code>totp_enrollment</code>.</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>
@@ -242,6 +244,7 @@
 <thead><tr><th>Table</th><th>Columns</th></tr></thead>
 <tbody>
 <tr><td><code>pqauth_totp</code></td><td><code>user_id</code> (primary key, cascade), <code>secret_sealed</code>, <code>sealed_key_version</code>, <code>algorithm</code>, <code>status</code> (pending or active), <code>last_step</code>, <code>created_at</code>, <code>confirmed_at</code></td></tr>
+<tr><td><code>pqauth_passkey_factors</code></td><td><code>user_id</code> (primary key, cascade), <code>created_at</code>. A row shows that the user turned on the passkey as a second factor (<a href="passkeys.html#PKY-12">PKY-12</a>).</td></tr>
 <tr><td><code>pqauth_recovery_codes</code></td><td><code>id</code>, <code>user_id</code> (cascade, indexed), <code>code_mac</code> (unique), <code>used_at</code>, <code>created_at</code></td></tr>
 <tr><td>(kernel) <code>pqauth_devices</code></td><td>This table replaces the separate table for trusted devices. The "skip second factor until" time is a column in the device record of the kernel (<a href="sessions.html#SES-11">SES-11</a>).</td></tr>
 </tbody></table></div>

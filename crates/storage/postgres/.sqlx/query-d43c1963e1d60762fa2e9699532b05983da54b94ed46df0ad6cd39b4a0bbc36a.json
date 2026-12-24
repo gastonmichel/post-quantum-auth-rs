@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the active TOTP factor of a user, in a batch of the choice of a passkey that locked\n-- the user (PKY-12, TFA-4). The recovery codes stay while the user has the active factor.\n-- Parameters: $1 the user.\nSELECT 1 AS \"active!\" FROM pqauth_totp WHERE user_id = $1 AND status = 'active'\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d43c1963e1d60762fa2e9699532b05983da54b94ed46df0ad6cd39b4a0bbc36a"
+}

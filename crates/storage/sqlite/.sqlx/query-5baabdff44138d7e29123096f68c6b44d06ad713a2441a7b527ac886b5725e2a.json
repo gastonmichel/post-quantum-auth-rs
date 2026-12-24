@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes the choice of a user whose principal is not deleted to use a passkey as a second\n-- factor (PKY-12, STO-19, STO-20). The passkeys stay. The guard of the batch is false when the\n-- statement changes no row.\n-- Parameters: ? the user.\nDELETE FROM pqauth_passkey_factors\nWHERE user_id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkey_factors.user_id AND pr.deleted_at IS NULL\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "5baabdff44138d7e29123096f68c6b44d06ad713a2441a7b527ac886b5725e2a"
+}

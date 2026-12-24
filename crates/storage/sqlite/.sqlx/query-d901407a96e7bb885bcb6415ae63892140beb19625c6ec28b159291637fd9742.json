@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Finds the choice of a user whose principal is not deleted to use a passkey as a second\n-- factor (PKY-12, TFA-8, STO-19). The batches that remove a factor only if it is not the last\n-- one run it as a guard, as totp_active_exists.sql.\n-- Parameters: ? the user.\nSELECT 1 AS \"on!: i64\"\nFROM pqauth_passkey_factors AS f\nJOIN pqauth_principals AS pr ON pr.id = f.user_id\nWHERE f.user_id = ? AND pr.deleted_at IS NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "on!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d901407a96e7bb885bcb6415ae63892140beb19625c6ec28b159291637fd9742"
+}

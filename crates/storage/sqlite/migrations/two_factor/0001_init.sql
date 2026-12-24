@@ -39,3 +39,10 @@ CREATE TABLE pqauth_recovery_codes (
 ) STRICT;
 
 CREATE INDEX pqauth_recovery_codes_user_id ON pqauth_recovery_codes (user_id);
+
+-- The choice of a user to use a passkey as a second factor (PKY-12). A row shows that the
+-- user turned it on. The choice has an effect only while the user has a passkey.
+CREATE TABLE pqauth_passkey_factors (
+    user_id TEXT PRIMARY KEY REFERENCES pqauth_users (id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+) STRICT;

@@ -195,6 +195,8 @@ column pqauth_organizations.name text not null default none
 column pqauth_organizations.owner_count bigint not null default none
 column pqauth_organizations.slug text not null default none
 column pqauth_organizations.updated_at timestamp with time zone not null default none
+column pqauth_passkey_factors.created_at timestamp with time zone not null default none
+column pqauth_passkey_factors.user_id uuid not null default none
 column pqauth_passkey_transports.passkey_id uuid not null default none
 column pqauth_passkey_transports.transport text not null default none
 column pqauth_passkeys.aaguid bytea not null default none
@@ -332,7 +334,7 @@ constraint pqauth_bans.pqauth_bans_user_id_fkey FOREIGN KEY (user_id) REFERENCES
 constraint pqauth_challenges.pqauth_challenges_attempts_check CHECK ((attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_max_attempts_check CHECK ((max_attempts >= 0))
 constraint pqauth_challenges.pqauth_challenges_pkey PRIMARY KEY (id)
-constraint pqauth_challenges.pqauth_challenges_purpose_check CHECK ((purpose = ANY (ARRAY['sign_in_pending'::text, 'device_confirmation'::text, 'password_reset'::text, 'email_verification'::text, 'email_sign_in'::text, 'email_change_verify'::text, 'email_change_approve'::text, 'oauth_state'::text, 'handoff'::text, 'step_up'::text, 'oauth_authorization_request'::text, 'oauth_authorization_code'::text, 'oauth_logout_request'::text, 'passkey_registration'::text, 'passkey_sign_in'::text])))
+constraint pqauth_challenges.pqauth_challenges_purpose_check CHECK ((purpose = ANY (ARRAY['sign_in_pending'::text, 'device_confirmation'::text, 'password_reset'::text, 'email_verification'::text, 'email_sign_in'::text, 'email_change_verify'::text, 'email_change_approve'::text, 'oauth_state'::text, 'handoff'::text, 'step_up'::text, 'oauth_authorization_request'::text, 'oauth_authorization_code'::text, 'oauth_logout_request'::text, 'passkey_registration'::text, 'passkey_sign_in'::text, 'passkey_second_factor'::text, 'passkey_step_up'::text])))
 constraint pqauth_challenges.pqauth_challenges_secret_digest_key UNIQUE (secret_digest)
 constraint pqauth_challenges.pqauth_challenges_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_counters.pqauth_counters_pkey PRIMARY KEY (key)
@@ -487,6 +489,8 @@ constraint pqauth_organizations.pqauth_organizations_owner_count_check CHECK ((o
 constraint pqauth_organizations.pqauth_organizations_pkey PRIMARY KEY (id)
 constraint pqauth_organizations.pqauth_organizations_slug_check CHECK (((length(slug) >= 3) AND (length(slug) <= 48)))
 constraint pqauth_organizations.pqauth_organizations_slug_key UNIQUE (slug)
+constraint pqauth_passkey_factors.pqauth_passkey_factors_pkey PRIMARY KEY (user_id)
+constraint pqauth_passkey_factors.pqauth_passkey_factors_user_id_fkey FOREIGN KEY (user_id) REFERENCES pqauth_users(id) ON DELETE CASCADE
 constraint pqauth_passkey_transports.pqauth_passkey_transports_passkey_id_fkey FOREIGN KEY (passkey_id) REFERENCES pqauth_passkeys(id) ON DELETE CASCADE
 constraint pqauth_passkey_transports.pqauth_passkey_transports_pkey PRIMARY KEY (passkey_id, transport)
 constraint pqauth_passkey_transports.pqauth_passkey_transports_transport_check CHECK (((char_length(transport) >= 1) AND (char_length(transport) <= 32)))
@@ -681,6 +685,7 @@ index CREATE UNIQUE INDEX pqauth_oauth_state_scopes_pkey ON pqauth_oauth_state_s
 index CREATE UNIQUE INDEX pqauth_oauth_states_pkey ON pqauth_oauth_states USING btree (challenge_id)
 index CREATE UNIQUE INDEX pqauth_organizations_pkey ON pqauth_organizations USING btree (id)
 index CREATE UNIQUE INDEX pqauth_organizations_slug_key ON pqauth_organizations USING btree (slug)
+index CREATE UNIQUE INDEX pqauth_passkey_factors_pkey ON pqauth_passkey_factors USING btree (user_id)
 index CREATE UNIQUE INDEX pqauth_passkey_transports_pkey ON pqauth_passkey_transports USING btree (passkey_id, transport)
 index CREATE UNIQUE INDEX pqauth_passkeys_credential_id_key ON pqauth_passkeys USING btree (credential_id)
 index CREATE UNIQUE INDEX pqauth_passkeys_pkey ON pqauth_passkeys USING btree (id)
