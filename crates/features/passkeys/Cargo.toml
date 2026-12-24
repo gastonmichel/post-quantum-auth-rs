@@ -23,6 +23,9 @@ pqauth-credentials.workspace = true
 pqauth-organizations.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-testkit.workspace = true
+# A test signs in with a password and a classical passkey as the second factor (PKY-14). A
+# dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-two-factor.workspace = true
 
 [lints]
 workspace = true
