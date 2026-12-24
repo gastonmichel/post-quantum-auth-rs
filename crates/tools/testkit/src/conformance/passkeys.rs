@@ -8,14 +8,14 @@ use pqauth_core::store::StoreError;
 use pqauth_core::user::{TableRows, UserStore as _};
 use pqauth_passkeys::store::{
     DEFAULT_MAX_PASSKEYS, MAX_NAME_CHARS, MAX_TRANSPORT_CHARS, MAX_TRANSPORTS, PasskeyCreated,
-    PasskeyStore, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey,
+    PasskeySignUp, PasskeyStore, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey,
 };
 use pqauth_types::{PasskeyId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
     assert_same_challenge, at, challenge, challenge_id, digest, given_pending, given_session,
-    given_user, password, read_challenge, user_id,
+    given_user, password, read_challenge, user, user_id,
 };
 use super::join::join_all;
 
@@ -59,6 +59,14 @@ pub const PASSKEYS_CASES: &[&str] = &[
     "pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag",
     "pky_12_find_factor_challenge_gives_the_challenge_of_its_digest",
     "sto_19_find_factor_challenge_gives_no_challenge_of_a_deleted_user",
+    "pky_13_find_sign_up_challenge_gives_the_challenge_of_its_digest",
+    "pky_13_sign_up_with_passkey_claims_the_two_challenges_and_writes_the_user",
+    "pky_13_a_sign_up_with_a_challenge_that_is_not_open_writes_nothing",
+    "pky_13_an_existing_address_or_credential_writes_nothing_and_claims_nothing",
+    "pky_13_sign_up_with_passkey_gives_the_results_in_the_sequence_of_the_trait",
+    "pky_13_concurrent_sign_ups_with_one_link_create_one_user",
+    "pky_13_a_password_claim_and_a_passkey_sign_up_with_one_link_use_it_one_time",
+    "pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing",
 ];
 
 fn passkey_id(n: u8) -> PasskeyId {
@@ -980,6 +988,50 @@ pub async fn pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest<S: 
     assert_same_challenge(&found.unwrap(), &claimed);
 }
 
+/// The open sign-up challenge `n` of a passkey (PKY-13). It has no user.
+fn sign_up(n: u8) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::PasskeySignUp,
+        max_attempts: 1,
+        ..challenge(n, None)
+    }
+}
+
+/// PKY-13: the find gives the sign-up challenge of the digest, also after a claim. A challenge
+/// with a different purpose or a different digest is not found.
+pub async fn pky_13_find_sign_up_challenge_gives_the_challenge_of_its_digest<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let written = sign_up(1);
+    store.create_challenge(&written).await.unwrap();
+    store.create_challenge(&sign_in(2)).await.unwrap();
+    store
+        .replace_challenge(&registration(3, ada.id))
+        .await
+        .unwrap();
+
+    let found = store.find_sign_up_challenge(&digest(1)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &written);
+    for other in [2, 3, 4] {
+        let found = store.find_sign_up_challenge(&digest(other)).await.unwrap();
+        assert!(found.is_none(), "{other}");
+    }
+    let found = store.find_sign_in_challenge(&digest(1)).await.unwrap();
+    assert!(found.is_none());
+
+    assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(true));
+    let found = store.find_sign_up_challenge(&digest(1)).await.unwrap();
+    let claimed = Challenge {
+        consumed_at: Some(at(5)),
+        ..written
+    };
+    assert_same_challenge(&found.unwrap(), &claimed);
+}
+
 /// Gives the challenge `n` of `user` with the purpose `purpose`.
 fn factor(n: u8, user: UserId, purpose: ChallengePurpose) -> Challenge {
     Challenge {
@@ -1267,4 +1319,301 @@ pub async fn pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag<S:
     case.mark_user_deleted(ada.id, at(202)).await;
     let deleted = store.record_passkey_use_keeping_counter(written.id, false, at(203));
     assert_eq!(deleted.await, Ok(false));
+}
+
+/// The open link `n` of a sign-up (CRD-4). The link has no user.
+fn link(n: u8) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::EmailVerification,
+        max_attempts: 1,
+        ..challenge(n, None)
+    }
+}
+
+/// The new user `n` of a sign-up with a passkey, with a verified address (PKY-13).
+fn new_user(n: u8, email: &str) -> pqauth_core::user::User {
+    pqauth_core::user::User {
+        email_verified_at: Some(at(5)),
+        ..user(n, Some(email))
+    }
+}
+
+/// Gives `true` if the store can claim the challenge `id` at `now`. The claim uses the
+/// challenge.
+async fn claims<S: ConformanceStore>(store: &S::Store, id: pqauth_types::ChallengeId) -> bool {
+    store.claim_challenge(id, at(7)).await == Ok(true)
+}
+
+/// PKY-13: one batch claims the link and the challenge, and writes the user and the passkey. A
+/// second sign-up with the same link writes nothing.
+pub async fn pky_13_sign_up_with_passkey_claims_the_two_challenges_and_writes_the_user<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let open = link(1);
+    store.create_challenge(&open).await.unwrap();
+    store.create_challenge(&sign_up(2)).await.unwrap();
+    store.create_challenge(&sign_up(3)).await.unwrap();
+    let ada = new_user(4, "ada@example.com");
+    let written = passkey(4, ada.id);
+    let created = store.sign_up_with_passkey(&ada, &written, open.id, challenge_id(2), at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::Created));
+    assert_eq!(store.find_user(ada.id).await, Ok(Some(ada.clone())));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![written.clone()]));
+    let found = store.find_sign_up_challenge(&digest(2)).await.unwrap();
+    assert_eq!(found.unwrap().consumed_at, Some(at(5)));
+
+    let bob = new_user(5, "bob@example.com");
+    let again = passkey(5, bob.id);
+    let created = store.sign_up_with_passkey(&bob, &again, open.id, challenge_id(3), at(6));
+    assert_eq!(created.await, Ok(PasskeySignUp::LinkNotClaimed));
+    assert_eq!(store.find_user(bob.id).await, Ok(None));
+    assert_eq!(store.find_passkey(&again.credential_id).await, Ok(None));
+    let found = store.find_sign_up_challenge(&digest(3)).await.unwrap();
+    assert_eq!(found.unwrap().consumed_at, None);
+}
+
+/// PKY-13: a link or a challenge that is claimed, expired or unknown gives its own result. The
+/// batch writes nothing, and it does not claim the other challenge.
+pub async fn pky_13_a_sign_up_with_a_challenge_that_is_not_open_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    for n in [1, 2, 3] {
+        store.create_challenge(&link(n)).await.unwrap();
+        store.create_challenge(&sign_up(10 + n)).await.unwrap();
+    }
+    assert_eq!(
+        store.claim_challenge(challenge_id(1), at(5)).await,
+        Ok(true)
+    );
+    assert_eq!(
+        store.claim_challenge(challenge_id(12), at(5)).await,
+        Ok(true)
+    );
+    let short = Challenge {
+        expires_at: at(300),
+        ..sign_up(14)
+    };
+    store.create_challenge(&short).await.unwrap();
+    let not_claimed = Ok(PasskeySignUp::LinkNotClaimed);
+    let no_challenge = Ok(PasskeySignUp::ChallengeNotClaimed);
+    let cases = [
+        // A claimed link, an expired link at the time of the write, and an unknown link.
+        (challenge_id(1), challenge_id(13), at(6), not_claimed),
+        (challenge_id(3), challenge_id(13), at(600), not_claimed),
+        (challenge_id(9), challenge_id(13), at(6), not_claimed),
+        // A claimed challenge, an expired challenge, and an unknown challenge.
+        (challenge_id(2), challenge_id(12), at(6), no_challenge),
+        (challenge_id(2), challenge_id(14), at(300), no_challenge),
+        (challenge_id(2), challenge_id(19), at(6), no_challenge),
+    ];
+    for (n, (open, webauthn, now, result)) in (20..).zip(cases) {
+        let user = new_user(n, &format!("new{n}@example.com"));
+        let written = passkey(n, user.id);
+        let created = store.sign_up_with_passkey(&user, &written, open, webauthn, now);
+        assert_eq!(created.await, result, "{n}");
+        assert_eq!(store.find_user(user.id).await, Ok(None), "{n}");
+        assert_eq!(store.find_passkey(&written.credential_id).await, Ok(None));
+    }
+    // The batches that wrote nothing did not claim the open challenges.
+    for open in [2, 3, 11, 13] {
+        assert!(claims::<S>(store, challenge_id(open)).await, "{open}");
+    }
+}
+
+/// PKY-13, STO-20: an existing address or credential gives its own result. The batch writes no
+/// row, and the link and the challenge stay open for a correct sign-up.
+pub async fn pky_13_an_existing_address_or_credential_writes_nothing_and_claims_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    let open = link(2);
+    store.create_challenge(&open).await.unwrap();
+    store.create_challenge(&sign_up(3)).await.unwrap();
+    let webauthn = challenge_id(3);
+
+    // The address of Ada in a different case (CRD-1).
+    let same_address = new_user(4, "USER1@example.com");
+    let written = passkey(4, same_address.id);
+    let created = store.sign_up_with_passkey(&same_address, &written, open.id, webauthn, at(5));
+    assert_eq!(created.await, Err(StoreError::Constraint));
+    let bob = new_user(4, "bob@example.com");
+    let taken = StoredPasskey {
+        credential_id: first.credential_id.clone(),
+        ..passkey(4, bob.id)
+    };
+    let created = store.sign_up_with_passkey(&bob, &taken, open.id, webauthn, at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::CredentialTaken));
+    let incorrect = StoredPasskey {
+        algorithm: -257,
+        ..passkey(4, bob.id)
+    };
+    let created = store.sign_up_with_passkey(&bob, &incorrect, open.id, webauthn, at(5));
+    assert_eq!(created.await, Err(StoreError::Constraint));
+    assert_eq!(store.find_user(bob.id).await, Ok(None));
+    assert_eq!(store.list_passkeys(ada.id).await, Ok(vec![first]));
+
+    // No principal, user, passkey or claim stayed. Thus the same identifiers can sign up now.
+    let correct = passkey(4, bob.id);
+    let created = store.sign_up_with_passkey(&bob, &correct, open.id, webauthn, at(6));
+    assert_eq!(created.await, Ok(PasskeySignUp::Created));
+    assert_eq!(store.list_passkeys(bob.id).await, Ok(vec![correct]));
+}
+
+/// PKY-13, STO-13: the results come in the sequence of the trait. An incorrect value, then the
+/// link, then the challenge, then the user, then the credential.
+pub async fn pky_13_sign_up_with_passkey_gives_the_results_in_the_sequence_of_the_trait<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let first = passkey(1, ada.id);
+    given_passkey(store, &first).await;
+    store.create_challenge(&link(2)).await.unwrap();
+    store.create_challenge(&sign_up(3)).await.unwrap();
+    let unknown = challenge_id(9);
+    // The address and the credential of Ada.
+    let user = new_user(4, "user1@example.com");
+    let taken = StoredPasskey {
+        credential_id: first.credential_id.clone(),
+        ..passkey(4, user.id)
+    };
+    let incorrect = StoredPasskey {
+        algorithm: -257,
+        ..taken.clone()
+    };
+    let created = store.sign_up_with_passkey(&user, &incorrect, unknown, unknown, at(5));
+    assert_eq!(created.await, Err(StoreError::Constraint));
+    let created = store.sign_up_with_passkey(&user, &taken, unknown, unknown, at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::LinkNotClaimed));
+    let created = store.sign_up_with_passkey(&user, &taken, challenge_id(2), unknown, at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::ChallengeNotClaimed));
+    let open = (challenge_id(2), challenge_id(3));
+    let created = store.sign_up_with_passkey(&user, &taken, open.0, open.1, at(5));
+    assert_eq!(created.await, Err(StoreError::Constraint));
+    let other = new_user(4, "carol@example.com");
+    let taken = StoredPasskey {
+        user_id: other.id,
+        ..taken
+    };
+    let created = store.sign_up_with_passkey(&other, &taken, open.0, open.1, at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::CredentialTaken));
+    assert_eq!(store.find_user(other.id).await, Ok(None));
+}
+
+/// PKY-13: of sign-ups with one link at the same time, one creates a user.
+pub async fn pky_13_concurrent_sign_ups_with_one_link_create_one_user<S: ConformanceStore>(case: S)
+where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let open = link(1);
+    store.create_challenge(&open).await.unwrap();
+    let users: Vec<_> = (2..=7)
+        .map(|n| new_user(n, &format!("new{n}@example.com")))
+        .collect();
+    let passkeys: Vec<_> = users.iter().map(|u| passkey(user_n(u), u.id)).collect();
+    for user in &users {
+        store
+            .create_challenge(&sign_up(user_n(user)))
+            .await
+            .unwrap();
+    }
+    let calls = users.iter().zip(&passkeys).map(|(user, passkey)| {
+        let webauthn = challenge_id(user_n(user));
+        store.sign_up_with_passkey(user, passkey, open.id, webauthn, at(5))
+    });
+    let results = join_all(calls.collect()).await;
+    let created = results.iter().filter(|r| **r == Ok(PasskeySignUp::Created));
+    assert_eq!(created.count(), 1, "{results:?}");
+    let refused = results
+        .iter()
+        .filter(|r| **r == Ok(PasskeySignUp::LinkNotClaimed));
+    assert_eq!(refused.count(), 5, "{results:?}");
+    let mut found = 0;
+    for user in &users {
+        if store.find_user(user.id).await.unwrap().is_some() {
+            found += 1;
+            assert_eq!(store.list_passkeys(user.id).await.unwrap().len(), 1);
+        }
+    }
+    assert_eq!(found, 1);
+}
+
+/// The number `n` of a user of [`new_user`].
+fn user_n(user: &pqauth_core::user::User) -> u8 {
+    let name = user.name.as_deref().unwrap_or_default();
+    name.trim_start_matches("User ").parse().unwrap()
+}
+
+/// PKY-13: a claim of the link for a password and a sign-up with a passkey at the same time
+/// give one user. Only one of the two uses the link.
+pub async fn pky_13_a_password_claim_and_a_passkey_sign_up_with_one_link_use_it_one_time<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    use core::future::Future;
+    use core::pin::Pin;
+
+    let store = case.store();
+    let open = link(1);
+    store.create_challenge(&open).await.unwrap();
+    store.create_challenge(&sign_up(2)).await.unwrap();
+    let ada = new_user(3, "ada@example.com");
+    let written = passkey(3, ada.id);
+    let calls: Vec<Pin<Box<dyn Future<Output = bool> + '_>>> = vec![
+        Box::pin(async { store.claim_challenge(open.id, at(5)).await == Ok(true) }),
+        Box::pin(async {
+            let created =
+                store.sign_up_with_passkey(&ada, &written, open.id, challenge_id(2), at(5));
+            created.await == Ok(PasskeySignUp::Created)
+        }),
+    ];
+    let results = join_all(calls).await;
+    assert_eq!(results.iter().filter(|won| **won).count(), 1, "{results:?}");
+    let user = store.find_user(ada.id).await.unwrap();
+    assert_eq!(user.is_some(), results[1], "{results:?}");
+}
+
+/// PKY-13: the batch claims two different challenges. One open challenge as the link and as the
+/// challenge gives `ChallengeNotClaimed`. The batch writes nothing.
+pub async fn pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing<
+    S: ConformanceStore,
+>(
+    case: S,
+) where
+    S::Store: PasskeyStore,
+{
+    let store = case.store();
+    let open = link(1);
+    store.create_challenge(&open).await.unwrap();
+    let ada = new_user(2, "ada@example.com");
+    let written = passkey(2, ada.id);
+    let created = store.sign_up_with_passkey(&ada, &written, open.id, open.id, at(5));
+    assert_eq!(created.await, Ok(PasskeySignUp::ChallengeNotClaimed));
+    assert_eq!(store.find_user(ada.id).await, Ok(None));
+    assert_eq!(store.find_passkey(&written.credential_id).await, Ok(None));
 }

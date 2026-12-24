@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{Committed, StoreError, TokenDigest};
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, StoredPasskey};
+use pqauth_core::user::User;
+use pqauth_passkeys::store::{
+    PasskeyCreated, PasskeySignUp, PasskeyStore, PasskeyUse, Revoked, StoredPasskey,
+};
 use pqauth_testkit::MemoryStore;
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
@@ -30,8 +33,8 @@ impl Hooks {
         set(&self.before_write, step);
     }
 
-    /// Runs `step` one time, immediately after the next find of a registration challenge or of
-    /// a sign-in challenge.
+    /// Runs `step` one time, immediately after the next find of a registration challenge, of a
+    /// sign-in challenge or of a sign-up challenge.
     pub fn after_find_challenge(&self, step: impl FnOnce() + Send + 'static) {
         set(&self.after_find_challenge, step);
     }
@@ -95,6 +98,19 @@ impl PasskeyStore for HookedStore {
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>> {
         run(&self.hooks.before_write);
         self.inner.register_passkey(passkey, max, challenge, now)
+    }
+
+    fn sign_up_with_passkey<'a>(
+        &'a self,
+        user: &'a User,
+        passkey: &'a StoredPasskey,
+        link: ChallengeId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeySignUp, StoreError>> {
+        run(&self.hooks.before_write);
+        self.inner
+            .sign_up_with_passkey(user, passkey, link, challenge, now)
     }
 
     fn find_passkey<'a>(
@@ -174,6 +190,16 @@ impl PasskeyStore for HookedStore {
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
         let found = pqauth_testkit::now_or_never(self.inner.find_sign_in_challenge(digest));
+        let found = found.expect("the memory store waits for nothing");
+        run(&self.hooks.after_find_challenge);
+        Box::pin(async move { found })
+    }
+
+    fn find_sign_up_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let found = pqauth_testkit::now_or_never(self.inner.find_sign_up_challenge(digest));
         let found = found.expect("the memory store waits for nothing");
         run(&self.hooks.after_find_challenge);
         Box::pin(async move { found })

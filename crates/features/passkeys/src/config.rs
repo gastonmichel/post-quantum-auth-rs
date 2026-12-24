@@ -65,6 +65,12 @@ pub struct PasskeysConfig {
     /// Do not enable this setting without a reason. A counter that goes backward can show a
     /// copy of the passkey.
     pub permit_backward_counter: bool,
+    /// `true` to let a person sign up with a passkey and no password (PKY-13). The default is
+    /// `false`: the routes below `/v1/sign-up/passkey` give `404`.
+    ///
+    /// The setting must have the credentials feature, because that feature sends the link of the
+    /// sign-up. Without it, the server does not start.
+    pub sign_up_with_passkey: bool,
 }
 
 impl PasskeysConfig {
@@ -77,6 +83,7 @@ impl PasskeysConfig {
             user_verification: UserVerification::default(),
             max_passkeys: DEFAULT_MAX_PASSKEYS,
             permit_backward_counter: false,
+            sign_up_with_passkey: false,
         }
     }
 }

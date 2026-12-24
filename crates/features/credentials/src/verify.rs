@@ -1,7 +1,7 @@
 //! `POST /v1/email/verify`: the verification link of a sign-up sets the first password,
 //! creates the user, and signs in the same browser (CRD-4, CRD-1, CRD-2, CRD-3, CRD-7).
 
-use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::{Authenticated, KernelEvent, accept_invitation, invitation_operates};
 use pqauth_core::describe::{Describe, Schema};
 use pqauth_core::operation::{Operation, OperationId, Reply};
@@ -14,7 +14,7 @@ use pqauth_core::store::TokenDigest;
 use pqauth_core::users::{NewUser, SignUpSource, create_user_with};
 use pqauth_core::{AuthError, Cx, ErrorCode, FieldError, Transport};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{OrganizationId, Secret};
+use pqauth_types::{OrganizationId, Secret, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::config::CredentialsConfig;
@@ -114,20 +114,9 @@ pub async fn verify_email(
     else {
         return Err(AuthError::new(ErrorCode::InvalidToken));
     };
-    let found = store
-        .find_pending_sign_up(&token::digest(&link_token))
-        .await?;
-    let Some((challenge, pending)) =
-        found.filter(|(challenge, _)| challenge.purpose == ChallengePurpose::EmailVerification)
-    else {
+    let Some((challenge, pending)) = open_sign_up(store, &link_token, now).await? else {
         return verify_existing(cx, store, &link_token).await;
     };
-    if challenge.consumed_at.is_some() {
-        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
-    }
-    if challenge.expires_at <= now {
-        return Err(AuthError::new(ErrorCode::ChallengeExpired));
-    }
     let Some(password) = input.password else {
         return Err(rejected("required"));
     };
@@ -179,13 +168,7 @@ pub async fn verify_email(
         Some(digest) => accept_invitation(cx, &user, digest).await.ok().flatten(),
         None => None,
     };
-    let binding = cx.caller().challenge_binding.as_ref();
-    let same_browser = digest_matches(
-        binding.map(|text| text.expose_secret().as_str()),
-        &pending.binding_digest,
-    );
-    let browser = cx.caller().transport == Transport::Cookie;
-    if !(config.auto_sign_in && same_browser && browser) {
+    if !signs_in(cx, config, &pending) {
         // SES-11: a different browser gets no session.
         return Ok(Reply::new(VerifyEmailOutput {
             status: VerifyStatus::Verified,
@@ -213,6 +196,43 @@ pub async fn verify_email(
         },
         effects: reply.effects,
     })
+}
+
+/// Finds the pending sign-up of the link `link_token`, and makes sure that the link is open
+/// (CRD-4). Gives `None` for a token of no pending sign-up, for example the link of an existing
+/// user.
+pub(crate) async fn open_sign_up(
+    store: &dyn CredentialStore,
+    link_token: &SecretToken,
+    now: Timestamp,
+) -> Result<Option<(Challenge, PendingSignUp)>, AuthError> {
+    let found = store
+        .find_pending_sign_up(&token::digest(link_token))
+        .await?;
+    let Some((challenge, pending)) =
+        found.filter(|(challenge, _)| challenge.purpose == ChallengePurpose::EmailVerification)
+    else {
+        return Ok(None);
+    };
+    if challenge.consumed_at.is_some() {
+        return Err(AuthError::new(ErrorCode::ChallengeConsumed));
+    }
+    if challenge.expires_at <= now {
+        return Err(AuthError::new(ErrorCode::ChallengeExpired));
+    }
+    Ok(Some((challenge, pending)))
+}
+
+/// Gives `true` if the request can sign the new user of `pending` in: the automatic sign-in is
+/// on, and the request comes from the browser that signed up (CRD-4, SES-11).
+pub(crate) fn signs_in(cx: &Cx<'_>, config: &CredentialsConfig, pending: &PendingSignUp) -> bool {
+    let binding = cx.caller().challenge_binding.as_ref();
+    let same_browser = digest_matches(
+        binding.map(|text| text.expose_secret().as_str()),
+        &pending.binding_digest,
+    );
+    let browser = cx.caller().transport == Transport::Cookie;
+    config.auto_sign_in && same_browser && browser
 }
 
 /// Examines the invitation of `pending` again, because it can stop between the sign-up and the

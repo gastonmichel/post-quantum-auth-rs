@@ -92,6 +92,7 @@ export type Capabilities = {
   providers: Array<ProviderView>;
   relaxed_device_confirmation: boolean;
   sign_in_methods: Array<string>;
+  sign_up_with_passkey?: boolean | null;
 };
 
 export type ChallengeView = {
@@ -764,8 +765,26 @@ export type SignUpInput = {
   name?: string | null;
 };
 
+export type SignUpOptionsInput = {
+  token: string;
+};
+
 export type SignUpOutput = {
   status: string;
+};
+
+export type SignUpVerifyInput = {
+  credential: RegistrationCredential;
+  name?: string | null;
+  token: string;
+};
+
+export type SignUpVerifyOutput = {
+  challenge?: ChallengeView | null;
+  organization_id?: string | null;
+  session?: SessionView | null;
+  status: string;
+  user: UserView;
 };
 
 export type SlugCheckInput = {
@@ -3189,6 +3208,48 @@ const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
   changesSession: true,
 };
 
+export type PasskeysSignUpOptionsInput = {
+  token: string;
+};
+
+export type PasskeysSignUpOptionsOutput = CreationOptions;
+
+export type PasskeysSignUpOptionsCode = "challenge_consumed" | "challenge_expired" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
+
+const passkeysSignUpOptions: Operation<PasskeysSignUpOptionsCode> = {
+  id: "passkeys.sign_up_options",
+  method: "POST",
+  path: "/v1/sign-up/passkey/options",
+  query: [],
+  body: ["token"],
+  answer: "json",
+  codes: ["challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type PasskeysSignUpVerifyInput = {
+  credential: RegistrationCredential;
+  name?: string;
+  token: string;
+};
+
+export type PasskeysSignUpVerifyOutput = SignUpVerifyOutput;
+
+export type PasskeysSignUpVerifyCode = "account_disabled" | "already_exists" | "challenge_consumed" | "challenge_expired" | "hook_unavailable" | "internal" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed";
+
+const passkeysSignUpVerify: Operation<PasskeysSignUpVerifyCode> = {
+  id: "passkeys.sign_up_verify",
+  method: "POST",
+  path: "/v1/sign-up/passkey/verify",
+  query: [],
+  body: ["credential", "name", "token"],
+  answer: "json",
+  codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: true,
+};
+
 export type PasskeysStepUpOptionsOutput = RequestOptions;
 
 export type PasskeysStepUpOptionsCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
@@ -4267,6 +4328,18 @@ export interface Operations {
      */
     signInVerify(input: PasskeysSignInVerifyInput, options?: CallOptions): Promise<Result<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>>;
     /**
+     * Gives the creation options of a sign-up with a passkey for the token of the sign-up link. The route does not use the link.
+     *
+     * `POST /v1/sign-up/passkey/options`
+     */
+    signUpOptions(input: PasskeysSignUpOptionsInput, options?: CallOptions): Promise<Result<PasskeysSignUpOptionsOutput, PasskeysSignUpOptionsCode>>;
+    /**
+     * Verifies the response of the browser, and creates the user with the passkey. Only the browser that signed up gets a session.
+     *
+     * `POST /v1/sign-up/passkey/verify`
+     */
+    signUpVerify(input: PasskeysSignUpVerifyInput, options?: CallOptions): Promise<Result<PasskeysSignUpVerifyOutput, PasskeysSignUpVerifyCode>>;
+    /**
      * Gives the request options of a passkey step-up of the session. A new request ends the earlier challenge.
      *
      * `POST /v1/reauthenticate/passkey/options`
@@ -4530,6 +4603,8 @@ export function operations(send: Send): Operations {
       rename: (input, options) => send<PasskeysRenameOutput, PasskeysRenameCode>(passkeysRename, input, options),
       signInOptions: (options) => send<PasskeysSignInOptionsOutput, PasskeysSignInOptionsCode>(passkeysSignInOptions, undefined, options),
       signInVerify: (input, options) => send<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>(passkeysSignInVerify, input, options),
+      signUpOptions: (input, options) => send<PasskeysSignUpOptionsOutput, PasskeysSignUpOptionsCode>(passkeysSignUpOptions, input, options),
+      signUpVerify: (input, options) => send<PasskeysSignUpVerifyOutput, PasskeysSignUpVerifyCode>(passkeysSignUpVerify, input, options),
       stepUpOptions: (options) => send<PasskeysStepUpOptionsOutput, PasskeysStepUpOptionsCode>(passkeysStepUpOptions, undefined, options),
     },
     passwordless: {

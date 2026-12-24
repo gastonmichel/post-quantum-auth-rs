@@ -42,8 +42,11 @@ pub fn auth() -> Result<Auth, String> {
     passwordless.second_factor = true;
     builder(&ports)
         .and_then(|builder| {
+            // PKY-13: the document also has the routes of the sign-up with a passkey.
+            let mut passkeys_config = PasskeysConfig::new("Example");
+            passkeys_config.sign_up_with_passkey = true;
             let passkeys = PasskeysFeature::new(
-                PasskeysConfig::new("Example"),
+                passkeys_config,
                 builder.base_url_value(),
                 ports.store.clone(),
             );
@@ -107,7 +110,7 @@ mod tests {
     ///
     /// `oauth_client.callback` and `oauth_client.form_callback` also run hooks, but each
     /// answer of a callback is a redirect (OAC-1). Thus they are not in this list.
-    const HOOK_OPERATIONS: [&str; 10] = [
+    const HOOK_OPERATIONS: [&str; 11] = [
         "kernel.verify_challenge",
         "credentials.sign_in",
         "credentials.verify_email",
@@ -118,6 +121,7 @@ mod tests {
         "admin.delete_user",
         "admin.purge_user",
         "passkeys.sign_in_verify",
+        "passkeys.sign_up_verify",
     ];
 
     /// Gives the codes of the response with the status `status` of the operation `id` in
@@ -208,6 +212,15 @@ mod tests {
         let verify = &document["paths"]["/v1/sign-in/passkey/verify"]["post"];
         let text = verify.to_string();
         assert!(text.contains("token_transport"), "{text}");
+    }
+
+    #[test]
+    fn api_10_pky_13_the_document_has_the_routes_of_the_sign_up_with_a_passkey() {
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        for path in ["/v1/sign-up/passkey/options", "/v1/sign-up/passkey/verify"] {
+            let operation = &document["paths"][path]["post"];
+            assert!(operation.is_object(), "{path}");
+        }
     }
 
     #[test]

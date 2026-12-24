@@ -288,6 +288,7 @@ pub const SQL_FILES: &[(&str, &str)] = files![
     "passkeys/passkeys_revoke.sql",
     "passkeys/registration_challenge_find.sql",
     "passkeys/sign_in_challenge_find.sql",
+    "passkeys/sign_up_challenge_find.sql",
     "passkeys/user_find.sql",
     "passwordless/email_sign_in_challenge_create.sql",
     "passwordless/email_sign_in_count_purge.sql",

@@ -327,6 +327,11 @@ impl Feature for Credentials {
         reg.send_password_links(Arc::new(AdministratorLinks {
             store: Arc::clone(&self.store),
         }));
+        // PKY-13: a different feature completes a sign-up with the rules of the link.
+        reg.find_sign_up_links_with(Arc::new(crate::sign_up_link::PendingSignUps {
+            config: self.config.clone(),
+            store: Arc::clone(&self.store),
+        }));
         // OAC-5: a user with a usable password can unlink each provider.
         reg.first_factor_status(Arc::new(UsablePassword {
             store: Arc::clone(&self.store),

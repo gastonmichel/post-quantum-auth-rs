@@ -18,7 +18,7 @@ pub const FILE: &str = "clients/ts/src/generated.ts";
 ///
 /// Add an operation here if it can end the session of the caller, or if it can change the user
 /// or the preferred organization of this session.
-pub const CHANGES_SESSION: [&str; 18] = [
+pub const CHANGES_SESSION: [&str; 19] = [
     "admin.change_user",
     "admin.restore_organization",
     "admin.revoke_user_sessions",
@@ -37,6 +37,7 @@ pub const CHANGES_SESSION: [&str; 18] = [
     "organizations.prefer",
     "organizations.prefer_none",
     "organizations.remove_member",
+    "passkeys.sign_up_verify",
 ];
 
 /// The codes that the transport and the passkey helpers of the client give (PKY-6). The server

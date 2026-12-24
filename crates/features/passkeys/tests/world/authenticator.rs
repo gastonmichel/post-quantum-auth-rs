@@ -22,6 +22,8 @@ pub struct Authenticator {
     pub aaguid: [u8; 16],
     pub origin: String,
     pub count: u32,
+    /// A COSE key that the authenticator sends in place of its ML-DSA-65 key.
+    pub other_key: Option<Vec<u8>>,
 }
 
 impl Authenticator {
@@ -35,11 +37,15 @@ impl Authenticator {
             aaguid: [0x1a; 16],
             origin: "https://app.example".to_owned(),
             count: 0,
+            other_key: None,
         }
     }
 
     /// The COSE key `{1: 7, 3: -49, -1: pub}`.
     pub fn cose_key(&self) -> Vec<u8> {
+        if let Some(key) = &self.other_key {
+            return key.clone();
+        }
         let mut key = vec![0xa3, 0x01, 0x07, 0x03, 0x38, 0x30, 0x20, 0x59, 0x07, 0xa0];
         key.extend(self.key.verifying_key().as_bytes());
         key

@@ -62,6 +62,10 @@ crate::described! {
         pub password_policy: Option<PasswordPolicyView>,
         /// `true` if the application permits a typed code in place of the link (SES-10).
         pub relaxed_device_confirmation: bool,
+        /// `true` if a person can sign up with a passkey and no password (PKY-13). The value is
+        /// absent with no passkeys feature.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sign_up_with_passkey: Option<bool>,
         /// The definitions of the roles of an organization (ACC-1).
         pub organization_roles: Vec<RoleView>,
         /// The definitions of the global roles (ACC-1).
@@ -105,6 +109,7 @@ pub fn capabilities(auth: &Auth) -> Capabilities {
         providers: Vec::new(),
         password_policy: None,
         relaxed_device_confirmation: false,
+        sign_up_with_passkey: None,
         organization_roles: Vec::new(),
         global_roles: Vec::new(),
     };

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
 use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_core::user::User;
 use pqauth_types::{ChallengeId, PasskeyId, SessionId, Timestamp, UserId};
 
 /// The COSE identifiers of the algorithms that a passkey can have (PKY-2): ML-DSA-65, ML-DSA-87,
@@ -132,6 +133,22 @@ pub enum PasskeyCreated {
     ChallengeNotClaimed,
 }
 
+/// The result of [`PasskeyStore::sign_up_with_passkey`] (PKY-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PasskeySignUp {
+    /// The store wrote the principal, the user, the passkey and its transports.
+    Created,
+    /// The batch did not claim the link. The link is unknown, claimed or expired. The store
+    /// wrote nothing.
+    LinkNotClaimed,
+    /// The batch did not claim the challenge of the passkey. The challenge is unknown, claimed
+    /// or expired. The store wrote nothing.
+    ChallengeNotClaimed,
+    /// A passkey with the same credential identifier exists. The store wrote nothing.
+    CredentialTaken,
+}
+
 /// The result of [`PasskeyStore::record_passkey_use`] (PKY-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -218,6 +235,33 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<PasskeyCreated, StoreError>>;
 
+    /// Claims the link `link` and the challenge `challenge` at `now`, and writes the user `user`
+    /// with its principal and the passkey `passkey` with its transports (PKY-13). One batch
+    /// (STO-3). The user of `passkey` is `user`, and `now` is the time of creation of the user.
+    ///
+    /// The two claims have the rules of `claim_challenge` of the kernel: the challenge is not
+    /// consumed and not expired at `now` (ARC-6). Thus a password and a passkey cannot use one
+    /// link together.
+    ///
+    /// The store examines the results in this sequence. Each result writes nothing, and the two
+    /// challenges stay unclaimed:
+    ///
+    /// 1. A value that does not fit its column ([`StoredPasskey::fits_the_columns`]) gives
+    ///    [`StoreError::Constraint`]. The store examines it before the first statement.
+    /// 2. A link that the batch cannot claim gives [`PasskeySignUp::LinkNotClaimed`].
+    /// 3. A challenge that the batch cannot claim gives [`PasskeySignUp::ChallengeNotClaimed`].
+    /// 4. A user with the identifier or the address of an existing user gives
+    ///    [`StoreError::Constraint`] (STO-20).
+    /// 5. A credential that exists gives [`PasskeySignUp::CredentialTaken`].
+    fn sign_up_with_passkey<'a>(
+        &'a self,
+        user: &'a User,
+        passkey: &'a StoredPasskey,
+        link: ChallengeId,
+        challenge: ChallengeId,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<PasskeySignUp, StoreError>>;
+
     /// Finds the passkey with the credential identifier `credential_id`, with its transports.
     /// One statement with a join (STO-15). Gives `None` for a passkey of a deleted user
     /// (STO-19).
@@ -298,6 +342,16 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
     /// Gives the row also if it expired or a caller consumed it. The caller examines the expiry,
     /// and the claim examines the expiry and the consumption again (ARC-6).
     fn find_sign_in_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the purpose `passkey_sign_up`
+    /// (PKY-13). One statement. Such a challenge has no user.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the expiry,
+    /// and the batch of the sign-up examines the expiry and the consumption again (ARC-6).
+    fn find_sign_up_challenge<'a>(
         &'a self,
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;

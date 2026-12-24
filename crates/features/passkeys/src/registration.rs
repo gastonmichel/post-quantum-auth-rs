@@ -15,7 +15,7 @@ use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
 use pqauth_core::{AuthError, Cx, ErrorCode};
 use pqauth_crypto::digest::sha256;
-use pqauth_types::{ChallengeId, PasskeyId};
+use pqauth_types::{ChallengeId, PasskeyId, UserId};
 
 use crate::client_data::{self, Expected};
 use crate::config::UserVerification;
@@ -156,7 +156,7 @@ impl PasskeysFeature {
                 .collect::<Vec<_>>(),
         };
         client_data::verify(&client_data, &expected).map_err(refused_by)?;
-        let passkey = self.checked_passkey(cx, user, &credential, input.name, now)?;
+        let passkey = self.checked_passkey(cx, user.id, &credential, input.name, now)?;
 
         // One batch claims the challenge and writes the passkey (PKY-9). The batch examines the
         // expiry at the time of the write.
@@ -183,10 +183,10 @@ impl PasskeysFeature {
 
     /// Does the checks of the attestation, the identifiers, the extensions, the transports
     /// and the name, and gives the passkey to write (PKY-4, PKY-9).
-    fn checked_passkey(
+    pub(crate) fn checked_passkey(
         &self,
         cx: &Cx<'_>,
-        user: &User,
+        user: UserId,
         credential: &RegistrationCredential,
         name: Option<String>,
         now: pqauth_types::Timestamp,
@@ -226,7 +226,7 @@ impl PasskeysFeature {
         let name = checked_name(name)?;
         Ok(StoredPasskey {
             id: new_id(cx.auth(), now, PasskeyId::new)?,
-            user_id: user.id,
+            user_id: user,
             credential_id: attested.credential_id().to_vec(),
             // The exact COSE bytes of the attestation object (PKY-9).
             public_key: attested.public_key().to_vec(),
