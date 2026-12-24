@@ -187,7 +187,7 @@ fn signing_key() -> sig::SigningKey {
 }
 
 /// The COSE key `{1: 7, 3: -49, -1: pub}` of an ML-DSA-65 key from a fixed seed.
-fn cose_key() -> Vec<u8> {
+pub(crate) fn cose_key() -> Vec<u8> {
     let key = signing_key();
     let mut cose = vec![0xa3, 0x01, 0x07, 0x03, 0x38, 0x30, 0x20, 0x59, 0x07, 0xa0];
     cose.extend(key.verifying_key().as_bytes());
@@ -195,7 +195,7 @@ fn cose_key() -> Vec<u8> {
 }
 
 /// The response of a test authenticator to the options `options` (PKY-1).
-fn response(options: &Value, cose: &[u8]) -> Value {
+pub(crate) fn response(options: &Value, cose: &[u8]) -> Value {
     let credential_id = [0xc7; 16];
     let mut auth_data = sha256(b"app.example").to_vec();
     // The flags UP, UV, BE and AT, and the counter 1.
@@ -280,7 +280,7 @@ where
 
 /// The assertion of the test authenticator for the options `options`, with the counter `count`
 /// and the flags UP and UV (PKY-10).
-fn assertion(options: &Value, user: UserId, count: u32) -> Value {
+pub(crate) fn assertion(options: &Value, user: UserId, count: u32) -> Value {
     let mut auth_data = sha256(b"app.example").to_vec();
     auth_data.push(0x05);
     auth_data.extend(count.to_be_bytes());

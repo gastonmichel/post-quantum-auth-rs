@@ -277,6 +277,20 @@
     <li>For a user with a passkey and no second factor, the email code of the application stays. Without this exception, the setting removes the only second factor of the user.</li>
     <li>After a sign-in with a passkey, the setting does not apply, because the user already gave a proof that a phishing page cannot get.</li>
   </ul>
+  <p><strong>The details of the implementation</strong> (decided on 2026-12-24):</p>
+  <ul>
+    <li><code>GET /v1/two-factor</code> has the member <code>passkey</code>. It shows the stored choice, also when the user has no passkey at this time.</li>
+    <li>If the rule applies and the user has no TOTP, <code>DELETE /v1/two-factor/passkey</code> gives <code>conflict</code>. This is also true when the user has no passkey.</li>
+    <li>When the choice is on, the activation of TOTP still writes new recovery codes. The deletion of a TOTP enrollment that is not active keeps the codes.</li>
+    <li>A new request for the options ends the earlier WebAuthn challenge of the same user and the same purpose. This is also true for a different pending sign-in.</li>
+    <li>The WebAuthn challenge of a second factor accepts one answer. The WebAuthn challenge of a step-up accepts five answers.</li>
+    <li>The options keep the configured value of <code>userVerification</code>. But the server does not make user verification necessary for the second factor or for the step-up.</li>
+    <li>Each refused answer with a passkey gives <code>invalid_credentials</code>. The limit of each identifier (<a href="../05-architecture.html#ARC-7">ARC-7</a>) also applies to these answers.</li>
+    <li>For the assurance of a step-up without user verification, a handoff is not a different method.</li>
+    <li>The setting that refuses codes also refuses a TOTP step-up in a session of a passkey. The exception after a sign-in with a passkey is only for the sign-in.</li>
+    <li>A TOTP code that the setting refuses counts as a wrong answer on the limits of the user.</li>
+    <li>The capabilities document (<a href="../06-http-api.html#API-9">API-9</a>) does not show the setting. The gate and the step-up list already give the correct methods to the client.</li>
+  </ul>
   <p><strong>Cost to know.</strong> Many users do not turn on the choice. For these users, a stolen password and the confirmation link are sufficient. We recommend that the application shows the choice after the registration of a passkey.</p>
   <p class="alt"><b>Rejected</b> Each passkey turns on the second factor (this was the recommendation). A user who loses the device and the codes then loses the account. A passkey as a second factor only together with TOTP.</p>
 </article>

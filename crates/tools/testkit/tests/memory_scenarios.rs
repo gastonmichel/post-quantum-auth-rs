@@ -58,3 +58,7 @@ pqauth_testkit::passkeys_scenarios! { harness;
     #[test] fn pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted;
     #[test] fn pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays;
 }
+
+pqauth_testkit::passkey_factor_scenarios! { harness;
+    #[test] fn pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up;
+}

@@ -18,12 +18,14 @@
 
 mod credentials;
 mod oauth_client;
+mod passkey_factor;
 mod passkeys;
 mod passwordless;
 mod two_factor;
 
 pub use credentials::*;
 pub use oauth_client::*;
+pub use passkey_factor::*;
 pub use passkeys::*;
 pub use passwordless::*;
 pub use two_factor::*;
@@ -55,6 +57,11 @@ pub const PASSKEYS_SCENARIOS: &[&str] = &[
     "pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted",
     "pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays",
 ];
+
+/// The name of each case of a passkey as a second factor (PKY-12). A store crate with the
+/// cargo features `credentials`, `two-factor` and `passkeys` must run each one.
+pub const PASSKEY_FACTOR_SCENARIOS: &[&str] =
+    &["pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up"];
 
 /// The name of each case of the two-factor feature. A store crate with the two-factor
 /// feature must run each one.
