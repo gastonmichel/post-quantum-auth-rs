@@ -11,3 +11,17 @@ export type {
 } from "./transport.ts";
 export { createSessionStore } from "./session.ts";
 export type { SessionState, SessionStore } from "./session.ts";
+export {
+  answerChallengeWithPasskey,
+  isPasskeyAutofillSupported,
+  isPasskeySupported,
+  registerPasskey,
+  signInWithPasskey,
+  stepUpWithPasskey,
+} from "./passkeys.ts";
+export type {
+  BrowserFailure,
+  PasskeyBrowser,
+  PasskeyCallOptions,
+  PasskeyResult,
+} from "./passkeys.ts";

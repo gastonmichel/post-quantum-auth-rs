@@ -594,6 +594,7 @@ pqauth_testkit::passkeys_conformance! { harness;
     #[test] fn pky_13_sign_up_with_passkey_gives_the_results_in_the_sequence_of_the_trait;
     #[test] fn pky_13_concurrent_sign_ups_with_one_link_create_one_user;
     #[test] fn pky_13_a_password_claim_and_a_passkey_sign_up_with_one_link_use_it_one_time;
+    #[test] fn pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing;
     #[test] fn pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey;
     #[test] fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one;
     #[test] fn pky_14_delete_passkey_if_any_other_keeps_the_last_passkey;
