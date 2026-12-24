@@ -867,3 +867,79 @@ fn pky_13_the_gates_of_the_sign_in_apply() {
     assert!(reply.cookie(SESSION).is_none());
     assert_eq!(world.stored(user).len(), 1);
 }
+
+/// Gives the roles of a user in the organization of the invitation.
+type ReadRoles = Box<dyn Fn(UserId) -> Vec<String> + Send>;
+
+/// A fake gate that reads the roles of the user during the sign-in, and permits it (ORG-3).
+#[derive(Clone, Default)]
+struct RolesAtSignIn {
+    read: Arc<Mutex<Option<ReadRoles>>>,
+    seen: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl pqauth_core::contracts::SignInGate for RolesAtSignIn {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        attempt: &'a pqauth_core::contracts::Authenticated,
+    ) -> BoxFuture<'a, Result<pqauth_core::contracts::GateDecision, pqauth_core::AuthError>> {
+        let read = self.read.lock().unwrap();
+        let roles = read
+            .as_ref()
+            .map_or_else(Vec::new, |read| read(attempt.user_id));
+        self.seen.lock().unwrap().push(roles);
+        Box::pin(async { Ok(pqauth_core::contracts::GateDecision::Permit) })
+    }
+}
+
+impl pqauth_core::feature::Feature for RolesAtSignIn {
+    fn id(&self) -> pqauth_core::feature::FeatureId {
+        pqauth_core::feature::FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [pqauth_core::route::Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut pqauth_core::contracts::Contracts) {
+        reg.sign_in_gate(Arc::new(self.clone()));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: pqauth_core::operation::OperationId,
+        _input: pqauth_core::feature::RawInput<'a>,
+    ) -> BoxFuture<'a, Result<pqauth_core::feature::RawReply, pqauth_core::AuthError>> {
+        Box::pin(async {
+            Err(pqauth_core::AuthError::new(
+                pqauth_core::ErrorCode::NotFound,
+            ))
+        })
+    }
+}
+
+#[test]
+fn pky_13_org_3_the_sign_in_gate_sees_the_membership_of_the_invitation() {
+    let gate = RolesAtSignIn::default();
+    let world = World::sign_up_with(
+        |_| {},
+        |_| {},
+        |builder, store| {
+            let organizations =
+                OrganizationsFeature::new(OrganizationsConfig::default(), store.clone());
+            builder.feature(organizations).feature(gate.clone())
+        },
+    );
+    let invited = Invited::new(&world.ports.store, 101, ADA, world.now()).unwrap();
+    let reader = invited.clone();
+    *gate.read.lock().unwrap() = Some(Box::new(move |user| reader.roles(user)));
+    let link = world.start_invited_sign_up(ADA, None, Some(&invited.token));
+    let (reply, user) = passkey_sign_up(&world, &link, &Authenticator::new(1));
+    assert_eq!(reply.answer.status, 200, "{:?}", reply.answer.body);
+    assert_eq!(reply.answer.body["status"], "complete");
+    // ORG-3: the acceptance comes before the sign-in. Thus the gate sees the membership.
+    assert_eq!(*gate.seen.lock().unwrap(), [vec!["member".to_owned()]]);
+    assert_eq!(invited.roles(user), ["member"]);
+}
