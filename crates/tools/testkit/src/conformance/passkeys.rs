@@ -14,7 +14,8 @@ use pqauth_types::{PasskeyId, UserId};
 
 use super::ConformanceStore;
 use super::fixtures::{
-    assert_same_challenge, at, challenge, challenge_id, digest, given_session, given_user, user_id,
+    assert_same_challenge, at, challenge, challenge_id, digest, given_pending, given_session,
+    given_user, read_challenge, user_id,
 };
 use super::join::join_all;
 
@@ -1101,6 +1102,10 @@ pub async fn pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_th
         .replace_challenge(&registration(6, bob.id))
         .await
         .unwrap();
+    let (sign_in, other_sign_in) = (
+        given_pending(store, 7, ada.id).await,
+        given_pending(store, 8, bob.id).await,
+    );
 
     let result = store
         .revoke_passkeys_added_since(ada.id, at(2), at(5))
@@ -1122,6 +1127,15 @@ pub async fn pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_th
     // The open registration of the user ends. A registration of a different user stays open.
     assert_eq!(claimed_at(store, 5).await, Some(at(5)));
     assert_eq!(claimed_at(store, 6).await, None);
+    // The open sign-in of the user ends with the mark of a deny. A sign-in of a different user
+    // stays open.
+    let ended = read_challenge(store, sign_in.id).await;
+    assert_eq!(
+        (ended.denied_after_sign_in, ended.consumed_at),
+        (Some(false), Some(at(5)))
+    );
+    let kept = read_challenge(store, other_sign_in.id).await;
+    assert_eq!((kept.denied_after_sign_in, kept.consumed_at), (None, None));
     // The identifier, the credential and the transport rows of a deleted passkey are free.
     given_passkey(store, &new).await;
     store.delete_passkey(ada.id, new.id).await.unwrap();
