@@ -75,11 +75,14 @@ impl PasskeysFeature {
         let id = passkey_id(id)?;
         let passkey = self.passkey_of(user, id).await?;
         let last_factor = self.keeps_last_factor(cx, user).await?;
-        let free = !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
-            || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
+        let ml_dsa = ML_DSA_ALGORITHMS.contains(&passkey.algorithm);
+        let free = !ml_dsa || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
+        // PKY-14: without the verifier, a classical passkey cannot answer. Thus the last ML-DSA
+        // passkey stays.
+        let answers = !ml_dsa || self.config.classical_verifier.is_some();
         let deleted = if free && !last_factor {
             self.store.delete_passkey(user.id, id).await?
-        } else if free {
+        } else if free && answers {
             // PKY-14: a passkey of each algorithm is a second factor.
             self.store.delete_passkey_if_any_other(user.id, id).await?
         } else {

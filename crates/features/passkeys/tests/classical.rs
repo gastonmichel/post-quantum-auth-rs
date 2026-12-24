@@ -706,3 +706,67 @@ fn pky_14_an_ml_dsa_key_with_a_different_stored_ml_dsa_algorithm_is_refused() {
         assert_eq!(answer.code(), INVALID_CREDENTIALS, "{wrong}");
     }
 }
+
+/// Gives the identifier of the stored passkey of `user` with the algorithm `algorithm`.
+fn id_of(world: &World, user: UserId, algorithm: i32) -> String {
+    let rows = ids(world, user);
+    let found = rows.into_iter().find(|(alg, _)| *alg == algorithm);
+    found.unwrap().1
+}
+
+#[test]
+fn pky_14_tfa_8_without_the_verifier_the_last_ml_dsa_passkey_stays() {
+    let world = World::with_passkey_factor();
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::new(1));
+    stored_classical(&world, ada.user, &Authenticator::es256(2), 2);
+    world
+        .factor
+        .rule
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    // The user has a password, but the classical passkey cannot answer.
+    let ml_dsa = id_of(&world, ada.user, -49);
+    assert_eq!(ada.delete(&world, &ml_dsa).code(), (409, "conflict"));
+    assert_eq!(world.stored(ada.user).len(), 2);
+    // The classical passkey can go while the ML-DSA passkey stays.
+    let classical = id_of(&world, ada.user, -7);
+    assert_eq!(ada.delete(&world, &classical).status, 204);
+    assert_eq!(ids(&world, ada.user), [(-49, ml_dsa)]);
+}
+
+#[test]
+fn pky_14_tfa_8_without_the_verifier_two_deletions_at_the_same_time_keep_an_ml_dsa_passkey() {
+    let world = Arc::new(World::with_passkey_factor());
+    let ada = world.client(1);
+    ada.register(&world, &Authenticator::new(1));
+    ada.register(&world, &Authenticator::new(2));
+    stored_classical(&world, ada.user, &Authenticator::es256(3), 3);
+    world
+        .factor
+        .rule
+        .store(true, core::sync::atomic::Ordering::SeqCst);
+    // The registrations used the limit of the send class (ARC-7).
+    world.advance(61);
+    let rows = ids(&world, ada.user);
+    let ml_dsa: Vec<String> = rows
+        .iter()
+        .filter(|(alg, _)| *alg == -49)
+        .map(|(_, id)| id.clone())
+        .collect();
+    // The second deletion comes after the reads of the first one, and before its statement.
+    let second = Arc::new(std::sync::Mutex::new(None));
+    let step = {
+        let (world, second, ada, id) = (
+            Arc::clone(&world),
+            Arc::clone(&second),
+            ada.clone(),
+            ml_dsa[1].clone(),
+        );
+        move || *second.lock().unwrap() = Some(ada.delete(&world, &id).status)
+    };
+    world.hooks.before_conditional_delete(step);
+    assert_eq!(ada.delete(&world, &ml_dsa[0]).code(), (409, "conflict"));
+    assert_eq!(*second.lock().unwrap(), Some(204));
+    let kept: Vec<i32> = ids(&world, ada.user).iter().map(|(alg, _)| *alg).collect();
+    assert_eq!(kept.iter().filter(|alg| **alg == -49).count(), 1);
+}
