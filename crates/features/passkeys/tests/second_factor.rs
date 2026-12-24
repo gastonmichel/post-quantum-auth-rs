@@ -460,3 +460,68 @@ fn pky_12_tfa_7_a_wrong_answer_counts_on_the_five_answers_of_the_pending_sign_in
         (410, "challenge_consumed")
     );
 }
+
+/// Calls the verifier of the method `passkey` with `credential`, for the pending sign-in
+/// `pending`, or for a step-up of the session of `caller` (PKY-12). Gives the error code.
+fn verify_directly(
+    world: &World,
+    caller: pqauth_core::Caller,
+    user: UserId,
+    pending: Option<ChallengeId>,
+    credential: &Value,
+) -> Result<(), pqauth_core::ErrorCode> {
+    use pqauth_core::contracts::FactorKind;
+    let cx = now_or_never(pqauth_core::Cx::resolve(&world.auth, caller))
+        .unwrap()
+        .unwrap();
+    let verifiers = world.auth.contracts().factor_verifiers();
+    let verifier = verifiers
+        .iter()
+        .find(|verifier| verifier.kind() == FactorKind::Passkey)
+        .unwrap();
+    let body = json!({"method": "passkey", "credential": credential}).to_string();
+    let input = pqauth_core::feature::RawInput {
+        body: body.as_bytes(),
+    };
+    now_or_never(verifier.verify_answer(&cx, user, pending, input))
+        .unwrap()
+        .map(|_| ())
+        .map_err(|error| error.code())
+}
+
+#[test]
+fn pky_12_the_verifier_accepts_a_correct_answer_of_a_pending_sign_in_one_time() {
+    let authenticator = Authenticator::new(1);
+    let (world, ada) = registered(&authenticator);
+    let flow = pending(&world, ada.user);
+    let options = flow.options(&world);
+    let credential = authenticator.get(options_ok(&options), None);
+    // The test calls the verifier, not the kernel. Thus the pending sign-in stays open, and only
+    // the claim of the WebAuthn challenge refuses the second call.
+    let verify = || {
+        verify_directly(
+            &world,
+            Caller::default(),
+            ada.user,
+            Some(flow.id),
+            &credential,
+        )
+    };
+    assert_eq!(verify(), Ok(()));
+    assert_eq!(verify(), Err(pqauth_core::ErrorCode::InvalidCredentials));
+}
+
+#[test]
+fn pky_12_ses_5_the_verifier_accepts_a_correct_step_up_answer_one_time() {
+    let authenticator = Authenticator::new(1);
+    let (world, ada) = registered(&authenticator);
+    let options = step_up_options(&world, &ada);
+    let credential = authenticator.get(options_ok(&options), None);
+    let caller = || Caller {
+        credential: Some(pqauth_types::Secret::new(ada.secret.clone())),
+        ..Caller::default()
+    };
+    let verify = || verify_directly(&world, caller(), ada.user, None, &credential);
+    assert_eq!(verify(), Ok(()));
+    assert_eq!(verify(), Err(pqauth_core::ErrorCode::InvalidCredentials));
+}
