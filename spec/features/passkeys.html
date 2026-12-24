@@ -297,6 +297,54 @@
   <p class="alt"><b>Rejected</b> Each passkey turns on the second factor (this was the recommendation). A user who loses the device and the codes then loses the account. A passkey as a second factor only together with TOTP.</p>
 </article>
 
+<article class="decision" id="PKY-13">
+  <header><span class="id">PKY-13</span><span class="chip agreed">Agreed</span><h3>The sign-up with a passkey and no password</h3></header>
+  <p>PKY-4 gives the decision of 2026-12-22. These details are from 2026-12-24.</p>
+  <p><strong>The configuration:</strong></p>
+  <ul>
+    <li>The setting is <code>sign_up_with_passkey</code> of the passkeys feature, and it is off by default. When it is off, the two routes give <code>404</code>.</li>
+    <li>The setting must have the credentials feature, because that feature sends the link of the sign-up. If this feature is absent, the server does not start.</li>
+    <li>The two features do not depend on each other. The credentials feature implements a contract of the kernel, which gives the pending sign-up of a link (<a href="../05-architecture.html#ARC-5">ARC-5</a>).</li>
+    <li>The capabilities document says if the setting is on.</li>
+  </ul>
+  <p><strong>The flow:</strong></p>
+  <ul>
+    <li>The person starts with <code>POST /v1/sign-up/password</code> and gets the usual link (<a href="credentials.html#CRD-4">CRD-4</a>). The same request and message are for the two types of sign-up. The person selects a password or a passkey on the page of the link.</li>
+    <li><code>POST /v1/sign-up/passkey/options</code> takes the token of the link and gives the creation options. It does not use the link.</li>
+    <li><code>POST /v1/sign-up/passkey/verify</code> takes the token, the member <code>credential</code> and the optional member <code>name</code>. It creates the user with the passkey.</li>
+    <li>The options and the checks of the response are those of PKY-9. The list of algorithms has only ML-DSA, also when the server accepts classical passkeys.</li>
+    <li>The link of an existing user cannot do this. The two routes then give <code>invalid_token</code>.</li>
+  </ul>
+  <p><strong>The challenge:</strong></p>
+  <ul>
+    <li>The purpose is <code>passkey_sign_up</code>. The challenge has no user, because the user does not exist.</li>
+    <li>The options route makes the identifier of the new user, because the user handle must contain it. The challenge has 32 random bytes, this identifier and the identifier of the link challenge.</li>
+    <li>The store holds only the digest of all these bytes. Thus the verify route can read the two identifiers from the response, and nobody can change them.</li>
+    <li>The challenge is only for the link that asked for it. It has the lifetime of PKY-4, but it does not live longer than the link.</li>
+    <li>One link can have more than one open challenge. Only one of them can create a user, because the link is single-use.</li>
+  </ul>
+  <p><strong>The creation of the user:</strong></p>
+  <ul>
+    <li>The server first does all the checks of the response, of the invitation and of the sign-up mode, and calls the hook. An error of these steps keeps the link valid.</li>
+    <li>Then one batch claims the link and the challenge, and writes the principal, the user and the passkey (<a href="../07-storage.html#STO-3">STO-3</a>). If one of these writes is not possible, the batch writes nothing.</li>
+    <li>The batch examines the two expiry times at the time of the write. Thus a password and a passkey cannot use one link together.</li>
+    <li>The email address of the user is verified, and the user has no password. The user can add a password later with a password reset.</li>
+    <li>The invitation is accepted before the sign-in, as in a sign-up with a password (<a href="organizations.html#ORG-3">ORG-3</a>).</li>
+  </ul>
+  <p><strong>The sign-in after the creation:</strong></p>
+  <ul>
+    <li>The rules of CRD-4 apply. Only the browser that signed up gets a session, and only if the automatic sign-in is on. If not, the status is <code>verified</code>.</li>
+    <li>The session has the method <code>passkey</code>, and the assurance follows the user verification (PKY-10). The gates of the sign-in apply.</li>
+  </ul>
+  <p><strong>The errors and the events:</strong></p>
+  <ul>
+    <li>An error of the link has the code of CRD-4. An error of the response or of the challenge has the code of PKY-9.</li>
+    <li>If the address or the credential id exists, the result is <code>already_exists</code>, and the link stays valid.</li>
+    <li>The events are those of a sign-up with a password, and <code>passkey_created</code>. The server sends no <code>PasskeyChanged</code>, because the person just used the mailbox.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A separate start route for this sign-up: it sends the same message and has the same rules. A user row before the registration: an abandoned sign-up then leaves a user with no sign-in method.</p>
+</article>
+
 <article class="decision" id="PKY-5">
   <header><span class="id">PKY-5</span><span class="chip agreed">Agreed</span><h3>pqauth decodes CBOR with its own strict decoder for a subset</h3></header>
   <p>For WebAuthn, pqauth must decode two small maps. It must also find the end of one CBOR item in the authenticator data. A decoder of about 200 lines in <code>pqauth-codec</code> does this. It accepts only definite-length, canonical forms and the types that WebAuthn uses (unsigned and negative integers, byte strings, text strings, arrays, maps). It rejects all other input, and this includes duplicate map keys and trailing bytes. No other part of pqauth uses CBOR.</p>
@@ -319,6 +367,8 @@
 <tr><td><code>POST /v1/passkeys/registration/verify</code></td><td>fresh session</td><td>The stored passkey record</td></tr>
 <tr><td><code>POST /v1/sign-in/passkey/options</code></td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
 <tr><td><code>POST /v1/sign-in/passkey/verify</code></td><td>none</td><td>A sign-in result</td></tr>
+<tr><td><code>POST /v1/sign-up/passkey/options</code></td><td>the token of the sign-up link</td><td>The creation options as JSON (PKY-13) (milestone 2)</td></tr>
+<tr><td><code>POST /v1/sign-up/passkey/verify</code></td><td>the token of the sign-up link</td><td>The new user, optionally with a sign-in result (PKY-13) (milestone 2)</td></tr>
 <tr><td><code>GET /v1/passkeys</code></td><td>session</td><td>A list with id, name, algorithm, strength, backed up, created, last used</td></tr>
 <tr><td><code>PATCH /v1/passkeys/{id}</code></td><td>session</td><td>Changes the name</td></tr>
 <tr><td><code>DELETE /v1/passkeys/{id}</code></td><td>fresh session</td><td><code>204</code>. The server refuses the request if the passkey is the last sign-in method.</td></tr>
