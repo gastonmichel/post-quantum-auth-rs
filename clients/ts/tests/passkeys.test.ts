@@ -317,6 +317,22 @@ test("pky_6_a_text_that_is_not_base64url_is_an_error", async () => {
   }
 });
 
+test("pky_6_a_text_with_bits_after_the_last_byte_is_an_error", async () => {
+  // Each text has bits that are not zero after the last byte. "AA" and "AAA" are correct.
+  for (const challenge of ["AB", "AAB", "AAAAAB"]) {
+    for (const [options, run] of [
+      [{ ...CREATION, challenge }, registerPasskey],
+      [{ ...REQUEST, challenge }, signInWithPasskey],
+    ] as const) {
+      const { fetch } = fakeFetch(json(options));
+      const { browser, calls } = fakeBrowser(assertion());
+      const result = await run(createClient({ baseUrl, fetch }), {}, { browser });
+      deepEqual(result, { code: "invalid_response", status: 200 }, challenge);
+      equal(calls.create.length + calls.get.length, 0);
+    }
+  }
+});
+
 test("pky_6_an_api_error_comes_back_without_a_change", async () => {
   const { fetch } = fakeFetch(problem("reauthentication_required", 403, { methods: ["passkey"] }));
   const { browser, calls } = fakeBrowser(attestation());

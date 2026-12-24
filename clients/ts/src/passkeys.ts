@@ -387,13 +387,21 @@ function assertionJSON(credential: BrowserCredential): AssertionCredential {
   };
 }
 
-/** Decodes base64url text without padding. It throws for a text that is not base64url. */
+/**
+ * Decodes base64url text without padding. It throws for a text that is not base64url, and for a
+ * text with bits that are not zero after the last byte.
+ */
 function decode(text: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
     throw new TypeError("the text is not base64url");
   }
   const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(binary, (letter) => letter.charCodeAt(0));
+  const value = Uint8Array.from(binary, (letter) => letter.charCodeAt(0));
+  // A text with bits that are not zero after the last byte is not the canonical form.
+  if (encode(value.buffer) !== text) {
+    throw new TypeError("the text is not base64url");
+  }
+  return value;
 }
 
 /** Encodes bytes as base64url text without padding. */
