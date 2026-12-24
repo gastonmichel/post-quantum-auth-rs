@@ -35,7 +35,7 @@
     { "crate": "hyper", "version": "as locked", "table": "Runtime, storage and adapters" },
     { "crate": "hyper-util", "version": "as locked", "table": "Runtime, storage and adapters" },
     { "crate": "hyper-rustls", "version": "as locked", "table": "Runtime, storage and adapters" },
-    { "crate": "rustls", "version": "0.23.46", "table": "Runtime, storage and adapters", "note": "All default features are off: no TLS provider (ADP-7)." },
+    { "crate": "rustls", "version": "0.23.48", "table": "Runtime, storage and adapters", "note": "All default features are off: no TLS provider (ADP-7)." },
     { "crate": "rsa", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." },
     { "crate": "p256", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." },
     { "crate": "ed25519-dalek", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." }
