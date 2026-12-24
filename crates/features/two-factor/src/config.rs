@@ -1,4 +1,4 @@
-//! The configuration of the two-factor feature (TFA-3, TFA-8).
+//! The configuration of the two-factor feature (TFA-3, TFA-8, PKY-12).
 
 /// The configuration of the two-factor feature.
 #[derive(Debug, Clone)]
@@ -14,6 +14,13 @@ pub struct TwoFactorConfig {
     /// confirmation link satisfies the rule after a password or a provider. The setting does
     /// not end a session that exists.
     pub required_for_all: bool,
+    /// `true` if a TOTP code and an email code are not a second factor for a user who has a
+    /// passkey and an active second factor (PKY-8, PKY-12). The default is `false`.
+    ///
+    /// The gate then offers only the passkey and a recovery code, and the step-up list has no
+    /// code. A recovery code always operates. The setting does not apply after a sign-in with a
+    /// passkey. It needs the verifier of the passkeys feature, else `build` fails.
+    pub refuse_codes_with_passkey: bool,
 }
 
 impl Default for TwoFactorConfig {
@@ -21,6 +28,7 @@ impl Default for TwoFactorConfig {
         Self {
             issuer: String::from("pqauth"),
             required_for_all: false,
+            refuse_codes_with_passkey: false,
         }
     }
 }

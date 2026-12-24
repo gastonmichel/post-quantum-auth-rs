@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pqauth_core::contracts::{Contracts, KeyUse};
+use pqauth_core::contracts::{Contracts, FactorKind, KeyUse};
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::operation::{Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
@@ -272,9 +272,11 @@ impl Feature for TwoFactor {
         // TFA-1: the gate runs after each first factor. The verifiers answer the challenge.
         reg.sign_in_gate(Arc::new(Gate {
             store: Arc::clone(&self.store),
+            refuse_codes: self.config.refuse_codes_with_passkey,
         }));
         reg.factor_verifier(Arc::new(TotpVerifier {
             store: Arc::clone(&self.store),
+            refuse_codes: self.config.refuse_codes_with_passkey,
         }));
         reg.factor_verifier(Arc::new(RecoveryCodeVerifier {
             store: Arc::clone(&self.store),
@@ -340,6 +342,15 @@ impl Feature for TwoFactor {
     fn required_ports(&self) -> &'static [RequiredPort] {
         // TFA-4, TFA-8: each change of a factor sends a notice.
         &[RequiredPort::Mailer]
+    }
+
+    fn required_factors(&self) -> Vec<FactorKind> {
+        // PKY-12: the setting that refuses the codes needs the verifier of the passkeys feature.
+        if self.config.refuse_codes_with_passkey {
+            vec![FactorKind::Passkey]
+        } else {
+            Vec::new()
+        }
     }
 }
 

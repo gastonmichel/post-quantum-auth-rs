@@ -409,3 +409,140 @@ fn pky_12_ses_5_a_passkey_with_the_choice_off_does_not_stop_a_weak_step_up() {
         pqauth_core::ErrorCode::ReauthenticationRequired
     );
 }
+
+/// A world with the fake passkeys feature and the setting `refuse_codes_with_passkey`.
+fn refusing() -> (World, FakePasskeys) {
+    let passkeys = FakePasskeys::default();
+    let feature = passkeys.clone();
+    let mut config = TwoFactorConfig::default();
+    config.refuse_codes_with_passkey = true;
+    let world = World::configured(
+        TestPorts::new(),
+        config,
+        |ports| ports.store.clone(),
+        move |builder| without_limits(builder).feature(feature),
+    );
+    (world, passkeys)
+}
+
+/// Proves presence again with `body` in a fresh session of `user` (SES-5). Gives the status and
+/// the problem code.
+fn step_up_with(world: &World, user: UserId, body: &serde_json::Value) -> (u16, String) {
+    let n = 70 + u8::try_from(world.ports.store.session_count(user)).unwrap();
+    let mut browser = world.session_browser(user, n);
+    let response = browser.post(world, "/v1/reauthenticate", &body.to_string());
+    let status = response.status().as_u16();
+    if status == 200 {
+        return (status, String::new());
+    }
+    problem(&response)
+}
+
+#[test]
+fn pky_12_the_setting_that_refuses_codes_is_off_by_default() {
+    assert!(!TwoFactorConfig::default().refuse_codes_with_passkey);
+}
+
+#[test]
+fn pky_12_the_builder_refuses_the_setting_without_the_passkeys_feature() {
+    let ports = TestPorts::new();
+    let mut config = TwoFactorConfig::default();
+    config.refuse_codes_with_passkey = true;
+    let feature = pqauth_two_factor::TwoFactor::new(config, ports.store.clone());
+    let result = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .feature(feature)
+        .build();
+    let error = result.err().unwrap();
+    assert!(
+        error
+            .problems()
+            .contains(&pqauth_core::ConfigProblem::MissingFactor {
+                feature: pqauth_core::feature::FeatureId::TwoFactor,
+                factor: FactorKind::Passkey,
+            })
+    );
+}
+
+#[test]
+fn pky_12_with_the_setting_the_gate_offers_only_the_passkey_and_a_recovery_code() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    // A user with TOTP and a passkey gets the rule also if the choice is off.
+    world.enrolled(user);
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Passkey, FactorKind::RecoveryCode]);
+    enable(&world, user);
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Passkey, FactorKind::RecoveryCode]);
+}
+
+#[test]
+fn pky_12_with_the_setting_the_server_refuses_a_totp_code_that_the_client_sends() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    let (secret, codes) = world.enrolled(user);
+    let (id, mut browser) = world.pending(user);
+    let totp = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+    let response = world.verify(&mut browser, id, &totp);
+    assert_eq!(problem(&response), (422, String::from("validation_failed")));
+    let totp = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+    assert_eq!(
+        step_up_with(&world, user, &totp),
+        (422, String::from("validation_failed"))
+    );
+    // A recovery code always operates, because a user can lose the device.
+    let recovery = serde_json::json!({"method": "recovery_code", "code": codes[0]});
+    let response = world.verify(&mut browser, id, &recovery);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+    let recovery = serde_json::json!({"method": "recovery_code", "code": codes[1]});
+    assert_eq!(step_up_with(&world, user, &recovery).0, 200);
+}
+
+#[test]
+fn pky_12_with_the_setting_the_step_up_list_has_no_code() {
+    use pqauth_core::contracts::StepUpMethod;
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    world.enrolled(user);
+    let cx = Cx::new(&world.auth, Caller::default());
+    let listed = now_or_never(pqauth_core::step_up::step_up_methods(
+        &cx,
+        user,
+        pqauth_core::route::Requirement::FreshSecondFactor,
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(listed, [StepUpMethod::Passkey, StepUpMethod::RecoveryCode]);
+}
+
+#[test]
+fn pky_12_the_setting_does_not_apply_to_a_user_with_no_second_factor() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    assert!(matches!(
+        first_factor(&world, user, AuthMethod::EmailLink),
+        SignInOutcome::Complete(_)
+    ));
+    // A user with TOTP and no passkey keeps TOTP.
+    let other = world.user(2);
+    let (secret, _) = world.enrolled(other);
+    let offered = methods(first_factor(&world, other, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Totp, FactorKind::RecoveryCode]);
+    let totp = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+    assert_eq!(step_up_with(&world, other, &totp).0, 200);
+}
+
+#[test]
+fn pky_12_after_a_passkey_sign_in_the_setting_does_not_apply() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    world.enrolled(user);
+    let offered = methods(first_factor(&world, user, AuthMethod::Passkey));
+    assert_eq!(offered, [FactorKind::Totp, FactorKind::RecoveryCode]);
+}

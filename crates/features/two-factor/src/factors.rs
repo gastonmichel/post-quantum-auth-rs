@@ -31,6 +31,8 @@ use crate::{recovery, totp};
 /// (TFA-1, PKY-12), but not on a known device that skips the second factor (TFA-5).
 pub(crate) struct Gate {
     pub(crate) store: Arc<dyn TwoFactorStore>,
+    /// The setting `refuse_codes_with_passkey` (PKY-12).
+    pub(crate) refuse_codes: bool,
 }
 
 impl SignInGate for Gate {
@@ -49,6 +51,17 @@ impl SignInGate for Gate {
             if !(totp || passkey) || skips_second_factor(cx, user).await? {
                 return Ok(GateDecision::Permit);
             }
+            // PKY-12: with the setting, a code is not a second factor of a user with a passkey.
+            // After a sign-in with a passkey, the setting does not apply.
+            if self.refuse_codes
+                && attempt.method != AuthMethod::Passkey
+                && has_passkey(cx, user).await?
+            {
+                return Ok(GateDecision::Challenge(vec![
+                    FactorKind::Passkey,
+                    FactorKind::RecoveryCode,
+                ]));
+            }
             let mut methods = Vec::with_capacity(3);
             if totp {
                 methods.push(FactorKind::Totp);
@@ -65,6 +78,15 @@ impl SignInGate for Gate {
 /// The verifier of a TOTP code (TFA-3).
 pub(crate) struct TotpVerifier {
     pub(crate) store: Arc<dyn TwoFactorStore>,
+    /// The setting `refuse_codes_with_passkey` (PKY-12).
+    pub(crate) refuse_codes: bool,
+}
+
+impl TotpVerifier {
+    /// Gives `true` if the setting refuses a TOTP code of `user` for a step-up (PKY-12).
+    async fn refused(&self, cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+        Ok(self.refuse_codes && has_passkey(cx, user).await?)
+    }
 }
 
 impl FactorVerifier for TotpVerifier {
@@ -76,10 +98,15 @@ impl FactorVerifier for TotpVerifier {
         &'a self,
         cx: &'a Cx<'a>,
         user: UserId,
-        _challenge: Option<ChallengeId>,
+        challenge: Option<ChallengeId>,
         answer: RawInput<'a>,
     ) -> BoxFuture<'a, Result<(), AuthError>> {
         Box::pin(async move {
+            // PKY-12: the gate does not offer the code of a pending sign-in, and the kernel
+            // refuses a method that the gate did not offer (TFA-1).
+            if challenge.is_none() && self.refused(cx, user).await? {
+                return Err(AuthError::new(ErrorCode::ValidationFailed));
+            }
             let code = answer_code(answer)?;
             let auth = cx.auth();
             let Some(stored) = self.store.find_totp(user).await? else {
@@ -103,13 +130,16 @@ impl FactorVerifier for TotpVerifier {
         })
     }
 
-    /// PKY-12: a user with only the passkey as a second factor has no TOTP code.
+    /// PKY-12: a user with only the passkey as a second factor has no TOTP code. With the
+    /// setting, a user with a passkey cannot use the code.
     fn available<'a>(
         &'a self,
-        _cx: &'a Cx<'a>,
+        cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
-        Box::pin(async move { active(self.store.as_ref(), user).await })
+        Box::pin(async move {
+            Ok(active(self.store.as_ref(), user).await? && !self.refused(cx, user).await?)
+        })
     }
 }
 
