@@ -186,3 +186,22 @@ fn pky_4_a_w3c_client_data_is_refused_for_the_other_ceremony_and_a_different_cha
         );
     }
 }
+
+#[test]
+fn pky_14_each_w3c_es256_and_ed25519_key_is_a_classical_key() {
+    for vector in &vectors() {
+        let section = section(vector);
+        let bytes = hex(vector, "Registration.attestationObject");
+        let object = attestation_object::parse(&bytes).unwrap();
+        let (_, credential) =
+            authenticator_data::parse_registration(object.auth_data(), RP_ID).unwrap();
+        let parsed = cose_key::parse_classical(credential.public_key());
+        let expected = match section {
+            // ES384, ES512, RS256 and Ed448 (-53): pqauth does not accept them (PKY-2).
+            "16.8" | "16.9" | "16.10" | "16.12" => Err(PasskeyError::UnsupportedAlgorithm),
+            "16.11" => Ok(-8),
+            _ => Ok(-7),
+        };
+        assert_eq!(parsed.map(|key| key.cose_id()), expected, "{section}");
+    }
+}
