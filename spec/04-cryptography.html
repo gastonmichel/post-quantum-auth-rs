@@ -23,7 +23,7 @@
 
 <article class="decision" id="CRY-1">
   <header><span class="id">CRY-1</span><span class="chip agreed">Agreed</span><h3>RustCrypto is the only cryptographic backend</h3></header>
-  <p>The backend is pure Rust: <code>ml-dsa</code> 0.1.2, <code>sha2</code>, <code>hmac</code>, <code>hkdf</code>, <code>chacha20poly1305</code>, <code>argon2</code>. It compiles for native targets and for <code>wasm32</code>. Cloudflare Workers must have <code>wasm32</code>. A build of <code>pqauth-crypto</code> uses only Rust, with no C compiler.</p>
+  <p>The backend is pure Rust: <code>ml-dsa</code> 0.1.3, <code>sha2</code>, <code>hmac</code>, <code>hkdf</code>, <code>chacha20poly1305</code>, <code>argon2</code>. It compiles for native targets and for <code>wasm32</code>. Cloudflare Workers must have <code>wasm32</code>. A build of <code>pqauth-crypto</code> uses only Rust, with no C compiler.</p>
   <p><strong>No <code>aws-lc-rs</code> backend (decided on 2026-12-10).</strong> The earlier drafts had an opt-in feature <code>backend-aws-lc</code> for native targets, and milestone 0 contained its code. We removed it for these reasons:</p>
   <ul>
     <li>The ML-DSA interface of <code>aws-lc-rs</code> 1.19 accepts no context string and no random value <code>rnd</code> of FIPS 204. It always signs with its own random bytes.</li>

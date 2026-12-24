@@ -120,7 +120,7 @@
 <tr><td><code>serde_json</code></td><td class="num">1.0</td><td>http, jose, features</td><td>JSON. All default features are off, except <code>std</code>.</td></tr>
 <tr><td><code>zeroize</code></td><td class="num">1.9</td><td>types, crypto, aws-sigv4</td><td>Erases secrets on drop.</td></tr>
 <tr><td><code>getrandom</code></td><td class="num">0.4</td><td>crypto</td><td>Randomness from the operating system. On Workers, it uses the <code>wasm_js</code> backend. We do not use <code>rand</code> in first-party code.</td></tr>
-<tr><td><code>ml-dsa</code></td><td class="num">0.1.2</td><td>crypto</td><td>FIPS 204 signatures. We pin the exact version. The crate has no audit. Refer to <a href="04-cryptography.html#CRY-1">CRY-1</a>.</td></tr>
+<tr><td><code>ml-dsa</code></td><td class="num">0.1.3</td><td>crypto</td><td>FIPS 204 signatures. We pin the exact version. The crate has no audit. Refer to <a href="04-cryptography.html#CRY-1">CRY-1</a>.</td></tr>
 <tr><td><code>sha2</code>, <code>hmac</code>, <code>hkdf</code></td><td class="num">0.11, 0.13, 0.13</td><td>crypto</td><td>Digest, MAC and KDF.</td></tr>
 <tr><td><code>chacha20poly1305</code></td><td class="num">0.11</td><td>crypto</td><td>Seals data with XChaCha20-Poly1305. The crate comes from a code line that NCC audited.</td></tr>
 <tr><td><code>argon2</code></td><td class="num">0.6</td><td>crypto</td><td>Argon2id password hashes and PHC strings.</td></tr>
