@@ -285,12 +285,12 @@
     <li>If the rule applies, <code>DELETE /v1/two-factor/totp</code> deletes TOTP only if the choice is on and the user has a passkey. If not, the answer is <code>conflict</code>. With no TOTP, the answer is <code>not_found</code>.</li>
     <li>When the choice is on, the activation of TOTP still writes new recovery codes. The deletion of a TOTP enrollment that is not active keeps the codes.</li>
     <li>A new request for the options ends the earlier WebAuthn challenge of the same user and the same purpose. This is also true for a different pending sign-in.</li>
-    <li>The WebAuthn challenge of a second factor accepts one answer. The WebAuthn challenge of a step-up accepts five answers.</li>
+    <li>The WebAuthn challenge of a second factor accepts one correct answer. A wrong answer does not end it, and it counts only on the five answers of the pending sign-in. The WebAuthn challenge of a step-up accepts five answers.</li>
     <li>The options keep the configured value of <code>userVerification</code>. But the server does not make user verification necessary for the second factor or for the step-up.</li>
     <li>Each refused answer with a passkey gives <code>invalid_credentials</code>. The limit of each identifier (<a href="../05-architecture.html#ARC-7">ARC-7</a>) also applies to these answers.</li>
     <li>For the assurance of a step-up without user verification, a handoff is not a different method.</li>
     <li>The setting that refuses codes also refuses a TOTP step-up in a session of a passkey. The exception after a sign-in with a passkey is only for the sign-in.</li>
-    <li>A TOTP code that the setting refuses counts as a wrong answer on the limits of the user.</li>
+    <li>A TOTP code that the setting refuses counts on the limits of the user only in a step-up. In a sign-in, the kernel refuses the method before it examines an answer, as for each method that the gate did not offer (<a href="two-factor.html#TFA-1">TFA-1</a>).</li>
     <li>The capabilities document (<a href="../06-http-api.html#API-9">API-9</a>) does not show the setting. The gate and the step-up list already give the correct methods to the client.</li>
   </ul>
   <p><strong>Cost to know.</strong> Many users do not turn on the choice. For these users, a stolen password and the confirmation link are sufficient. We recommend that the application shows the choice after the registration of a passkey.</p>

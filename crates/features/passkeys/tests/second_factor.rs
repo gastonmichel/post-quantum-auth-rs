@@ -402,3 +402,61 @@ fn pky_12_tfa_7_the_sixth_answer_to_a_step_up_challenge_is_refused() {
     let credential = authenticator.get(options_ok(&options), None);
     assert_eq!(step_up(&world, &ada, &credential).status, 200);
 }
+
+#[test]
+fn pky_12_tfa_7_a_wrong_answer_keeps_the_webauthn_challenge_of_a_pending_sign_in() {
+    let authenticator = Authenticator::new(1);
+    let (world, ada) = registered(&authenticator);
+    // Three pending sign-ins with four wrong answers each: twelve wrong answers of the user.
+    for _ in 0..3 {
+        let flow = pending(&world, ada.user);
+        let options = flow.options(&world);
+        let credential = authenticator.get(options_ok(&options), None);
+        for _ in 0..4 {
+            let wrong = flow.verify(&world, &with_wrong_signature(&credential));
+            assert_eq!(wrong.code(), INVALID_CREDENTIALS);
+        }
+        // The identifier limit of ARC-7 applies to each answer. This test is not about it.
+        world.advance(61);
+    }
+    // The wrong answers did not end the WebAuthn challenge, and they did not count on the user.
+    let flow = pending(&world, ada.user);
+    let options = flow.options(&world);
+    let credential = authenticator.get(options_ok(&options), None);
+    assert_eq!(
+        flow.verify(&world, &with_wrong_signature(&credential))
+            .code(),
+        INVALID_CREDENTIALS
+    );
+    let open = |world: &World| {
+        let challenges = world.ports.store.challenges().into_iter();
+        let open = challenges.filter(|c| {
+            c.purpose == pqauth_core::challenge::ChallengePurpose::PasskeySecondFactor
+                && c.consumed_at.is_none()
+        });
+        open.count()
+    };
+    let before = open(&world);
+    assert_eq!(flow.verify(&world, &credential).status, 200);
+    // The correct answer claimed the WebAuthn challenge.
+    assert_eq!(open(&world), before - 1);
+}
+
+#[test]
+fn pky_12_tfa_7_a_wrong_answer_counts_on_the_five_answers_of_the_pending_sign_in() {
+    let authenticator = Authenticator::new(1);
+    let (world, ada) = registered(&authenticator);
+    let flow = pending(&world, ada.user);
+    let options = flow.options(&world);
+    let credential = authenticator.get(options_ok(&options), None);
+    for _ in 0..5 {
+        let wrong = flow.verify(&world, &with_wrong_signature(&credential));
+        assert_eq!(wrong.code(), INVALID_CREDENTIALS);
+        // The limit of the address (ARC-7) is not the subject of this test.
+        world.advance(13);
+    }
+    assert_eq!(
+        flow.verify(&world, &credential).code(),
+        (410, "challenge_consumed")
+    );
+}

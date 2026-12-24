@@ -660,3 +660,46 @@ fn pky_12_tfa_8_without_the_rule_the_user_can_remove_the_two_factors() {
     let status = json(&browser.get(&world, "/v1/two-factor"));
     assert_eq!(status["recovery_codes"], 0);
 }
+
+#[test]
+fn pky_12_tfa_7_a_refused_totp_code_in_a_sign_in_does_not_count_on_the_user() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    let (secret, codes) = world.enrolled(user);
+    // Twelve refused codes in three pending sign-ins: more than the ten answers of the user.
+    for _ in 0..3 {
+        let (id, mut browser) = world.pending(user);
+        for _ in 0..4 {
+            let totp = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+            let response = world.verify(&mut browser, id, &totp);
+            assert_eq!(problem(&response), (422, String::from("validation_failed")));
+        }
+    }
+    // The kernel refused the method before it examined the answer. Thus the user has no lock.
+    let (id, mut browser) = world.pending(user);
+    let recovery = serde_json::json!({"method": "recovery_code", "code": codes[0]});
+    let response = world.verify(&mut browser, id, &recovery);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn pky_12_tfa_7_a_refused_totp_code_in_a_step_up_counts_on_the_user() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    let (secret, codes) = world.enrolled(user);
+    for _ in 0..10 {
+        let totp = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+        assert_eq!(
+            step_up_with(&world, user, &totp),
+            (422, String::from("validation_failed"))
+        );
+    }
+    // The ten refused codes used the ten answers of the user (TFA-7).
+    let recovery = serde_json::json!({"method": "recovery_code", "code": codes[0]});
+    assert_eq!(
+        step_up_with(&world, user, &recovery),
+        (429, String::from("rate_limited"))
+    );
+}
