@@ -703,3 +703,68 @@ fn pky_12_tfa_7_a_refused_totp_code_in_a_step_up_counts_on_the_user() {
         (429, String::from("rate_limited"))
     );
 }
+
+// PKY-14: the classical passkey after the application removed the verifier.
+
+#[test]
+fn pky_14_after_the_verifier_is_removed_the_choice_keeps_the_second_factor() {
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    let codes = enable(&world, user)["recovery_codes"].clone();
+    passkeys.unverifiable(user);
+    let cx = Cx::new(&world.auth, Caller::default());
+    assert_eq!(
+        now_or_never(has_second_factor(&cx, user)).unwrap().ok(),
+        Some(true)
+    );
+    // The gate offers the recovery codes, but not the passkey.
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::RecoveryCode]);
+    // A recovery code always operates.
+    let (id, mut browser) = world.pending(user);
+    let recovery = serde_json::json!({"method": "recovery_code", "code": codes[0]});
+    let response = world.verify(&mut browser, id, &recovery);
+    assert_eq!(response.status(), 200, "{}", text(&response));
+}
+
+#[test]
+fn pky_14_after_the_verifier_is_removed_the_gate_offers_each_other_factor() {
+    use pqauth_core::contracts::StepUpMethod;
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    world.enrolled(user);
+    enable(&world, user);
+    passkeys.unverifiable(user);
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Totp, FactorKind::RecoveryCode]);
+    let cx = Cx::new(&world.auth, Caller::default());
+    let listed = now_or_never(pqauth_core::step_up::step_up_methods(
+        &cx,
+        user,
+        pqauth_core::route::Requirement::FreshSecondFactor,
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(listed, [StepUpMethod::Totp, StepUpMethod::RecoveryCode]);
+}
+
+#[test]
+fn pky_14_with_the_setting_and_without_the_verifier_a_totp_code_operates() {
+    let (world, passkeys) = refusing();
+    let user = world.user(1);
+    passkeys.add(user);
+    let (secret, codes) = world.enrolled(user);
+    // With the verifier, the setting refuses the code (PKY-12).
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Passkey, FactorKind::RecoveryCode]);
+    // Without the verifier, the user has no passkey that can answer. Thus the code operates.
+    passkeys.unverifiable(user);
+    let offered = methods(first_factor(&world, user, AuthMethod::EmailLink));
+    assert_eq!(offered, [FactorKind::Totp, FactorKind::RecoveryCode]);
+    let totp = serde_json::json!({"method": "totp", "code": world.code(&secret)});
+    assert_eq!(step_up_with(&world, user, &totp).0, 200);
+    let recovery = serde_json::json!({"method": "recovery_code", "code": codes[0]});
+    assert_eq!(step_up_with(&world, user, &recovery).0, 200);
+}

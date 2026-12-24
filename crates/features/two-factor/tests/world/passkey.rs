@@ -23,6 +23,9 @@ type AfterAvailable = Box<dyn FnOnce() + Send>;
 #[derive(Clone, Default)]
 pub struct FakePasskeys {
     users: Arc<Mutex<BTreeSet<UserId>>>,
+    /// The users with a passkey that the server cannot verify: a classical passkey after the
+    /// application removed the verifier (PKY-14).
+    unverifiable: Arc<Mutex<BTreeSet<UserId>>>,
     after_available: Arc<Mutex<Option<AfterAvailable>>>,
 }
 
@@ -30,6 +33,15 @@ impl FakePasskeys {
     /// Gives `user` a passkey.
     pub fn add(&self, user: UserId) {
         self.lock().insert(user);
+    }
+
+    /// Makes the passkey of `user` a passkey that the server cannot verify (PKY-14).
+    pub fn unverifiable(&self, user: UserId) {
+        self.lock().remove(&user);
+        self.unverifiable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(user);
     }
 
     /// Deletes the passkey of `user`.
@@ -110,6 +122,21 @@ impl FactorVerifier for Verifier {
         if let Some(hook) = hook {
             hook();
         }
+        Box::pin(async move { Ok(has) })
+    }
+
+    fn enrolled<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        let stored = self
+            .0
+            .unverifiable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&user);
+        let has = self.0.has(user) || stored;
         Box::pin(async move { Ok(has) })
     }
 }

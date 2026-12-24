@@ -325,4 +325,15 @@ impl FactorVerifier for PasskeyVerifier {
             Ok(usable)
         })
     }
+
+    /// A user with a stored passkey has the factor, also if the server cannot verify the
+    /// passkey at this time (PKY-14). Thus a change of the configuration does not remove a
+    /// second factor.
+    fn enrolled<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move { Ok(!self.0.store.list_passkeys(user).await?.is_empty()) })
+    }
 }

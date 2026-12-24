@@ -543,3 +543,48 @@ fn pky_14_without_the_verifier_a_classical_passkey_on_the_sign_in_gives_invalid_
     // The answer is the answer of PKY-10 for a passkey that cannot sign in.
     assert_eq!(open_sign_ins(&world), 1);
 }
+
+// The verifier is removed.
+
+/// Gives `available` and `enrolled` of the passkey verifier for `user`.
+fn verifier_values(world: &World, user: UserId) -> (bool, bool) {
+    use pqauth_core::contracts::FactorKind;
+    let cx = pqauth_core::Cx::new(&world.auth, Caller::default());
+    let verifiers = world.auth.contracts().factor_verifiers();
+    let verifier = verifiers
+        .iter()
+        .find(|verifier| verifier.kind() == FactorKind::Passkey)
+        .unwrap();
+    let available = now_or_never(verifier.available(&cx, user))
+        .unwrap()
+        .unwrap();
+    let enrolled = now_or_never(verifier.enrolled(&cx, user)).unwrap().unwrap();
+    (available, enrolled)
+}
+
+#[test]
+fn pky_14_without_the_verifier_a_classical_passkey_stays_but_cannot_answer() {
+    let authenticator = Authenticator::ed25519(1);
+    let world = World::with_passkey_factor();
+    let ada = world.client(1);
+    stored_classical(&world, ada.user, &authenticator, 1);
+    // The passkey stays in the list with the strength classical.
+    let list = ada.list(&world);
+    assert_eq!(list.body["passkeys"][0]["strength"], "classical");
+    // The user still has the passkey, but it cannot answer.
+    assert_eq!(verifier_values(&world, ada.user), (false, true));
+    assert_eq!(
+        step_up_options(&world, &ada).code(),
+        (403, "reauthentication_required")
+    );
+    let options = pending(&world, ada.user).options(&world);
+    assert_eq!(options.code(), (422, "validation_failed"));
+    // With the verifier, the passkey can answer.
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    stored_classical(&world, ada.user, &authenticator, 1);
+    assert_eq!(verifier_values(&world, ada.user), (true, true));
+    // A user with no passkey has no passkey factor.
+    let other = world.client(2);
+    assert_eq!(verifier_values(&world, other.user), (false, false));
+}

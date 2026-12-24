@@ -132,6 +132,20 @@ pub trait FactorVerifier: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async { Ok(true) })
     }
+
+    /// Gives `true` if `user` has this factor, also if the server cannot verify it at this time
+    /// (PKY-14). An example is a classical passkey after the application removed the verifier.
+    /// The default is the value of [`FactorVerifier::available`].
+    ///
+    /// A feature uses the value for "the user has a second factor". Thus a change of the
+    /// configuration does not remove a second factor.
+    fn enrolled<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        self.available(cx, user)
+    }
 }
 
 /// The proof of a correct answer that a [`FactorVerifier`] gives to the kernel (PKY-12).
