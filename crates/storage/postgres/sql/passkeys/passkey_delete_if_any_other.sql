@@ -1,8 +1,8 @@
 -- Deletes a passkey of a user that is not deleted, only if the user has a different passkey of
 -- any algorithm (PKY-12, PKY-14, STO-19). Thus the last passkey stays as a second factor. The
--- batch runs passkey_delete_user_lock.sql first. Thus two deletions for one user run one after
--- the other, and the second one sees the result of the first one. The transports go with the
--- passkey (STO-14).
+-- batch runs passkey_delete_any_user_lock.sql first. Thus two deletions for one user run one
+-- after the other, and the second one sees the result of the first one. The transports go with
+-- the passkey (STO-14).
 -- Parameters: $1 the passkey, $2 the user.
 DELETE FROM pqauth_passkeys
 WHERE id = $1 AND user_id = $2
