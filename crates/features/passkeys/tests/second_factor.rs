@@ -370,3 +370,35 @@ fn pky_12_tfa_8_without_the_rule_the_last_passkey_can_go() {
     let id = world.stored(ada.user)[0].id.to_string();
     assert_eq!(ada.delete(&world, &id).status, 204);
 }
+
+/// Gives `credential` with a signature that is not correct.
+fn with_wrong_signature(credential: &Value) -> Value {
+    let mut credential = credential.clone();
+    credential["response"]["signature"] = json!(pqauth_codec::base64url::encode(&[0; 3309]));
+    credential
+}
+
+#[test]
+fn pky_12_tfa_7_the_sixth_answer_to_a_step_up_challenge_is_refused() {
+    let authenticator = Authenticator::new(1);
+    let (world, ada) = registered(&authenticator);
+    world.advance(61);
+    let options = step_up_options(&world, &ada);
+    let credential = authenticator.get(options_ok(&options), None);
+    for _ in 0..5 {
+        let wrong = step_up(&world, &ada, &with_wrong_signature(&credential));
+        assert_eq!(wrong.code(), INVALID_CREDENTIALS);
+        // The limit of the address (ARC-7) is not the subject of this test.
+        world.advance(13);
+    }
+    // The limit of the challenge gives the same error as a wrong answer, and the correct answer
+    // does not operate.
+    assert_eq!(
+        step_up(&world, &ada, &credential).code(),
+        INVALID_CREDENTIALS
+    );
+    // A new challenge operates, because a passkey answer does not count on the user.
+    let options = step_up_options(&world, &ada);
+    let credential = authenticator.get(options_ok(&options), None);
+    assert_eq!(step_up(&world, &ada, &credential).status, 200);
+}

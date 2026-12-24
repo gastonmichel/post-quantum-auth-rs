@@ -234,11 +234,18 @@ impl PasskeysFeature {
         let step_up = pending.is_none();
         if step_up {
             // TFA-7: the count comes before the examination. The kernel does not count a passkey
-            // on the user (PKY-12).
+            // on the user (PKY-12). Only the error of the limit is a wrong answer. An error of
+            // the server stays an error of the server.
             let window = until(at, found.expires_at);
             count_challenge_answer(cx, found.id, found.max_attempts, window)
                 .await
-                .map_err(|_| wrong())?;
+                .map_err(|error| {
+                    if error.code() == ErrorCode::ChallengeConsumed {
+                        wrong()
+                    } else {
+                        error
+                    }
+                })?;
         }
         let checked = self
             .check_assertion(cx, &credential, &client_data, &found, Some(user))
