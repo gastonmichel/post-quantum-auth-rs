@@ -360,6 +360,8 @@ impl MemoryStore {
             email_changes,
             restricting,
             unavailable_purges,
+            unavailable_device_deletions: _,
+            unavailable_session_deletions: _,
             counters,
             totp,
             recovery_codes,

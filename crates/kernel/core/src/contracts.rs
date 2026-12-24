@@ -203,6 +203,31 @@ pub trait IdentityUnlink: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<(), AuthError>>;
 }
 
+/// The deletion of the passkeys that a user added during a denied sign-in (ARC-5, PKY-11).
+///
+/// The feature that holds the passkeys registers this contract. The kernel calls it when the
+/// user denies a sign-in that completed, for each method of the sign-in. The call comes after
+/// the credential locks and the mark of the sign-ins, and before the deletion of the known
+/// devices and of the sessions. If it fails, the deny fails, and the client can send it again.
+pub trait PasskeyRevocation: MaybeSend + MaybeSync {
+    /// In one batch of the store, ends at `now` the open sign-ins and registrations of `user`,
+    /// deletes each passkey of `user` that the user added at or after `since`, also the last
+    /// sign-in method, and deletes all sessions of `user`. With separate steps, a person with a
+    /// session can register a passkey between two steps.
+    ///
+    /// Each deleted passkey emits its event and sends its notice. Gives the deleted sessions, and
+    /// the kernel emits `SessionRevoked` for each one. The error of a row that the store cannot
+    /// read is in the [`Committed`] value, and the batch stays committed (STO-3). A repeat
+    /// deletes nothing. Thus the kernel can call it again.
+    fn delete_added_since<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, AuthError>>;
+}
+
 /// The value "the user has a second factor" that a feature gives to the kernel (TFA-8).
 ///
 /// The organizations feature and the admin feature use this value through
@@ -342,6 +367,18 @@ pub trait FirstFactorStatus: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<Option<StepUpOffer>, AuthError>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Gives the count of the passkeys of `user` that can sign in (PKY-10, PKY-11).
+    ///
+    /// The kernel shows it in `GET /v1/user/sign-in-methods` and in the message
+    /// `PasswordChanged`. The default is `None`: the feature has no passkeys.
+    fn passkey_count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<Option<u64>, AuthError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// A method that completes a step-up (SES-5). The sequence is the sequence of the list in
@@ -437,6 +474,10 @@ pub struct Authenticated {
     ///
     /// Only the kernel sets it, for a gate. The kernel does not use the value of a feature.
     pub confirmed_by_link: bool,
+    /// `true` if the authenticator verified the user for this passkey sign-in (PKY-10). The
+    /// default is `false`. The kernel uses it only for the method `passkey` with the strength
+    /// `post_quantum`. Then the session gets assurance 2, and no gate asks for a second factor.
+    pub user_verified: bool,
 }
 
 impl Authenticated {
@@ -452,6 +493,7 @@ impl Authenticated {
             cross_site: false,
             identity: None,
             confirmed_by_link: false,
+            user_verified: false,
         }
     }
 
@@ -491,6 +533,14 @@ impl Authenticated {
     #[must_use]
     pub fn identity(mut self, identity: IdentityId) -> Self {
         self.identity = Some(identity);
+        self
+    }
+
+    /// Tells the kernel if the authenticator verified the user for this passkey sign-in
+    /// (PKY-10). Set `true` only if the flag UV of the signed authenticator data is set.
+    #[must_use]
+    pub fn user_verified(mut self, user_verified: bool) -> Self {
+        self.user_verified = user_verified;
         self
     }
 }
@@ -827,6 +877,7 @@ pub struct Contracts {
     session_enrichers: Vec<Arc<dyn SessionEnricher>>,
     credential_locks: Vec<Arc<dyn CredentialLock>>,
     identity_unlinks: Vec<Arc<dyn IdentityUnlink>>,
+    passkey_revocations: Vec<Arc<dyn PasskeyRevocation>>,
     listeners: Vec<Arc<dyn Listener>>,
     second_factor_statuses: Vec<Arc<dyn SecondFactorStatus>>,
     key_uses: Vec<Arc<dyn KeyUse>>,
@@ -928,6 +979,17 @@ impl Contracts {
     #[must_use]
     pub fn identity_unlinks(&self) -> &[Arc<dyn IdentityUnlink>] {
         &self.identity_unlinks
+    }
+
+    /// Registers a deletion of the passkeys that a user added during a denied sign-in (PKY-11).
+    pub fn passkey_revocation(&mut self, revocation: Arc<dyn PasskeyRevocation>) {
+        self.passkey_revocations.push(revocation);
+    }
+
+    /// Gives the registered deletions of the new passkeys.
+    #[must_use]
+    pub fn passkey_revocations(&self) -> &[Arc<dyn PasskeyRevocation>] {
+        &self.passkey_revocations
     }
 
     /// Registers the value "the user has a second factor" of a feature (TFA-8).
@@ -1216,6 +1278,23 @@ pub(crate) async fn step_up_offers(
         offers.extend(status.step_up(cx, user).await?);
     }
     Ok(offers)
+}
+
+/// Gives the count of the passkeys of `user` that can sign in, from each feature (PKY-10).
+///
+/// Gives `None` if no feature has passkeys.
+///
+/// # Errors
+///
+/// Returns the error of a feature.
+pub async fn passkey_count(cx: &Cx<'_>, user: UserId) -> Result<Option<u64>, AuthError> {
+    let mut total: Option<u64> = None;
+    for status in &cx.auth().contracts().first_factor_statuses {
+        if let Some(count) = status.passkey_count(cx, user).await? {
+            total = Some(total.unwrap_or(0).saturating_add(count));
+        }
+    }
+    Ok(total)
 }
 
 /// Gives `true` if `user` has a first factor of a feature that is not `except` (OAC-5).

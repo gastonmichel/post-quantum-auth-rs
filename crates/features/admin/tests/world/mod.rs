@@ -449,14 +449,21 @@ impl World {
         let now = self.now();
         let later = self.at(365 * 86_400);
         let (second, assurance) = match proof {
-            Proof::One | Proof::Classical => (None, 1),
+            Proof::One | Proof::Classical | Proof::PasskeyNotVerified => (None, 1),
+            Proof::Passkey => (None, 2),
             Proof::Totp | Proof::ClassicalTotp => (Some(AuthMethod::Totp), 2),
             Proof::Recovery => (Some(AuthMethod::RecoveryCode), 2),
-            Proof::Email => (Some(AuthMethod::EmailCode), 2),
+            Proof::Email | Proof::PasskeyEmail => (Some(AuthMethod::EmailCode), 2),
         };
         let classical = matches!(proof, Proof::Classical | Proof::ClassicalTotp);
+        let passkey = matches!(
+            proof,
+            Proof::Passkey | Proof::PasskeyNotVerified | Proof::PasskeyEmail
+        );
         let (first, strength) = if classical {
             (AuthMethod::Provider, Strength::Classical)
+        } else if passkey {
+            (AuthMethod::Passkey, Strength::PostQuantum)
         } else {
             (AuthMethod::Password, Strength::Symmetric)
         };
@@ -615,6 +622,12 @@ pub enum Proof {
     Classical,
     /// A provider and a TOTP code.
     ClassicalTotp,
+    /// Only a passkey with user verification: assurance 2 with one method (PKY-10).
+    Passkey,
+    /// Only a passkey without user verification: assurance 1 (PKY-10).
+    PasskeyNotVerified,
+    /// A passkey without user verification and an email code: assurance 2 (TFA-6).
+    PasskeyEmail,
 }
 
 /// A browser with its cookies.

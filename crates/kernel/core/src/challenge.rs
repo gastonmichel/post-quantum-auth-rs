@@ -44,6 +44,8 @@ pub enum ChallengePurpose {
     OAuthLogoutRequest,
     /// The registration of a passkey that waits for the response of the browser (PKY-9).
     PasskeyRegistration,
+    /// A passkey sign-in that waits for the assertion of the browser (PKY-10). It has no user.
+    PasskeySignIn,
 }
 
 impl ChallengePurpose {
@@ -65,6 +67,7 @@ impl ChallengePurpose {
             Self::OAuthAuthorizationCode => "oauth_authorization_code",
             Self::OAuthLogoutRequest => "oauth_logout_request",
             Self::PasskeyRegistration => "passkey_registration",
+            Self::PasskeySignIn => "passkey_sign_in",
         }
     }
 }

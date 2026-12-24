@@ -31,6 +31,21 @@ pub(crate) fn methods_satisfy(rule: SecondFactorRule, methods: &[MethodRecord]) 
     }
 }
 
+/// Gives `true` if a session at `assurance` with `methods` has the proof of a passkey with user
+/// verification (PKY-10, TFA-8).
+///
+/// The session does not keep the flag of the user verification. Thus the function accepts a
+/// passkey at assurance 2 only if no method is an email link or an email code. A password
+/// step-up does not raise the assurance (SES-5). Thus a passkey without user verification and a
+/// password stay at assurance 1.
+pub(crate) fn verified_passkey(assurance: u8, methods: &[MethodRecord]) -> bool {
+    let passkey = methods.iter().any(|r| r.method == AuthMethod::Passkey);
+    let mailbox = methods
+        .iter()
+        .any(|r| matches!(r.method, AuthMethod::EmailLink | AuthMethod::EmailCode));
+    assurance >= 2 && passkey && !mailbox
+}
+
 /// Gives `true` if `user` has a second factor that `rule` accepts after the first factor of
 /// `methods` (TFA-8).
 ///

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Records a use of a passkey and keeps its signature counter (PKY-4, PKY-10). The sign-in runs\n-- it when the application permits a counter that goes backward. The same batch locks the\n-- principal of the user first (passkey_use_user_lock.sql). Thus a deletion of the user waits for\n-- the batch (STO-19).\n-- Parameters: $1 the backed-up flag, $2 the time of the use, $3 the passkey.\nUPDATE pqauth_passkeys SET backed_up = $1, last_used_at = $2\nWHERE id = $3\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50a645568a4c70499f608a16e3b3b4bcb3f8b3420990083131353940aac5d00f"
+}

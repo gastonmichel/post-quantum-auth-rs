@@ -748,6 +748,7 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
         "kernel.verify_challenge",
         "kernel.reauthenticate",
         "passwordless.exchange_handoff",
+        "passkeys.sign_in_verify",
         // The list of the generator.
         "kernel.sign_out",
         "kernel.revoke_sessions",
@@ -772,7 +773,7 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
 /// Before you add an operation here, examine the code of the server. The operation must not end
 /// the session of the caller. It must not change the user, the session or the preferred
 /// organization in that answer. If it can do this, add it to `xtask::client::CHANGES_SESSION`.
-const KEEPS_SESSION: [&str; 100] = [
+const KEEPS_SESSION: [&str; 101] = [
     "admin.ban_user",
     "admin.count_users",
     "admin.create_user",
@@ -859,6 +860,7 @@ const KEEPS_SESSION: [&str; 100] = [
     "passkeys.registration_options",
     "passkeys.registration_verify",
     "passkeys.rename",
+    "passkeys.sign_in_options",
     "passwordless.request_email_sign_in",
     "passwordless.request_email_step_up",
     "passwordless.request_sign_in_code",

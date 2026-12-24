@@ -3,22 +3,27 @@
 use std::sync::Arc;
 
 use pqauth_codec::origin::Origin;
-use pqauth_core::contracts::Contracts;
+use pqauth_core::contracts::{Contracts, FirstFactorStatus, PasskeyRevocation};
+use pqauth_core::deployment::Capabilities;
 use pqauth_core::events::EventKind;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply, RequiredPort};
 use pqauth_core::mail::PasskeyAction;
-use pqauth_core::operation::{Effects, Operation, OperationId};
+use pqauth_core::operation::{Effects, Operation, OperationId, Reply};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use pqauth_core::sign_in::SignInOutput;
+use pqauth_core::store::Committed;
 use pqauth_core::{AuthError, ConfigProblem, Cx, ErrorCode};
+use pqauth_types::{SessionId, Timestamp, UserId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::config::{PasskeysConfig, RelyingParty, problems};
-use crate::store::PasskeyStore;
-use crate::support::{internal, notify_change, record_event};
+use crate::store::{ML_DSA_ALGORITHMS, PasskeyStore};
+use crate::support::{internal, notify_change, record_deleted, record_event};
 use crate::types::{
-    CreationOptions, IdInput, PasskeyList, PasskeyOutput, RenameInput, VerifyInput,
+    CreationOptions, IdInput, PasskeyList, PasskeyOutput, PasskeySignInInput,
+    PasskeySignInOptionsInput, RenameInput, RequestOptions, VerifyInput,
 };
 
 /// The feature of the passkeys (PKY-9).
@@ -82,7 +87,16 @@ operation! {
     DeletePasskey = "passkeys.delete": IdInput => ()
 }
 
-static ROUTES: [Route; 5] = [
+operation! {
+    /// The operation of `POST /v1/sign-in/passkey/options`.
+    PasskeySignInOptions = "passkeys.sign_in_options": PasskeySignInOptionsInput => RequestOptions
+}
+operation! {
+    /// The operation of `POST /v1/sign-in/passkey/verify`.
+    PasskeySignInVerify = "passkeys.sign_in_verify": PasskeySignInInput => SignInOutput
+}
+
+static ROUTES: [Route; 7] = [
     Route {
         method: Method::Post,
         path: "/v1/passkeys/registration/options",
@@ -164,8 +178,52 @@ static ROUTES: [Route; 5] = [
         describe: || {
             OperationDoc::of::<DeletePasskey>(
                 "Deletes a passkey of the user.",
-                &[ErrorCode::MalformedRequest, ErrorCode::NotFound],
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::NotFound,
+                    ErrorCode::LastSignInMethod,
+                ],
             )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/passkey/options",
+        operation: PasskeySignInOptions::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Default,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<PasskeySignInOptions>(
+                "Gives the request options of a passkey sign-in. A browser also gets the challenge in a cookie.",
+                &[ErrorCode::MalformedRequest, ErrorCode::ValidationFailed],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/passkey/verify",
+        operation: PasskeySignInVerify::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<PasskeySignInVerify>(
+                "Verifies the assertion of the browser and signs the user in.",
+                &[
+                    ErrorCode::MalformedRequest,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::WrongBrowser,
+                    ErrorCode::InvalidCredentials,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::RateLimited,
+                ],
+            )
+            .runs_hooks()
+            .issues_session()
         },
     },
 ];
@@ -184,9 +242,17 @@ impl Feature for PasskeysFeature {
         &[RequiredPort::Mailer]
     }
 
-    // PKY-9: the passkey is not a sign-in method before the sign-in routes exist. Thus the
-    // feature registers no contract.
-    fn contracts(&self, _reg: &mut Contracts) {}
+    // PKY-10: an ML-DSA passkey is a sign-in method.
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.first_factor_status(Arc::new(SignInMethod(self.store.clone())));
+        // PKY-11: a deny after a completed sign-in deletes the new passkeys.
+        reg.passkey_revocation(Arc::new(Revocation(self.store.clone())));
+    }
+
+    fn capabilities(&self, document: &mut Capabilities) {
+        // PKY-10: an ML-DSA passkey signs in.
+        document.sign_in_methods.push(String::from("passkey"));
+    }
 
     fn call<'a>(
         &'a self,
@@ -217,6 +283,11 @@ impl PasskeysFeature {
                 notify(cx, PasskeyAction::Added, &passkey.name);
                 reply(&output)
             }
+            PasskeySignInOptions::ID => {
+                let PasskeySignInOptionsInput {} = decode(input)?;
+                encode(self.sign_in_options(cx).await?)
+            }
+            PasskeySignInVerify::ID => encode(self.sign_in_verify(cx, decode(input)?).await?),
             ListPasskeys::ID => reply(&self.list(cx).await?),
             RenamePasskey::ID => {
                 let passkey = self.rename(cx, decode(input)?).await?;
@@ -236,6 +307,69 @@ impl PasskeysFeature {
     }
 }
 
+/// The passkeys as a sign-in method (PKY-10): only an ML-DSA passkey can sign in.
+struct SignInMethod(Arc<dyn PasskeyStore>);
+
+impl SignInMethod {
+    async fn count(&self, user: UserId) -> Result<u64, AuthError> {
+        let passkeys = self.0.list_passkeys(user).await?;
+        let usable = passkeys
+            .iter()
+            .filter(|passkey| ML_DSA_ALGORITHMS.contains(&passkey.algorithm));
+        u64::try_from(usable.count()).map_err(|_| internal())
+    }
+}
+
+impl FirstFactorStatus for SignInMethod {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Passkeys
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move { Ok(self.count(user).await? > 0) })
+    }
+
+    fn passkey_count<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<Option<u64>, AuthError>> {
+        Box::pin(async move { self.count(user).await.map(Some) })
+    }
+}
+
+/// The deletion of the passkeys that a user added during a denied sign-in (PKY-11).
+struct Revocation(Arc<dyn PasskeyStore>);
+
+impl PasskeyRevocation for Revocation {
+    fn delete_added_since<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Committed<Vec<SessionId>>, AuthError>> {
+        Box::pin(async move {
+            // The read of the user comes before the batch. After the batch, no step can fail
+            // (STO-3).
+            let owner = cx.auth().store().find_user(user).await?;
+            let revoked = self.0.revoke_passkeys_added_since(user, since, now).await?;
+            let (revoked, rows) = revoked.into_parts();
+            for passkey in &revoked.passkeys {
+                record_deleted(cx, user, passkey).await;
+                if let Some(owner) = &owner {
+                    notify_change(cx, owner, PasskeyAction::Deleted, &passkey.name);
+                }
+            }
+            Ok(Committed::new(revoked.sessions, rows))
+        })
+    }
+}
+
 /// Sends the notice of a change to the user of the session (PKY-9).
 fn notify(cx: &Cx<'_>, change: PasskeyAction, name: &str) {
     if let Some(resolved) = cx.session() {
@@ -251,6 +385,13 @@ fn decode<T: DeserializeOwned>(input: RawInput<'_>) -> Result<T, AuthError> {
         } else {
             ErrorCode::MalformedRequest
         })
+    })
+}
+
+fn encode<T: Serialize>(reply: Reply<T>) -> Result<RawReply, AuthError> {
+    Ok(RawReply {
+        body: serde_json::to_vec(&reply.body).map_err(|_| internal())?,
+        effects: reply.effects,
     })
 }
 

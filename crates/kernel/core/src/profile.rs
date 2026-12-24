@@ -8,7 +8,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::context::Cx;
 use crate::contracts::{
-    FactorKind, ProviderView, StepUpMethod, has_second_factor, linked_providers, step_up_offers,
+    FactorKind, ProviderView, StepUpMethod, has_second_factor, linked_providers, passkey_count,
+    step_up_offers,
 };
 use crate::describe::{Describe, Schema};
 use crate::error::{AuthError, ErrorCode, FieldError};
@@ -232,6 +233,8 @@ crate::described! {
         pub providers: Vec<ProviderView>,
         /// The second factors that the user enrolled, for example `totp` and `recovery_code`.
         pub factors: Vec<FactorKind>,
+        /// The count of the passkeys that can sign in (PKY-10). It is 0 without the feature.
+        pub passkeys: u64,
     }
 }
 
@@ -263,5 +266,6 @@ pub async fn sign_in_methods(cx: &Cx<'_>) -> Result<Reply<SignInMethods>, AuthEr
             .any(|offer| offer.method == StepUpMethod::Password),
         providers: linked_providers(cx, user).await?,
         factors,
+        passkeys: passkey_count(cx, user).await?.unwrap_or(0),
     }))
 }

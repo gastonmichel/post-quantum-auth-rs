@@ -5,7 +5,7 @@ use core::time::Duration;
 
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, DeviceId, MessageId, Timestamp};
+use pqauth_types::{ChallengeId, DeviceId, MessageId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::challenge::{Challenge, ChallengePurpose};
@@ -53,8 +53,10 @@ impl fmt::Debug for DenySignInInput {
 /// the feature unlinks the identity of the sign-in (SES-12). The password stays
 /// usable, and a second-factor challenge of a different sign-in stays. If a
 /// confirmation already completed the sign-in, the kernel marks each sign-in
-/// challenge of the user for each method, revokes all sessions of the user
-/// and deletes all known devices of the user. Then the kernel emits `SignInDenied` for the
+/// challenge of the user for each method and calls each `PasskeyRevocation`. Its
+/// batch deletes the passkeys that the user added after the start of the sign-in
+/// and all sessions of the user (PKY-11). Then the kernel deletes all known devices
+/// and all sessions of the user again. Then the kernel emits `SignInDenied` for the
 /// audit record and sends a reset link in a `ForcedPasswordReset` message.
 /// It sends no reset link for a sign-in through a provider. Last, the link
 /// expires. For a pending sign-in, the current sessions of the user stay.
@@ -67,7 +69,9 @@ impl fmt::Debug for DenySignInInput {
 /// no mailer for the reset link, or an internal error. If a step fails, the link does not
 /// expire, and the client can send the deny again. The retry does each step
 /// again. A deleted session with a corrupt row does not stop the steps, and the
-/// result is an internal error (STO-3). The link expires only if each later step is successful.
+/// result is an internal error (STO-3). After a batch committed, a failed deletion of passkeys,
+/// devices or sessions also does not stop the steps, but the link does not expire.
+/// The link expires only if each later step is successful.
 /// If the reset message also fails, the link stays usable. The error of the row is the first
 /// error, thus it comes before an error of a later step.
 pub async fn deny_sign_in(
@@ -123,18 +127,11 @@ pub async fn deny_sign_in(
     if !provider || after_sign_in {
         auth.store().deny_sign_ins(user_id, now).await?;
     }
-    let mut rows = Ok(());
-    if after_sign_in {
-        // The devices go first. A sign-in on a known device reads the device again after it
-        // writes its session. Thus the sign-in or this deny deletes that session.
-        auth.store().delete_devices(user_id).await?;
-        let deleted = auth.store().delete_sessions_committed(user_id, None);
-        let (deleted, invalid) = deleted.await?.into_parts();
-        rows = invalid;
-        for session in deleted {
-            emit(cx, &KernelEvent::SessionRevoked(session)).await;
-        }
-    }
+    let mut rows: Result<(), AuthError> = Ok(());
+    // STO-3: after a commit, a failed deletion does not stop the steps that follow it. But the
+    // link stays open, and the client can send the deny again.
+    let deleted_all = !after_sign_in
+        || delete_after_sign_in(cx, user_id, challenge.created_at, now, &mut rows).await?;
     emit(cx, &KernelEvent::SignInDenied(user_id)).await;
     let steps = async {
         if !provider && let Some(user) = auth.store().find_user(user_id).await? {
@@ -142,11 +139,14 @@ pub async fn deny_sign_in(
         }
         // SES-11: this step comes last. Then a later deny sends no second message. If the message
         // failed, the link stays open, and the client can send the deny again.
-        auth.store().expire_challenge(id, now).await?;
+        if deleted_all {
+            auth.store().expire_challenge(id, now).await?;
+        }
         Ok::<_, AuthError>(())
     };
     let steps = steps.await;
-    // STO-3: the error of a corrupt row is the first error. It comes after the steps.
+    // STO-3: the error of a corrupt row or of a failed deletion is the first error. It comes
+    // after the steps.
     rows?;
     steps?;
     let mut reply = Reply::new(());
@@ -156,6 +156,74 @@ pub async fn deny_sign_in(
         max_age: Duration::ZERO,
     });
     Ok(reply)
+}
+
+/// Deletes the new passkeys, the known devices and the sessions of `user` after a completed
+/// sign-in (SES-11, PKY-11). Gives `false` if a deletion failed after a commit, and puts its
+/// error in `rows` (STO-3).
+async fn delete_after_sign_in(
+    cx: &Cx<'_>,
+    user_id: UserId,
+    since: Timestamp,
+    now: Timestamp,
+    rows: &mut Result<(), AuthError>,
+) -> Result<bool, AuthError> {
+    let auth = cx.auth();
+    let mut deleted_all = true;
+    let mut committed = false;
+    // PKY-11: the person who got the session can add a passkey, and the passkey can sign in
+    // alone. One batch of the feature ends the open registrations, deletes the new passkeys
+    // and deletes the sessions. Thus no registration comes between two steps. If the batch
+    // fails, the sessions stay, and a retry does each step again.
+    for revocation in auth.contracts().passkey_revocations() {
+        match revocation.delete_added_since(cx, user_id, since, now).await {
+            Ok(revoked) => {
+                committed = true;
+                let (deleted, invalid) = revoked.into_parts();
+                keep_first(rows, invalid.map_err(AuthError::from));
+                for session in deleted {
+                    emit(cx, &KernelEvent::SessionRevoked(session)).await;
+                }
+            }
+            Err(error) if committed => {
+                keep_first(rows, Err(error));
+                deleted_all = false;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    // A build with no passkeys feature needs the steps that follow, and a repeat does no
+    // damage. The devices go first. A sign-in on a known device reads the device again after
+    // it writes its session. Thus the sign-in or this deny deletes that session.
+    match auth.store().delete_devices(user_id).await {
+        Ok(()) => {}
+        Err(error) if committed => {
+            keep_first(rows, Err(error.into()));
+            deleted_all = false;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    match auth.store().delete_sessions_committed(user_id, None).await {
+        Ok(deleted) => {
+            let (deleted, invalid) = deleted.into_parts();
+            keep_first(rows, invalid.map_err(AuthError::from));
+            for session in deleted {
+                emit(cx, &KernelEvent::SessionRevoked(session)).await;
+            }
+        }
+        Err(error) => {
+            keep_first(rows, Err(error.into()));
+            deleted_all = false;
+        }
+    }
+    Ok(deleted_all)
+}
+
+/// Keeps the first error in `rows` (STO-3).
+fn keep_first(rows: &mut Result<(), AuthError>, next: Result<(), AuthError>) {
+    if rows.is_ok() {
+        *rows = next;
+    }
 }
 
 /// Writes a `password_reset` challenge in place of the earlier reset links of the user, and

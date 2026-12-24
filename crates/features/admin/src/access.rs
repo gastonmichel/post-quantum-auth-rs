@@ -213,8 +213,12 @@ impl Service {
             .await)
     }
 
-    /// Gives `true` if the session has a proof of a TOTP code or of a recovery code. An email code
-    /// also gives assurance 2, but it does not satisfy the strict rule (TFA-8).
+    /// Gives `true` if the session has a proof of a TOTP code, of a recovery code or of a passkey
+    /// with user verification. An email code also gives assurance 2, but it does not satisfy the
+    /// strict rule (TFA-8).
+    ///
+    /// The session does not keep the flag of the user verification (PKY-10). Thus a passkey
+    /// proof counts only at assurance 2 and with no email link or email code in the session.
     async fn has_strict_proof(
         &self,
         cx: &Cx<'_>,
@@ -223,8 +227,14 @@ impl Service {
     ) -> Result<bool, AuthError> {
         let now = now(cx.auth())?;
         let fresh_for = cx.auth().session_config().fresh_for;
-        for record in session_methods(cx, resolved).await? {
-            let strict = matches!(record.method, AuthMethod::Totp | AuthMethod::RecoveryCode);
+        let methods = session_methods(cx, resolved).await?;
+        let mailbox = methods
+            .iter()
+            .any(|r| matches!(r.method, AuthMethod::EmailLink | AuthMethod::EmailCode));
+        let passkey = resolved.session.assurance >= 2 && !mailbox;
+        for record in methods {
+            let strict = matches!(record.method, AuthMethod::Totp | AuthMethod::RecoveryCode)
+                || (passkey && record.method == AuthMethod::Passkey);
             if strict && (!fresh || is_fresh(record.at, fresh_for, now)?) {
                 return Ok(true);
             }

@@ -154,6 +154,9 @@ pub enum EventKind {
     PasskeyChanged(PasskeyChange),
     /// A user deleted a passkey (PKY-9).
     PasskeyDeleted(PasskeyChange),
+    /// The signature counter of a passkey went backward or stayed at a sign-in (PKY-10). The
+    /// passkey can be a clone. The user is the subject.
+    PasskeyCloneSuspected(PasskeyChange),
     /// A user created an organization (ORG-1). The organization is the subject of this event
     /// and of each event below.
     OrganizationCreated,

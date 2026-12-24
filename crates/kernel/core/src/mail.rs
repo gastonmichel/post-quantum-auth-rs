@@ -253,6 +253,9 @@ messages! {
         /// The count of the active API keys of the user, if the server knows it (AKY-1). The
         /// change of the password keeps these keys.
         active_api_keys: Option<u64>,
+        /// The count of the passkeys of the user that can sign in, if the server knows it
+        /// (PKY-11). The change of the password keeps these passkeys.
+        passkeys: Option<u64>,
         /// The time of the change.
         occurred_at: Timestamp,
         /// The data of the request.
@@ -538,6 +541,7 @@ mod tests {
                 display_name: name.clone(),
                 cause: PasswordChangeCause::Reset,
                 active_api_keys: Some(2),
+                passkeys: Some(3),
                 occurred_at,
                 request: request(),
             }),

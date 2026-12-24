@@ -7,12 +7,16 @@ use std::collections::BTreeSet;
 
 use pqauth_core::challenge::Challenge;
 use pqauth_core::ports::{BoxFuture, MaybeSend, MaybeSync};
-use pqauth_core::store::{StoreError, TokenDigest};
-use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
+use pqauth_types::{ChallengeId, PasskeyId, SessionId, Timestamp, UserId};
 
 /// The COSE identifiers of the algorithms that a passkey can have (PKY-2): ML-DSA-65, ML-DSA-87,
 /// ML-DSA-44, `EdDSA` (Ed25519) and ES256. The column `algorithm` accepts only these values.
 pub const ALGORITHMS: [i32; 5] = [-49, -50, -48, -8, -7];
+
+/// The COSE identifiers of the ML-DSA algorithms: ML-DSA-65, ML-DSA-87 and ML-DSA-44. Only a
+/// passkey with one of these algorithms can sign in (PKY-10).
+pub const ML_DSA_ALGORITHMS: [i32; 3] = [-49, -50, -48];
 
 /// The minimum length of a credential identifier, in bytes (PKY-1). The parser of the
 /// authenticator data and the store use this limit.
@@ -140,6 +144,26 @@ pub enum PasskeyUse {
     NotFound,
 }
 
+/// A passkey that [`PasskeyStore::revoke_passkeys_added_since`] deleted (PKY-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedPasskey {
+    /// The identifier of the row.
+    pub id: PasskeyId,
+    /// The COSE identifier of the algorithm (PKY-2).
+    pub algorithm: i32,
+    /// The name that the user gave to the passkey.
+    pub name: String,
+}
+
+/// The result of [`PasskeyStore::revoke_passkeys_added_since`] (PKY-11).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Revoked {
+    /// The deleted passkeys. The first registered passkey is first.
+    pub passkeys: Vec<RevokedPasskey>,
+    /// The deleted sessions.
+    pub sessions: Vec<SessionId>,
+}
+
 /// The repository trait of the passkeys feature (STO-2).
 ///
 /// A passkey of a deleted user does not operate (STO-19). No function gives it, and no function
@@ -245,6 +269,19 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         now: Timestamp,
     ) -> BoxFuture<'_, Result<PasskeyUse, StoreError>>;
 
+    /// Records a use of the passkey `id` at `now` with the backed-up flag `backed_up`, and keeps
+    /// the stored signature counter (PKY-4, PKY-10). One batch (STO-3).
+    ///
+    /// The sign-in calls it when the application permits a counter that goes backward. The user
+    /// sees the time of the use and the flag in the list of the passkeys. Gives `false`, and
+    /// writes nothing, for a passkey that does not exist and for a deleted user (STO-19).
+    fn record_passkey_use_keeping_counter(
+        &self,
+        id: PasskeyId,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
     /// Finds the challenge with the secret digest `digest` and the purpose
     /// `passkey_registration`, for a user that is not deleted (PKY-9, STO-19). One statement.
     ///
@@ -254,6 +291,55 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         &'a self,
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Finds the challenge with the secret digest `digest` and the purpose `passkey_sign_in`
+    /// (PKY-10). One statement. Such a challenge has no user.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the expiry,
+    /// and the claim examines the expiry and the consumption again (ARC-6).
+    fn find_sign_in_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
+    /// Deletes the passkey `id` of `user` with its transports, only if the user has a different
+    /// passkey with an algorithm of [`ML_DSA_ALGORITHMS`] (PKY-10, STO-14). One statement, or one
+    /// batch that locks the user first (STO-3).
+    ///
+    /// Thus of two deletions of the last two ML-DSA passkeys at the same time, one stays.
+    /// Gives `false`, and deletes nothing, for the last ML-DSA passkey, for a passkey of a
+    /// different user and for a deleted user (STO-19).
+    fn delete_passkey_if_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
+    /// Removes what a person got from a denied sign-in that completed (PKY-11, SES-11). One
+    /// batch that locks the user first (STO-3):
+    ///
+    /// 1. It ends at `now` each open sign-in and each open registration of `user`
+    ///    (`challenges_deny_user.sql`).
+    /// 2. It deletes each passkey of `user` with `created_at` at or after `since`, also the last
+    ///    sign-in method, with its transports (STO-14).
+    /// 3. It deletes all sessions of `user`.
+    ///
+    /// Gives the deleted passkeys and the deleted sessions. A repeat gives two empty lists. For
+    /// a deleted user (STO-19), the batch changes nothing and gives two empty lists.
+    ///
+    /// A registration and a write of a session lock the same user row. A registration that
+    /// writes before the batch gives a passkey that the batch deletes. A registration after the
+    /// batch finds its challenge ended, and it writes nothing. A session that a sign-in writes
+    /// after the batch stays: the sign-in reads its passkey again (PKY-10).
+    ///
+    /// A store that reads the rows after its commit gives the error of a row that pqauth cannot
+    /// read in the [`Committed`] value, and the batch stays committed (STO-3).
+    fn revoke_passkeys_added_since(
+        &self,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<Revoked>, StoreError>>;
 }
 
 #[cfg(test)]

@@ -454,7 +454,7 @@ async fn fetch(req: Request, env: Env, ctx: Context) -&gt; Result&lt;HttpRespons
   <tr><td><code>PasswordResetUnavailable</code></td><td>The user, who has no password</td><td>The link to the sign-in page and the request data</td><td>credentials, CRD-5 (added on 2026-12-22)</td></tr>
   <tr><td><code>AdminPasswordReset</code></td><td>The user</td><td>The link and its expiry time</td><td>admin, ADM-4</td></tr>
   <tr><td><code>ForcedPasswordReset</code></td><td>The user</td><td>The link and its expiry time</td><td>kernel, SES-11</td></tr>
-  <tr><td><code>PasswordChanged</code></td><td>The user</td><td>The cause (a reset or a change), the count of the active API keys (optional, <a href="features/tokens.html#AKY-1">AKY-1</a>), the time and the request data</td><td>credentials, CRD-5 and CRD-6</td></tr>
+  <tr><td><code>PasswordChanged</code></td><td>The user</td><td>The cause (a reset or a change), the count of the active API keys (optional, <a href="features/tokens.html#AKY-1">AKY-1</a>), the count of the passkeys (optional, <a href="features/passkeys.html#PKY-11">PKY-11</a>), the time and the request data</td><td>credentials, CRD-5 and CRD-6</td></tr>
   <tr><td><code>EmailChangeVerify</code></td><td>The new address</td><td>The link and its expiry time</td><td>credentials, CRD-6</td></tr>
   <tr><td><code>EmailChangeApprove</code></td><td>The old address</td><td>The link, its expiry time, the new address and the request data</td><td>credentials, CRD-6</td></tr>
   <tr><td><code>EmailChanged</code></td><td>Each of the two addresses</td><td>The old address, the new address, the cause (the user or an administrator) and the time</td><td>credentials, CRD-6</td></tr>

@@ -59,7 +59,8 @@ CREATE TABLE pqauth_session_methods (
     session_id uuid NOT NULL REFERENCES pqauth_sessions (id) ON DELETE CASCADE,
     method text NOT NULL CHECK (
         method IN (
-            'password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider', 'handoff'
+            'password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider', 'handoff',
+            'passkey'
         )
     ),
     strength text NOT NULL CHECK (strength IN ('symmetric', 'post_quantum', 'classical')),
@@ -74,7 +75,7 @@ CREATE TABLE pqauth_challenges (
             'sign_in_pending', 'device_confirmation', 'password_reset', 'email_verification',
             'email_sign_in', 'email_change_verify', 'email_change_approve', 'oauth_state',
             'handoff', 'step_up', 'oauth_authorization_request', 'oauth_authorization_code',
-            'oauth_logout_request', 'passkey_registration'
+            'oauth_logout_request', 'passkey_registration', 'passkey_sign_in'
         )
     ),
     user_id uuid REFERENCES pqauth_users (id) ON DELETE CASCADE,
@@ -114,7 +115,9 @@ CREATE INDEX pqauth_devices_user_id ON pqauth_devices (user_id);
 CREATE TABLE pqauth_pending_sign_ins (
     challenge_id uuid PRIMARY KEY REFERENCES pqauth_challenges (id) ON DELETE CASCADE,
     first_method text NOT NULL CHECK (
-        first_method IN ('password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider')
+        first_method IN (
+            'password', 'totp', 'recovery_code', 'email_code', 'email_link', 'provider', 'passkey'
+        )
     ),
     first_strength text NOT NULL CHECK (
         first_strength IN ('symmetric', 'post_quantum', 'classical')

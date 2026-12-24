@@ -652,3 +652,126 @@ fn tfa_8_pwl_7_a_handoff_gives_no_session_to_a_user_with_no_sufficient_factor() 
     let error = copied(&broken, user, &[Password, Totp]);
     assert_eq!(error, Err(ErrorCode::Unavailable));
 }
+
+fn passkey(user: UserId, user_verified: bool) -> Authenticated {
+    Authenticated::new(user)
+        .method(AuthMethod::Passkey, Strength::PostQuantum)
+        .user_verified(user_verified)
+}
+
+#[test]
+fn pky_10_tfa_8_a_user_verified_passkey_satisfies_the_rule_necessary() {
+    let world = world(Necessary, Has::Nothing);
+    let user = world.user(1);
+    let step = sign_in_as(&world, Caller::default(), passkey(user, true)).unwrap();
+    assert_eq!(step.session(), (vec![AuthMethod::Passkey], 2));
+}
+
+#[test]
+fn pky_10_tfa_8_a_passkey_without_user_verification_does_not_satisfy_the_rule_necessary() {
+    let world = world(Necessary, Has::Nothing);
+    let user = world.user(1);
+    let step = sign_in_as(&world, Caller::default(), passkey(user, false)).unwrap();
+    let (methods, _, _) = step.challenge();
+    assert_eq!(methods, [FactorKind::TotpEnrollment]);
+}
+
+#[test]
+fn pky_10_tfa_8_the_strict_rule_accepts_a_user_verified_passkey() {
+    // 2026-12-22: a passkey with user verification does not use the mailbox. Thus it satisfies
+    // the strict rule, also for a user with no TOTP factor.
+    for has in [Has::Totp, Has::Nothing, Has::EmailCode] {
+        let world = world(NecessaryNotMailbox, has);
+        let user = world.user(1);
+        let step = sign_in_as(&world, Caller::default(), passkey(user, true)).unwrap();
+        assert_eq!(step.session(), (vec![AuthMethod::Passkey], 2));
+    }
+}
+
+#[test]
+fn pky_10_tfa_8_the_strict_rule_asks_a_passkey_without_user_verification_for_a_totp_code() {
+    let first = world(NecessaryNotMailbox, Has::Totp);
+    let user = first.user(1);
+    let step = sign_in_as(&first, Caller::default(), passkey(user, false)).unwrap();
+    let (methods, id, binding) = step.challenge();
+    assert_eq!(methods, [FactorKind::Totp]);
+    let step = answer(&first, (id, &binding), FactorKind::Totp, None, false).unwrap();
+    let methods = vec![AuthMethod::Passkey, AuthMethod::Totp];
+    assert_eq!(step.session(), (methods, 2));
+    // With no TOTP factor, the user must enroll one. The strict rule does not offer the email
+    // code.
+    for has in [Has::Nothing, Has::EmailCode] {
+        let other = world(NecessaryNotMailbox, has);
+        let user = other.user(1);
+        let step = sign_in_as(&other, Caller::default(), passkey(user, false)).unwrap();
+        let (methods, _, _) = step.challenge();
+        assert_eq!(methods, [FactorKind::TotpEnrollment]);
+    }
+}
+
+/// Copies a session of `user` at `assurance` with the methods `methods` (PKY-10, PWL-7).
+fn copied_at(
+    world: &World,
+    user: UserId,
+    assurance: u8,
+    methods: &[AuthMethod],
+) -> Result<(), ErrorCode> {
+    let later = world.now_plus(Duration::from_hours(1));
+    let source = Session {
+        id: pqauth_types::SessionId::new(world.now(), [9; 10]).unwrap(),
+        user_id: user,
+        created_at: world.now(),
+        last_seen_at: world.now(),
+        idle_expires_at: later,
+        absolute_expires_at: later,
+        authenticated_at: world.now(),
+        assurance,
+        fresh_assurance: assurance,
+        classical: false,
+        persistent: true,
+        ip: None,
+        user_agent: None,
+    };
+    let methods: Vec<MethodRecord> = methods
+        .iter()
+        .map(|method| MethodRecord {
+            method: *method,
+            strength: Strength::PostQuantum,
+            at: world.now(),
+        })
+        .collect();
+    let cx = world.cx(Caller::default());
+    let result = now_or_never(copy_session(&cx, &source, &methods)).unwrap();
+    result.map(|_| ()).map_err(|error| error.code())
+}
+
+#[test]
+fn pky_10_tfa_8_a_handoff_from_a_user_verified_passkey_session_satisfies_each_rule() {
+    // PKY-10: the session of a passkey with user verification has assurance 2 with one method.
+    // 2026-12-22: the strict rule also accepts it.
+    for value in [Necessary, NecessaryNotMailbox] {
+        let world = world(value, Has::Nothing);
+        let user = world.user(1);
+        let result = copied_at(&world, user, 2, &[AuthMethod::Passkey]);
+        assert_eq!(result, Ok(()), "{value:?}");
+    }
+}
+
+#[test]
+fn pky_10_tfa_8_a_handoff_from_a_passkey_without_user_verification_follows_the_rule() {
+    use AuthMethod::{EmailCode, Passkey};
+    let refused = Err(ErrorCode::PermissionDenied);
+    for (value, assurance, methods, expected) in [
+        // Without user verification, the session has assurance 1.
+        (Necessary, 1, &[Passkey][..], refused),
+        (NecessaryNotMailbox, 1, &[Passkey], refused),
+        // An email code gives assurance 2, but the strict rule refuses the mailbox.
+        (Necessary, 2, &[Passkey, EmailCode], Ok(())),
+        (NecessaryNotMailbox, 2, &[Passkey, EmailCode], refused),
+    ] {
+        let world = world(value, Has::Nothing);
+        let user = world.user(1);
+        let result = copied_at(&world, user, assurance, methods);
+        assert_eq!(result, expected, "{value:?} {methods:?}");
+    }
+}

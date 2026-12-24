@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a passkey of a user that is not deleted, only if the user has a different ML-DSA\n-- passkey (PKY-10, STO-19, STO-20). Thus the last passkey that can sign in stays. SQLite runs\n-- one write at a time. Thus of two deletions of the last two ML-DSA passkeys, the second one\n-- sees the result of the first one. The transports go with the passkey (STO-14).\n-- Parameters: ? the passkey, ? the user.\nDELETE FROM pqauth_passkeys\nWHERE id = ? AND user_id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkeys.user_id AND pr.deleted_at IS NULL\n    )\n    AND EXISTS (\n        SELECT 1 FROM pqauth_passkeys AS other\n        WHERE other.user_id = pqauth_passkeys.user_id\n            AND other.id <> pqauth_passkeys.id\n            AND other.algorithm IN (-49, -50, -48)\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "cbf20bbb304971a6815847d2117647d05d871859aad71599a3ad4d4bd17f3427"
+}

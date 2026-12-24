@@ -5,18 +5,28 @@
 pub mod authenticator;
 pub mod hooks;
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
+use std::sync::Arc;
 
-use http::header::{CONTENT_TYPE, COOKIE, ORIGIN};
+use http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use http::{Method, Request, Response};
+use pqauth_codec::base64url;
+use pqauth_codec::origin::TrustedOrigins;
+use pqauth_core::contracts::{
+    Authenticated, Contracts, FactorKind, FirstFactorStatus, GateDecision, SignInGate,
+};
 use pqauth_core::events::AuditEvent;
+use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::{DeliveryError, Mailer, OutboundEmail};
+use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _};
+use pqauth_core::route::Route;
 use pqauth_core::session::{
     AuthMethod, MethodRecord, Session, SessionRows, SessionStore as _, Strength,
 };
 use pqauth_core::user::User;
-use pqauth_core::{Auth, AuthBuilder, BaseUrl, WithStore};
+use pqauth_core::{Auth, AuthBuilder, AuthError, BaseUrl, Cx, ErrorCode, WithStore};
 use pqauth_crypto::token::{self, TokenKind};
 use pqauth_http::{AuthService, Buffered, ClientAddressSource, PeerAddress};
 use pqauth_passkeys::store::{PasskeyStore as _, StoredPasskey};
@@ -36,6 +46,9 @@ pub type Builder = AuthBuilder<BaseUrl, WithStore<MemoryStore>>;
 pub const DAY: u64 = 86_400;
 
 pub struct World {
+    /// `true` while each user has a sign-in method outside the passkeys, for example a
+    /// password. The default is `true`.
+    pub other_method: Arc<AtomicBool>,
     pub ports: TestPorts,
     pub auth: Auth,
     pub service: AuthService,
@@ -51,15 +64,24 @@ impl World {
 
     /// Makes a world with a change of the configuration.
     pub fn with(change: impl FnOnce(&mut PasskeysConfig)) -> Self {
-        Self::instance(change, false)
+        Self::instance(change, false, false)
     }
 
     /// Makes a world with a mailer that fails each message.
     pub fn with_failing_mailer() -> Self {
-        Self::instance(|_| {}, true)
+        Self::instance(|_| {}, true, false)
     }
 
-    fn instance(change: impl FnOnce(&mut PasskeysConfig), failing_mailer: bool) -> Self {
+    /// Makes a world with a gate that asks each sign-in for a TOTP code (TFA-8).
+    pub fn with_second_factor() -> Self {
+        Self::instance(|_| {}, false, true)
+    }
+
+    fn instance(
+        change: impl FnOnce(&mut PasskeysConfig),
+        failing_mailer: bool,
+        second_factor: bool,
+    ) -> Self {
         let ports = TestPorts::new();
         let mut config = PasskeysConfig::new("Example");
         change(&mut config);
@@ -77,19 +99,34 @@ impl World {
             hooks: hooks.clone(),
         };
         let feature = PasskeysFeature::new(config, builder.base_url_value(), store);
-        let auth = builder.feature(feature).build().unwrap();
+        let other_method = Arc::new(AtomicBool::new(true));
+        let other = OtherMethod(other_method.clone());
+        let mut builder = builder.feature(feature).feature(other);
+        if second_factor {
+            builder = builder.feature(AskTotp);
+        }
+        let auth = builder.build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
+            .bearer_transport(TrustedOrigins::default())
             .mount("/auth")
             .build()
             .unwrap();
         Self {
+            other_method,
             ports,
             auth,
             service,
             events,
             hooks,
         }
+    }
+
+    /// Makes a world where the passkeys are the only sign-in method of each user (PKY-10).
+    pub fn passkeys_only() -> Self {
+        let world = Self::new();
+        world.other_method.store(false, Ordering::SeqCst);
+        world
     }
 
     pub fn now(&self) -> Timestamp {
@@ -179,6 +216,173 @@ impl World {
             .extensions_mut()
             .insert(PeerAddress("192.0.2.10".parse().unwrap()));
         now_or_never(self.service.handle(request)).expect("the request waits for nothing")
+    }
+}
+
+/// Gives the user handle of `user` in base64url: the 16 bytes of its identifier (PKY-9).
+pub fn user_handle(user: UserId) -> String {
+    let hex = user.to_string().replace('-', "");
+    let bytes: Vec<u8> = (0..16)
+        .map(|n| u8::from_str_radix(hex.get(2 * n..2 * n + 2).unwrap(), 16).unwrap())
+        .collect();
+    base64url::encode(&bytes)
+}
+
+/// The response of a request with no session: the status, the body and each `Set-Cookie`.
+#[derive(Debug, Clone)]
+pub struct Anonymous {
+    pub answer: Answer,
+    pub cookies: Vec<String>,
+}
+
+impl Anonymous {
+    /// Gives the value of the cookie `name` that the response sets, if it sets one.
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        let prefix = format!("{name}=");
+        self.cookies.iter().find_map(|cookie| {
+            let value = cookie.strip_prefix(&prefix)?;
+            Some(value.split(';').next().unwrap_or_default().to_owned())
+        })
+    }
+}
+
+impl World {
+    /// Sends a POST request with no session, as a browser of the application does. `cookie`
+    /// is the value of the header `Cookie`.
+    pub fn anonymous(&self, path: &str, body: &Value, cookie: Option<&str>) -> Anonymous {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/auth{path}"))
+            .header(CONTENT_TYPE, "application/json")
+            .header(ORIGIN, fixtures::BASE_URL)
+            .header("sec-fetch-site", "same-origin");
+        if let Some(cookie) = cookie {
+            request = request.header(COOKIE, cookie);
+        }
+        let body = Buffered::from(body.to_string().into_bytes());
+        let response = self.send(request.body(body).unwrap());
+        let cookies = response.headers().get_all(SET_COOKIE).iter();
+        Anonymous {
+            answer: Answer::of(&response),
+            cookies: cookies.map(|v| v.to_str().unwrap().to_owned()).collect(),
+        }
+    }
+
+    /// Sends a POST request of a native client: no `Origin`, no fetch metadata and no cookie
+    /// (API-5).
+    pub fn native(&self, path: &str, body: &Value) -> Anonymous {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/auth{path}"))
+            .header(CONTENT_TYPE, "application/json");
+        let body = Buffered::from(body.to_string().into_bytes());
+        let response = self.send(request.body(body).unwrap());
+        let cookies = response.headers().get_all(SET_COOKIE).iter();
+        Anonymous {
+            answer: Answer::of(&response),
+            cookies: cookies.map(|v| v.to_str().unwrap().to_owned()).collect(),
+        }
+    }
+
+    /// Asks for the options of a passkey sign-in (PKY-10).
+    pub fn sign_in_options(&self) -> Anonymous {
+        self.anonymous("/v1/sign-in/passkey/options", &json!({}), None)
+    }
+
+    /// Sends the assertion `credential` with the passkey cookie `cookie` (PKY-10).
+    pub fn sign_in_verify(&self, credential: &Value, cookie: Option<&str>) -> Anonymous {
+        let cookie = cookie.map(|value| format!("__Host-pqauth.passkey={value}"));
+        let body = json!({"credential": credential});
+        self.anonymous("/v1/sign-in/passkey/verify", &body, cookie.as_deref())
+    }
+
+    /// Signs in with a passkey of `authenticator` for `user` in a browser, and gives the
+    /// response of the verify route.
+    pub fn passkey_sign_in(&self, authenticator: &Authenticator, user: UserId) -> Anonymous {
+        let options = self.sign_in_options();
+        assert_eq!(options.answer.status, 200, "{:?}", options.answer.body);
+        let cookie = options.cookie("__Host-pqauth.passkey");
+        let handle = user_handle(user);
+        let credential = authenticator.get(&options.answer.body, Some(&handle));
+        self.sign_in_verify(&credential, cookie.as_deref())
+    }
+}
+
+/// A feature with a sign-in method outside the passkeys, for example a password. The value
+/// tells if each user has it.
+struct OtherMethod(Arc<AtomicBool>);
+
+impl FirstFactorStatus for OtherMethod {
+    fn feature(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn has_first_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        let has = self.0.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(has) })
+    }
+}
+
+impl Feature for OtherMethod {
+    fn id(&self) -> FeatureId {
+        FeatureId::Credentials
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.first_factor_status(Arc::new(Self(self.0.clone())));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// A fake two-factor feature: its gate asks each sign-in for a TOTP code (TFA-8).
+struct AskTotp;
+
+impl SignInGate for AskTotp {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _attempt: &'a Authenticated,
+    ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
+        Box::pin(async { Ok(GateDecision::Challenge(vec![FactorKind::Totp])) })
+    }
+}
+
+impl Feature for AskTotp {
+    fn id(&self) -> FeatureId {
+        FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.sign_in_gate(Arc::new(Self));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
     }
 }
 

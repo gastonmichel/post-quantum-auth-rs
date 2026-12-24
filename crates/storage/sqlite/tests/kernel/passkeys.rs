@@ -169,3 +169,37 @@ fn sto_3_a_passkey_row_that_pqauth_cannot_read_gives_an_invalid_row() {
         pool.close().await;
     });
 }
+
+/// STO-3: SQLite reads the rows after its commit. Thus a corrupt session row does not stop the
+/// list of a deny. The new passkey and the sessions are gone, and the result keeps the error of
+/// the row with the readable rows.
+#[test]
+fn sto_3_pky_11_a_corrupt_session_row_does_not_stop_the_list_of_a_deny() {
+    let file = TestFile::new("sto_3_deny_corrupt");
+    run(async {
+        let (store, pool, user) = given_store(&file).await;
+        let written = passkey(1, user);
+        let created = store.create_passkey(&written, DEFAULT_MAX_PASSKEYS).await;
+        assert_eq!(created, Ok(PasskeyCreated::Created));
+        sqlx::query(include_str!("../sql/session_insert_bytes.sql"))
+            .bind(vec![0xFF_u8; 36])
+            .bind(user.to_string())
+            .bind(vec![200_u8; 32])
+            .execute(&pool)
+            .await
+            .unwrap();
+        let revoked = store.revoke_passkeys_added_since(user, at(0), at(1)).await;
+        let (revoked, rows) = revoked.unwrap().into_parts();
+        assert_eq!(rows, Err(StoreError::InvalidRow));
+        let ids: Vec<PasskeyId> = revoked.passkeys.iter().map(|p| p.id).collect();
+        assert_eq!(ids, [written.id]);
+        assert_eq!(revoked.sessions, []);
+        assert_eq!(store.list_passkeys(user).await, Ok(Vec::new()));
+        let left: i64 = sqlx::query_scalar(include_str!("../sql/sessions_count.sql"))
+            .bind(user.to_string())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    });
+}

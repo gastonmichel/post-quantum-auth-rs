@@ -1,0 +1,310 @@
+//! The sign-in with an ML-DSA passkey (PKY-10).
+//!
+//! A browser gets the challenge also in the cookie `__Host-pqauth.passkey`. The verify route
+//! compares the cookie with the challenge of the response. The flow does not use the cookie of a
+//! pending sign-in. Thus a request for the options does not end a pending sign-in of a different
+//! tab.
+
+use core::time::Duration;
+
+use pqauth_codec::base64url;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
+use pqauth_core::contracts::Authenticated;
+use pqauth_core::events::{Event, EventKind, Outcome, record};
+use pqauth_core::operation::{ClientState, Reply};
+use pqauth_core::session::{AuthMethod, Strength};
+use pqauth_core::sign_in::{
+    PASSKEY_COOKIE, SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in,
+};
+use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
+use pqauth_crypto::ct_eq;
+use pqauth_crypto::sig::{self, PasskeyAlgorithm};
+use pqauth_types::{ChallengeId, Timestamp, UserId};
+
+use crate::authenticator_data::AuthenticatorData;
+use crate::client_data::{self, Expected};
+use crate::config::UserVerification;
+use crate::feature::PasskeysFeature;
+use crate::registration::{CHALLENGE_LIFETIME, decode, digest, user_handle};
+use crate::store::{ML_DSA_ALGORITHMS, PasskeyUse, StoredPasskey, sign_count_accepted};
+use crate::support::{
+    after, internal, invalid_token, new_id, now, record_event, refused, refused_by,
+};
+use crate::types::{PasskeySignInInput, RequestOptions};
+use crate::{Ceremony, assertion, authenticator_data, cose_key};
+
+/// The type of a WebAuthn credential.
+const PUBLIC_KEY: &str = "public-key";
+
+/// The length of an ML-DSA-65 public key. The server verifies a signature with a key of zeros
+/// of this length when it has no key, thus each failure does the same work (QA-7).
+const NO_KEY_LEN: usize = 1952;
+
+impl PasskeysFeature {
+    /// `POST /v1/sign-in/passkey/options` (PKY-10).
+    pub(crate) async fn sign_in_options(
+        &self,
+        cx: &Cx<'_>,
+    ) -> Result<Reply<RequestOptions>, AuthError> {
+        let auth = cx.auth();
+        let now = now(auth)?;
+        let mut bytes = [0; 32];
+        auth.entropy().fill(&mut bytes).map_err(|_| internal())?;
+        let challenge = Challenge {
+            id: new_id(auth, now, ChallengeId::new)?,
+            purpose: ChallengePurpose::PasskeySignIn,
+            user_id: None,
+            secret_digest: Some(digest(&bytes)),
+            attempts: 0,
+            max_attempts: 1,
+            created_at: now,
+            expires_at: after(now, CHALLENGE_LIFETIME)?,
+            consumed_at: None,
+            denied_after_sign_in: None,
+        };
+        auth.store().create_challenge(&challenge).await?;
+        let text = base64url::encode(&bytes);
+        let mut reply = Reply::new(RequestOptions {
+            challenge: text.clone(),
+            rp_id: self.party.id.clone(),
+            timeout: u64::try_from(CHALLENGE_LIFETIME.as_millis()).map_err(|_| internal())?,
+            user_verification: self.config.user_verification.as_str().to_owned(),
+            allow_credentials: Vec::new(),
+        });
+        if cx.caller().transport == Transport::Cookie {
+            reply.effects.client_state.push(ClientState {
+                name: PASSKEY_COOKIE,
+                value: Some(text),
+                max_age: CHALLENGE_LIFETIME,
+            });
+        }
+        Ok(reply)
+    }
+
+    /// `POST /v1/sign-in/passkey/verify` (PKY-10).
+    ///
+    /// The server does all the checks and verifies the signature. Then it claims the
+    /// challenge, and then it records the use of the passkey. After the write of the session,
+    /// it reads the passkey again.
+    pub(crate) async fn sign_in_verify(
+        &self,
+        cx: &Cx<'_>,
+        input: PasskeySignInInput,
+    ) -> Result<Reply<SignInOutput>, AuthError> {
+        let auth = cx.auth();
+        let now = now(auth)?;
+        let browser = cx.caller().transport == Transport::Cookie;
+        let credential = input.credential;
+        let response = &credential.response;
+        let client_data = decode(&response.client_data, "client data")?;
+        let found = self.open_challenge(cx, &client_data, now).await?;
+        let stored = found.secret_digest.as_ref().ok_or_else(invalid_token)?;
+        let origins: Vec<&str> = self.party.origins.iter().map(String::as_str).collect();
+        let expected = Expected {
+            ceremony: Ceremony::Assertion,
+            challenge_digest: stored.as_bytes(),
+            origins: &origins,
+        };
+        let checked = client_data::verify(&client_data, &expected).map_err(refused_by)?;
+        if credential.kind != PUBLIC_KEY {
+            return Err(refused("the type is not public-key"));
+        }
+        let auth_data = decode(&response.authenticator_data, "authenticator data")?;
+        let flags =
+            authenticator_data::parse_assertion(&auth_data, &self.party.id).map_err(refused_by)?;
+        if self.config.user_verification == UserVerification::Required && !flags.user_verified() {
+            return Err(refused("the authenticator did not verify the user"));
+        }
+        let id = decode(&credential.id, "id")?;
+        let raw_id = decode(&credential.raw_id, "rawId")?;
+        if id != raw_id {
+            return Err(refused("id and rawId are not the same"));
+        }
+        let signature = decode(&response.signature, "signature")?;
+        let handle = match &response.user_handle {
+            Some(text) => Some(decode(text, "userHandle")?),
+            None => None,
+        };
+
+        // An unknown credential, a different user handle, a wrong signature and a deleted user
+        // give the same error. The server does one signature verification in each case (QA-7).
+        let known = self.store.find_passkey(&raw_id).await?;
+        let subject = known.as_ref().map(|passkey| passkey.user_id);
+        let usable = match known {
+            Some(passkey) if usable(&passkey, handle.as_deref())? => Some(passkey),
+            _ => None,
+        };
+        let verified = signed(usable.as_ref(), &auth_data, checked.digest(), &signature);
+        let Some(passkey) = usable.filter(|_| verified) else {
+            return Err(failed(cx, subject).await);
+        };
+
+        // PKY-4: a counter that goes backward can show a clone.
+        let backward = !sign_count_accepted(passkey.sign_count, flags.sign_count());
+        if backward {
+            record_event(cx, EventKind::PasskeyCloneSuspected, &passkey).await;
+            if !self.config.permit_backward_counter {
+                return Err(failed(cx, subject).await);
+            }
+        }
+
+        // The store reads take time. Thus the claim reads the clock again (ARC-6).
+        let claimed_at = crate::support::now(auth)?;
+        if !auth.store().claim_challenge(found.id, claimed_at).await? {
+            return Err(invalid_token());
+        }
+        // With the setting, a counter that goes backward does not change the stored counter.
+        // The time of the use and the backed-up flag change.
+        if backward {
+            self.record_use_keeping_counter(cx, &passkey, &flags, claimed_at)
+                .await?;
+        } else {
+            self.record_use(cx, &passkey, &flags, claimed_at).await?;
+        }
+
+        let attempt = Authenticated::new(passkey.user_id)
+            .method(AuthMethod::Passkey, Strength::PostQuantum)
+            .persistent(input.remember_me)
+            .user_verified(flags.user_verified());
+        let outcome = complete_sign_in(cx, attempt).await?;
+        // A deletion of the passkey, a deny or a deletion of the user can come during the
+        // sign-in. The read comes after the write of the session. Thus no session stays.
+        let again = self.store.find_passkey(&raw_id).await?;
+        if again.is_none_or(|row| row.id != passkey.id) {
+            return Err(
+                match undo_sign_in(cx, passkey.user_id, &outcome, claimed_at).await {
+                    Err(error) if error.code() != ErrorCode::ChallengeConsumed => error,
+                    _ => AuthError::new(ErrorCode::InvalidCredentials),
+                },
+            );
+        }
+        let mut reply = sign_in_reply(cx, outcome)?;
+        if browser {
+            reply.effects.client_state.push(ClientState {
+                name: PASSKEY_COOKIE,
+                value: None,
+                max_age: Duration::ZERO,
+            });
+        }
+        Ok(reply)
+    }
+
+    /// Finds the open challenge of the client data. For a browser, it compares the challenge
+    /// with the cookie (PKY-10).
+    async fn open_challenge(
+        &self,
+        cx: &Cx<'_>,
+        client_data: &[u8],
+        now: Timestamp,
+    ) -> Result<Challenge, AuthError> {
+        // The store has only the digest of the challenge (PKY-9).
+        let challenge = client_data::challenge(client_data).map_err(refused_by)?;
+        let found = self
+            .store
+            .find_sign_in_challenge(&digest(&challenge))
+            .await?;
+        let found = found.ok_or_else(invalid_token)?;
+        let open = found.consumed_at.is_none()
+            && found.denied_after_sign_in.is_none()
+            && found.expires_at > now;
+        if !open {
+            return Err(invalid_token());
+        }
+        if cx.caller().transport == Transport::Cookie {
+            let sent = cx.caller().passkey_challenge.as_ref();
+            let expected = base64url::encode(&challenge);
+            let same = sent
+                .is_some_and(|sent| ct_eq(sent.expose_secret().as_bytes(), expected.as_bytes()));
+            if !same {
+                return Err(AuthError::new(ErrorCode::WrongBrowser));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Records the use of `passkey` after the claim (PKY-4, PKY-10).
+    async fn record_use(
+        &self,
+        cx: &Cx<'_>,
+        passkey: &StoredPasskey,
+        flags: &AuthenticatorData,
+        at: Timestamp,
+    ) -> Result<(), AuthError> {
+        let count = flags.sign_count();
+        let used = self
+            .store
+            .record_passkey_use(passkey.id, count, flags.backed_up(), at)
+            .await?;
+        match used {
+            PasskeyUse::Accepted => Ok(()),
+            // A request at the same time used the same counter.
+            PasskeyUse::PossibleClone => {
+                record_event(cx, EventKind::PasskeyCloneSuspected, passkey).await;
+                if self.config.permit_backward_counter {
+                    return self
+                        .record_use_keeping_counter(cx, passkey, flags, at)
+                        .await;
+                }
+                Err(failed(cx, Some(passkey.user_id)).await)
+            }
+            _ => Err(failed(cx, Some(passkey.user_id)).await),
+        }
+    }
+
+    /// Records the time of the use and the backed-up flag of `passkey`, and keeps the stored
+    /// counter (PKY-10). A passkey that is gone fails the sign-in.
+    async fn record_use_keeping_counter(
+        &self,
+        cx: &Cx<'_>,
+        passkey: &StoredPasskey,
+        flags: &AuthenticatorData,
+        at: Timestamp,
+    ) -> Result<(), AuthError> {
+        let used = self
+            .store
+            .record_passkey_use_keeping_counter(passkey.id, flags.backed_up(), at)
+            .await?;
+        if used {
+            return Ok(());
+        }
+        Err(failed(cx, Some(passkey.user_id)).await)
+    }
+}
+
+/// Verifies the signature with the key of `passkey`. With no usable key, it verifies with a key
+/// of zeros and gives `false`. Thus each failure does the same work (QA-7).
+fn signed(
+    passkey: Option<&StoredPasskey>,
+    auth_data: &[u8],
+    digest: &[u8; 32],
+    signature: &[u8],
+) -> bool {
+    let key = passkey.and_then(|passkey| cose_key::parse(&passkey.public_key).ok());
+    if let Some(key) = &key {
+        return assertion::verify(key, auth_data, digest, signature).is_ok();
+    }
+    let message = [auth_data, digest.as_slice()].concat();
+    let no_key = [0; NO_KEY_LEN];
+    let _ = sig::verify_passkey(PasskeyAlgorithm::MlDsa65, &no_key, &message, signature);
+    false
+}
+
+/// Gives `true` if `passkey` can sign in with the user handle `handle`: an ML-DSA passkey of
+/// the user of the handle (PKY-10).
+fn usable(passkey: &StoredPasskey, handle: Option<&[u8]>) -> Result<bool, AuthError> {
+    let expected = user_handle(&passkey.user_id.to_string())?;
+    let same = handle.is_some_and(|handle| ct_eq(handle, &expected));
+    Ok(same && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+}
+
+/// Emits the failure of a passkey sign-in, and gives `invalid_credentials` (PKY-10, PLT-2).
+///
+/// The user of a known passkey is the subject. The event does not tell which check failed.
+async fn failed(cx: &Cx<'_>, subject: Option<UserId>) -> AuthError {
+    let mut event = Event::new(EventKind::SignIn, Outcome::Failure).method(AuthMethod::Passkey);
+    if let Some(user) = subject {
+        event = event.subject(user);
+    }
+    record(cx, event).await;
+    AuthError::new(ErrorCode::InvalidCredentials)
+}

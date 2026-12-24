@@ -197,7 +197,7 @@
     <li>The setting <code>required_for_all</code> of the two-factor configuration makes a second factor necessary for all users. The default is <code>false</code>. The admin feature gives the rule for administrators.</li>
     <li>The server examines the rule at each sign-in, after the first factor and after the confirmation of an unknown browser (<a href="sessions.html#SES-10">SES-10</a>). Thus a person who knows only the password, and uses an unknown browser, cannot enroll a factor.</li>
     <li>A user who has TOTP answers the usual challenge. The rule changes nothing for this user.</li>
-    <li>If the rule accepts the mailbox, an email code or a confirmation link satisfies it, but only as <a href="#TFA-6">TFA-6</a> permits. With the strict value, the server does not offer an email code.</li>
+    <li>If the rule accepts the mailbox, an email code or a confirmation link satisfies it, but only as <a href="#TFA-6">TFA-6</a> permits. With the strict value, the server does not offer an email code. A passkey with user verification satisfies the two values (<a href="passkeys.html#PKY-10">PKY-10</a>, decided on 2026-12-22).</li>
     <li>In each other case, the only method of the challenge is <code>totp_enrollment</code>. This is also correct after a sign-in with an email link.</li>
     <li><code>POST /v1/challenges/{id}/totp-enrollment</code> gives the secret and the <code>otpauth</code> URI. A second request gives a new secret, and the earlier secret stops.</li>
     <li><code>POST /v1/challenges/{id}/totp-enrollment/confirm</code> takes the code. It activates the factor, completes the challenge, and gives the session and the recovery codes one time. The session has the method <code>totp</code> and assurance 2.</li>

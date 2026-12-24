@@ -469,6 +469,42 @@ pub async fn pky_9_deny_sign_ins_ends_an_open_passkey_registration<S: Conformanc
     assert_eq!(store.claim_challenge(kept, at(6)).await, Ok(true));
 }
 
+/// PKY-10, STO-13: the store keeps a passkey sign-in challenge with no user, a pending sign-in
+/// after a passkey and a session with the method `passkey`.
+pub async fn pky_10_the_purpose_and_the_method_of_a_passkey_sign_in_come_back_as_stored<
+    S: ConformanceStore,
+>(
+    case: S,
+) {
+    let store = case.store();
+    let ada = given_user(store, 1).await;
+    let options = Challenge {
+        purpose: ChallengePurpose::PasskeySignIn,
+        max_attempts: 1,
+        ..challenge(1, None)
+    };
+    assert_eq!(store.create_challenge(&options).await, Ok(()));
+    assert_eq!(store.claim_challenge(options.id, at(1)).await, Ok(true));
+    let passkey = MethodRecord {
+        method: AuthMethod::Passkey,
+        strength: Strength::PostQuantum,
+        at: at(0),
+    };
+    let flow = PendingSignIn {
+        first: passkey,
+        ..pending(None, 102)
+    };
+    let row = challenge(2, Some(ada.id));
+    store.create_pending_sign_in(&row, &flow).await.unwrap();
+    let (_, found) = store.find_pending_sign_in(row.id).await.unwrap().unwrap();
+    assert_eq!(found.first, passkey);
+    let session = super::fixtures::session(1, ada.id);
+    let rows = super::fixtures::rows(session.clone(), 1, vec![passkey]);
+    assert_eq!(store.create_session(&rows).await, Ok(()));
+    let listed = store.list_sessions(ada.id, at(1)).await.unwrap();
+    assert_eq!(listed, vec![(session, vec![passkey])]);
+}
+
 /// SES-11: a sign-in can claim its challenge immediately before the expiry. A deny after the
 /// expiry marks that challenge, because the sign-in can still be in progress. A challenge
 /// that expired and that no one claimed stays.

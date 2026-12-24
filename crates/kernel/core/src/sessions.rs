@@ -12,7 +12,7 @@ use crate::auth::Auth;
 use crate::bearer::resolve_bearer;
 use crate::context::{Caller, Cx, Transport};
 use crate::contracts::{
-    FactorKind, KernelEvent, SessionContext, check_account, second_factor_rule,
+    FactorKind, KernelEvent, SecondFactorRule, SessionContext, check_account, second_factor_rule,
 };
 use crate::describe::{Describe, Schema};
 use crate::device::DEVICE_COOKIE;
@@ -23,7 +23,7 @@ use crate::feature::RawInput;
 use crate::hooks::{SessionCreating, SignInCompleting, session_creating, sign_in_completing};
 use crate::kernel::{after, before, internal, new_id, new_token, now};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
-use crate::required_factor::{has_accepted_factor, methods_satisfy};
+use crate::required_factor::{has_accepted_factor, methods_satisfy, verified_passkey};
 use crate::route::Requirement;
 use crate::session::{
     AuthMethod, MethodRecord, ResolvedSession, Rotation, Session, SessionRows, Strength,
@@ -116,16 +116,24 @@ async fn resolve_session(
 ///
 /// The browser of a sign-in becomes a known device (SES-10). The kernel
 /// writes a use of `known_device`, or it writes a new device for a browser
-/// with no known device. A bearer client gets no device.
+/// with no known device. A bearer client gets no device. With `user_verified`, the session has
+/// assurance 2 (PKY-10).
 pub(crate) async fn issue_session(
     cx: &Cx<'_>,
     user: User,
     methods: Vec<MethodRecord>,
     persistent: bool,
     known_device: Option<DeviceId>,
+    user_verified: bool,
     now: Timestamp,
 ) -> Result<IssuedSession, AuthError> {
     let auth = cx.auth();
+    // PKY-10: a passkey with user verification is two factors.
+    let assurance = if user_verified {
+        2
+    } else {
+        assurance(&methods)
+    };
     let names: Vec<AuthMethod> = methods.iter().map(|m| m.method).collect();
     let sign_in = SignInCompleting {
         user: user.clone(),
@@ -136,7 +144,7 @@ pub(crate) async fn issue_session(
     let view = SessionCreating {
         user_id: user.id,
         methods: names,
-        assurance: assurance(&methods),
+        assurance,
         persistent,
     };
     let hooks = match sign_in_completing(cx, &sign_in).await {
@@ -156,7 +164,6 @@ pub(crate) async fn issue_session(
     let id = new_id(auth, now, SessionId::new)?;
     let absolute = after(now, config.absolute_timeout)?;
     let idle = after(now, config.idle_timeout_for(persistent))?.min(absolute);
-    let assurance = assurance(&methods);
     let session = Session {
         id,
         user_id: user.id,
@@ -278,7 +285,14 @@ pub async fn copy_session(
     let auth = cx.auth();
     check_account(cx, source.user_id).await?;
     let rule = second_factor_rule(cx, source.user_id).await?;
-    if !methods_satisfy(rule, methods)
+    // PKY-10: a passkey with user verification gives assurance 2 with one method. The strict
+    // rule accepts it, but not an email code (TFA-8).
+    let verified = match rule {
+        SecondFactorRule::NecessaryNotMailbox => verified_passkey(source.assurance, methods),
+        _ => source.assurance >= 2,
+    };
+    if !verified
+        && !methods_satisfy(rule, methods)
         && !has_accepted_factor(cx, source.user_id, rule, methods).await?
     {
         return Err(AuthError::new(ErrorCode::PermissionDenied));

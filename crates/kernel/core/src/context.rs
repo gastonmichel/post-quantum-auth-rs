@@ -167,6 +167,8 @@ pub struct Caller {
     pub oauth_flow_post: Option<Secret<String>>,
     /// The browser secret of the authorization requests of the OAuth provider: the cookie `__Host-pqauth_authorize` (OAP-7).
     pub oauth_authorize: Option<Secret<String>>,
+    /// The challenge of a passkey sign-in: the cookie `__Host-pqauth.passkey` (PKY-10).
+    pub passkey_challenge: Option<Secret<String>>,
     /// The credentials of an OAuth client: the value of the header `Authorization: Basic` after the
     /// scheme (OAP-12). Only an operation that declares the OAuth error form gets it.
     pub client_credentials: Option<Secret<String>>,

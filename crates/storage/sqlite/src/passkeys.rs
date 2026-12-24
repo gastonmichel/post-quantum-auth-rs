@@ -4,19 +4,22 @@
 //! store that runs lists.
 
 use pqauth_core::challenge::Challenge;
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 #[doc(hidden)]
 pub use pqauth_passkeys::store as types;
-use pqauth_passkeys::store::{PasskeyCreated, PasskeyUse, StoredPasskey, name_fits};
+use pqauth_passkeys::store::{
+    PasskeyCreated, PasskeyUse, Revoked, RevokedPasskey, StoredPasskey, name_fits,
+};
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
 use pqauth_store_sql::rules::purpose_from_text;
 
-use crate::challenges::claim as claim_challenge;
+use crate::challenges::{claim as claim_challenge, deny_user_sign_ins};
 use crate::convert::{
     count, deny_mark, digest, flag, id, optional_micros, optional_timestamp, text, timestamp,
 };
-use crate::list::{List, ListStore, Query, changes_one, row, statement};
+use crate::list::{List, ListStore, Query, Statement, changes_one, row, statement};
+use crate::sessions::{delete_user_sessions, deleted_ids};
 
 row! {
     /// The columns of the find statement and of the list statement. Each row has one transport.
@@ -39,7 +42,8 @@ row! {
 }
 
 row! {
-    /// The columns of the find statement of a registration challenge (PKY-9).
+    /// The columns of the find statement of a registration challenge (PKY-9) and of a sign-in
+    /// challenge (PKY-10).
     ChallengeRow {
         id: String,
         purpose: String,
@@ -52,6 +56,32 @@ row! {
         consumed_at: Option<i64>,
         denied_after_sign_in: Option<i64>,
     }
+}
+
+row! {
+    /// The columns of the statement that deletes the new passkeys of a user (PKY-11).
+    RevokedRow {
+        id: String,
+        algorithm: i64,
+        name: String,
+        created_at: i64,
+    }
+}
+
+/// Gives the challenge of the row `row`.
+fn challenge(row: &ChallengeRow) -> Result<Challenge, StoreError> {
+    Ok(Challenge {
+        id: id(&row.id)?,
+        purpose: purpose_from_text(&row.purpose)?,
+        user_id: row.user_id.as_deref().map(id).transpose()?,
+        secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+        attempts: count(row.attempts)?,
+        max_attempts: count(row.max_attempts)?,
+        created_at: timestamp(row.created_at)?,
+        expires_at: timestamp(row.expires_at)?,
+        consumed_at: optional_timestamp(row.consumed_at)?,
+        denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
+    })
 }
 
 /// Gives each passkey of `rows` with its transports. The rows of one passkey are together.
@@ -128,10 +158,7 @@ async fn create(
     // passkey, then write the transports (PKY-4, PKY-9, STO-19). The last guard is false for a
     // credential that exists.
     let mut list = List::default();
-    list.must_exist(
-        statement!("sql/passkeys/user_find.sql" => exists, text(passkey.user_id)),
-        Err(StoreError::Deleted),
-    );
+    list.must_exist(live_user(passkey.user_id), Err(StoreError::Deleted));
     if let Some((challenge, now)) = claim {
         list.write_one(
             claim_challenge(challenge, now),
@@ -226,6 +253,18 @@ pub async fn delete_passkey(
     changes_one(store, delete).await
 }
 
+/// Finds the user `user` if it is not deleted (PKY-4, PKY-11, STO-19). The list of a creation and
+/// the list of a deny run it first.
+fn live_user(user: UserId) -> Statement {
+    statement!("sql/passkeys/user_find.sql" => exists, text(user))
+}
+
+/// Finds the passkey `passkey` of a user that is not deleted (PKY-4, STO-19). Each list that
+/// records a use runs it first.
+fn live_passkey(passkey: PasskeyId) -> Statement {
+    statement!("sql/passkeys/passkey_use_find.sql" => exists, text(passkey))
+}
+
 pub async fn record_passkey_use(
     store: &impl ListStore,
     passkey: PasskeyId,
@@ -236,10 +275,7 @@ pub async fn record_passkey_use(
     // Find the passkey, then write the use if the counter is accepted (PKY-4, STO-19).
     let count = i64::from(sign_count);
     let mut list = List::default();
-    list.must_exist(
-        statement!("sql/passkeys/passkey_use_find.sql" => exists, text(passkey)),
-        Ok(PasskeyUse::NotFound),
-    );
+    list.must_exist(live_passkey(passkey), Ok(PasskeyUse::NotFound));
     list.write_one(
         statement!(
             "sql/passkeys/passkey_use_record.sql",
@@ -253,6 +289,27 @@ pub async fn record_passkey_use(
         Ok(PasskeyUse::PossibleClone),
     );
     list.run(store, |_| Ok(PasskeyUse::Accepted)).await
+}
+
+pub async fn record_passkey_use_keeping_counter(
+    store: &impl ListStore,
+    passkey: PasskeyId,
+    backed_up: bool,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    // Find the passkey, then write the use with no change of the counter (PKY-10, STO-19).
+    let mut list = List::default();
+    list.must_exist(live_passkey(passkey), Ok(false));
+    list.write_one(
+        statement!(
+            "sql/passkeys/passkey_use_record_keep_counter.sql",
+            i64::from(backed_up),
+            now.unix_micros(),
+            text(passkey),
+        ),
+        Ok(false),
+    );
+    list.run(store, |_| Ok(true)).await
 }
 
 pub async fn find_registration_challenge(
@@ -284,6 +341,83 @@ pub async fn find_registration_challenge(
     .await
 }
 
+pub async fn find_sign_in_challenge(
+    store: &impl ListStore,
+    secret: &TokenDigest,
+) -> Result<Option<Challenge>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/passkeys/sign_in_challenge_find.sql" => ChallengeRow,
+        secret.as_bytes().as_slice(),
+    ));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
+            return Ok(None);
+        };
+        challenge(&row).map(Some)
+    })
+    .await
+}
+
+pub async fn delete_passkey_if_other(
+    store: &impl ListStore,
+    user: UserId,
+    passkey: PasskeyId,
+) -> Result<bool, StoreError> {
+    let delete = statement!(
+        "sql/passkeys/passkey_delete_if_other.sql",
+        text(passkey),
+        text(user),
+    );
+    changes_one(store, delete).await
+}
+
+pub async fn revoke_passkeys_added_since(
+    store: &impl ListStore,
+    user: UserId,
+    since: Timestamp,
+    now: Timestamp,
+) -> Result<Committed<Revoked>, StoreError> {
+    // Find the user, mark the open sign-ins and registrations, delete the new passkeys, then
+    // delete the sessions (PKY-11, SES-11, STO-19). A deleted user changes nothing.
+    let mut list = List::default();
+    list.must_exist(live_user(user), Ok(Revoked::default()));
+    list.write(deny_user_sign_ins(user, now));
+    let passkeys = list.read(statement!(
+        "sql/passkeys/passkeys_revoke.sql" => RevokedRow,
+        text(user),
+        since.unix_micros(),
+    ));
+    let sessions = list.read(delete_user_sessions(user, None));
+    list.run_committed(store, |results| {
+        let rows = results.readable(&passkeys).into_iter();
+        let mut passkeys: Vec<(i64, RevokedPasskey)> = rows
+            .filter_map(|row| {
+                let passkey = revoked(&row);
+                results
+                    .keep(passkey)
+                    .map(|passkey| (row.created_at, passkey))
+            })
+            .collect();
+        // RETURNING gives no sequence. The first registered passkey is first.
+        passkeys.sort_by_key(|(created_at, passkey)| (*created_at, passkey.id));
+        Revoked {
+            passkeys: passkeys.into_iter().map(|(_, passkey)| passkey).collect(),
+            sessions: deleted_ids(results, &sessions),
+        }
+    })
+    .await
+}
+
+/// Gives the deleted passkey of the row `row` (PKY-11).
+fn revoked(row: &RevokedRow) -> Result<RevokedPasskey, StoreError> {
+    Ok(RevokedPasskey {
+        id: id(&row.id)?,
+        algorithm: i32::try_from(row.algorithm).map_err(|_| StoreError::InvalidRow)?,
+        name: row.name.clone(),
+    })
+}
+
 /// Implements `PasskeyStore` for a store that implements [`ListStore`](crate::list::ListStore)
 /// (STO-2, STO-18).
 #[doc(hidden)]
@@ -293,11 +427,11 @@ macro_rules! passkey_store {
         const _: () = {
             use $crate::passkeys as lists;
             use $crate::passkeys::reexport::{
-                BoxFuture, Challenge, ChallengeId, PasskeyId, StoreError, Timestamp, TokenDigest,
-                UserId,
+                BoxFuture, Challenge, ChallengeId, Committed, PasskeyId, StoreError, Timestamp,
+                TokenDigest, UserId,
             };
             use $crate::passkeys::types::{
-                PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey,
+                PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, StoredPasskey,
             };
 
             impl PasskeyStore for $store {
@@ -362,11 +496,46 @@ macro_rules! passkey_store {
                     ))
                 }
 
+                fn record_passkey_use_keeping_counter(
+                    &self,
+                    id: PasskeyId,
+                    backed_up: bool,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::record_passkey_use_keeping_counter(
+                        self, id, backed_up, now,
+                    ))
+                }
+
                 fn find_registration_challenge<'a>(
                     &'a self,
                     secret: &'a TokenDigest,
                 ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
                     Box::pin(lists::find_registration_challenge(self, secret))
+                }
+
+                fn find_sign_in_challenge<'a>(
+                    &'a self,
+                    secret: &'a TokenDigest,
+                ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+                    Box::pin(lists::find_sign_in_challenge(self, secret))
+                }
+
+                fn delete_passkey_if_other(
+                    &self,
+                    user: UserId,
+                    id: PasskeyId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::delete_passkey_if_other(self, user, id))
+                }
+
+                fn revoke_passkeys_added_since(
+                    &self,
+                    user: UserId,
+                    since: Timestamp,
+                    now: Timestamp,
+                ) -> BoxFuture<'_, Result<Committed<Revoked>, StoreError>> {
+                    Box::pin(lists::revoke_passkeys_added_since(self, user, since, now))
                 }
             }
         };
@@ -378,7 +547,7 @@ macro_rules! passkey_store {
 pub mod reexport {
     pub use pqauth_core::challenge::Challenge;
     pub use pqauth_core::ports::BoxFuture;
-    pub use pqauth_core::store::{StoreError, TokenDigest};
+    pub use pqauth_core::store::{Committed, StoreError, TokenDigest};
     pub use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 }
 

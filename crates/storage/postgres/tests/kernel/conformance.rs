@@ -263,6 +263,7 @@ pqauth_testkit::store_conformance! { harness;
     #[test] fn ses_11_deny_sign_ins_marks_each_sign_in_challenge_of_the_user;
     #[test] fn ses_11_deny_sign_ins_marks_a_claimed_challenge_after_its_expiry;
     #[test] fn pky_9_deny_sign_ins_ends_an_open_passkey_registration;
+    #[test] fn pky_10_the_purpose_and_the_method_of_a_passkey_sign_in_come_back_as_stored;
     #[test] fn ses_12_a_provider_sign_in_challenge_comes_back_as_stored;
     #[test] fn ses_12_the_identity_of_a_pending_sign_in_comes_back_as_stored;
     #[test] fn ses_12_deny_email_sign_ins_also_marks_the_provider_sign_ins_of_the_user;
@@ -673,4 +674,10 @@ pqauth_testkit::passkeys_conformance! { harness;
     #[test] fn pky_9_register_passkey_with_a_challenge_that_is_not_open_writes_nothing;
     #[test] fn pky_9_a_registration_that_writes_no_passkey_does_not_claim_the_challenge;
     #[test] fn pky_9_register_passkey_gives_the_results_in_the_sequence_of_the_trait;
+    #[test] fn pky_10_find_sign_in_challenge_gives_the_challenge_of_its_digest;
+    #[test] fn pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey;
+    #[test] fn pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one;
+    #[test] fn pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges;
+    #[test] fn sto_19_revoke_changes_nothing_for_a_deleted_user;
+    #[test] fn pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag;
 }

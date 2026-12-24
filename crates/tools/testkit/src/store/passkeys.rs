@@ -2,13 +2,14 @@
 
 use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
-use pqauth_core::store::{StoreError, TokenDigest};
+use pqauth_core::store::{Committed, StoreError, TokenDigest};
 use pqauth_passkeys::store::{
-    PasskeyCreated, PasskeyStore, PasskeyUse, StoredPasskey, name_fits, sign_count_accepted,
+    ML_DSA_ALGORITHMS, PasskeyCreated, PasskeyStore, PasskeyUse, Revoked, RevokedPasskey,
+    StoredPasskey, name_fits, sign_count_accepted,
 };
 use pqauth_types::{ChallengeId, PasskeyId, Timestamp, UserId};
 
-use super::{MemoryStore, State, open, ready};
+use super::{MemoryStore, State, deny_user_sign_ins, open, ready};
 
 impl State {
     /// Gives the passkey `id` if its user is not deleted (STO-19).
@@ -165,6 +166,21 @@ impl PasskeyStore for MemoryStore {
         ready(Ok(PasskeyUse::Accepted))
     }
 
+    fn record_passkey_use_keeping_counter(
+        &self,
+        id: PasskeyId,
+        backed_up: bool,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let Some(row) = state.live_passkey(id) else {
+            return ready(Ok(false));
+        };
+        row.backed_up = backed_up;
+        row.last_used_at = Some(now);
+        ready(Ok(true))
+    }
+
     fn find_registration_challenge<'a>(
         &'a self,
         digest: &'a TokenDigest,
@@ -177,5 +193,75 @@ impl PasskeyStore for MemoryStore {
                     .is_some_and(|user| state.live_user(user).is_some())
         });
         ready(Ok(found.cloned()))
+    }
+
+    fn find_sign_in_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state.challenges.values().find(|c| {
+            c.purpose == ChallengePurpose::PasskeySignIn
+                && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+                && c.user_id.is_none()
+        });
+        ready(Ok(found.cloned()))
+    }
+
+    fn delete_passkey_if_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        let found = state
+            .live_passkey(id)
+            .is_some_and(|row| row.user_id == user);
+        let other = state.passkeys.values().any(|row| {
+            row.user_id == user && row.id != id && ML_DSA_ALGORITHMS.contains(&row.algorithm)
+        });
+        if found && other {
+            state.passkeys.remove(&id);
+        }
+        ready(Ok(found && other))
+    }
+
+    fn revoke_passkeys_added_since(
+        &self,
+        user: UserId,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> BoxFuture<'_, Result<Committed<Revoked>, StoreError>> {
+        // PKY-11, STO-3: one lock runs the batch.
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Ok(Committed::readable(Revoked::default())));
+        }
+        deny_user_sign_ins(&mut state, user, now);
+        let added = state
+            .passkeys
+            .values()
+            .filter(|row| row.user_id == user && row.created_at >= since);
+        let mut added: Vec<StoredPasskey> = added.cloned().collect();
+        added.sort_by_key(|row| (row.created_at, row.id));
+        for row in &added {
+            state.passkeys.remove(&row.id);
+        }
+        let sessions = state.sessions.values();
+        let sessions = sessions.filter(|row| row.session.user_id == user);
+        let sessions: Vec<_> = sessions.map(|row| row.session.id).collect();
+        for id in &sessions {
+            state.sessions.remove(id);
+        }
+        let passkeys = added.into_iter().map(|row| RevokedPasskey {
+            id: row.id,
+            algorithm: row.algorithm,
+            name: row.name,
+        });
+        let revoked = Revoked {
+            passkeys: passkeys.collect(),
+            sessions,
+        };
+        ready(Ok(Committed::readable(revoked)))
     }
 }

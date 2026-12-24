@@ -135,6 +135,15 @@ pub fn password_changed(m: &PasswordChanged) -> RenderedEmail {
              key. Revoke each key that you do not know.\n"
         );
     }
+    // PKY-11: a new password keeps the passkeys. Thus the user must examine them.
+    if let Some(count) = m.passkeys.filter(|count| *count > 0) {
+        let passkeys = if count == 1 { "passkey" } else { "passkeys" };
+        let _ = write!(
+            text,
+            "\nYour account has {count} {passkeys}. A new password does not stop a passkey. \
+             Delete each passkey that you do not know.\n"
+        );
+    }
     plain("Your password changed", text)
 }
 

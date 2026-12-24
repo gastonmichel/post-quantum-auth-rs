@@ -496,6 +496,25 @@ mod tests {
     }
 
     #[test]
+    fn pky_11_the_text_of_a_new_password_gives_the_count_of_the_passkeys() {
+        let mut message = one_message_of_each_type()
+            .into_iter()
+            .find_map(|message| match message {
+                OutboundEmail::PasswordChanged(m) => Some(m),
+                _ => None,
+            })
+            .unwrap();
+        let text = |m: &PasswordChanged| DefaultRenderer.password_changed(m).text;
+        assert!(text(&message).contains("3 passkeys"), "{}", text(&message));
+        message.passkeys = Some(1);
+        assert!(text(&message).contains("1 passkey."), "{}", text(&message));
+        for none in [None, Some(0)] {
+            message.passkeys = none;
+            assert!(!text(&message).contains("passkey"));
+        }
+    }
+
+    #[test]
     fn aky_1_the_text_of_a_new_key_gives_its_name_its_prefix_and_its_expiry() {
         let mut message = one_message_of_each_type()
             .into_iter()
