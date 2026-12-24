@@ -362,3 +362,21 @@ fn pky_12_ses_5_totp_is_not_a_step_up_method_of_a_user_with_only_the_choice() {
     );
     assert!(listed.contains(&pqauth_core::contracts::StepUpMethod::RecoveryCode));
 }
+
+#[test]
+fn pky_12_only_totp_is_a_second_factor_without_a_passkey() {
+    use pqauth_core::contracts::has_second_factor_without_passkey;
+    let (world, passkeys) = world();
+    let user = world.user(1);
+    passkeys.add(user);
+    enable(&world, user);
+    let cx = Cx::new(&world.auth, Caller::default());
+    let without = |cx: &Cx<'_>| {
+        now_or_never(has_second_factor_without_passkey(cx, user))
+            .unwrap()
+            .unwrap()
+    };
+    assert!(!without(&cx));
+    world.enrolled(user);
+    assert!(without(&cx));
+}

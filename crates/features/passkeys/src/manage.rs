@@ -1,6 +1,9 @@
 //! The list, the new name and the deletion of the passkeys of the user (PKY-9).
 
-use pqauth_core::contracts::has_first_factor_outside;
+use pqauth_core::contracts::{
+    SecondFactorRule, has_first_factor_outside, has_second_factor,
+    has_second_factor_without_passkey, second_factor_rule,
+};
 use pqauth_core::feature::FeatureId;
 use pqauth_core::route::Requirement;
 use pqauth_core::sessions::require;
@@ -72,6 +75,7 @@ impl PasskeysFeature {
         let user = fresh_user(cx)?;
         let id = passkey_id(id)?;
         let passkey = self.passkey_of(user, id).await?;
+        self.check_last_factor(cx, user, &passkey).await?;
         let free = !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
             || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
         let deleted = if free {
@@ -85,5 +89,35 @@ impl PasskeysFeature {
             return Err(AuthError::new(ErrorCode::LastSignInMethod));
         }
         Ok(passkey)
+    }
+
+    /// Refuses with `conflict` the deletion of the last ML-DSA passkey of `user` while a rule of
+    /// TFA-8 applies and the passkey is the only second factor of the user (PKY-12).
+    ///
+    /// A different second factor, for example TOTP, permits the deletion. A deletion at the same
+    /// time as the removal of the different factor can leave the user with no factor. Then the
+    /// next sign-in asks for the enrollment, as after a removal by the application (TFA-4).
+    async fn check_last_factor(
+        &self,
+        cx: &Cx<'_>,
+        user: &User,
+        passkey: &StoredPasskey,
+    ) -> Result<(), AuthError> {
+        if !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
+            || second_factor_rule(cx, user.id).await? == SecondFactorRule::NotNecessary
+        {
+            return Ok(());
+        }
+        let passkeys = self.store.list_passkeys(user.id).await?;
+        let other = passkeys
+            .iter()
+            .any(|row| row.id != passkey.id && ML_DSA_ALGORITHMS.contains(&row.algorithm));
+        if other
+            || !has_second_factor(cx, user.id).await?
+            || has_second_factor_without_passkey(cx, user.id).await?
+        {
+            return Ok(());
+        }
+        Err(AuthError::new(ErrorCode::Conflict))
     }
 }

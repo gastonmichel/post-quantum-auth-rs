@@ -287,6 +287,20 @@ pub trait SecondFactorStatus: MaybeSend + MaybeSync {
         cx: &'a Cx<'a>,
         user: UserId,
     ) -> BoxFuture<'a, Result<bool, AuthError>>;
+
+    /// Gives `true` if `user` has an active second factor of this feature that is not a passkey
+    /// (PKY-12). The default is the value of [`SecondFactorStatus::has_second_factor`].
+    ///
+    /// The passkeys feature uses the value through [`has_second_factor_without_passkey`]. Under a
+    /// rule of TFA-8, the user cannot delete the last passkey when the passkey is the only
+    /// second factor.
+    fn has_second_factor_without_passkey<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        self.has_second_factor(cx, user)
+    }
 }
 
 /// The rule "this user can never skip the second factor on a known device" (TFA-5, TFA-8).
@@ -1234,6 +1248,26 @@ impl Contracts {
 pub async fn has_second_factor(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
     for status in &cx.auth().contracts().second_factor_statuses {
         if status.has_second_factor(cx, user).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Gives `true` if a feature says that `user` has an active second factor that is not a passkey
+/// (PKY-12).
+///
+/// With no feature that gives the value, no user has such a factor.
+///
+/// # Errors
+///
+/// Returns the error of a feature, for example an internal error of its store.
+pub async fn has_second_factor_without_passkey(
+    cx: &Cx<'_>,
+    user: UserId,
+) -> Result<bool, AuthError> {
+    for status in &cx.auth().contracts().second_factor_statuses {
+        if status.has_second_factor_without_passkey(cx, user).await? {
             return Ok(true);
         }
     }

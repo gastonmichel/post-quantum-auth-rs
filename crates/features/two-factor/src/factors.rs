@@ -176,6 +176,15 @@ impl SecondFactorStatus for Status {
             Ok(active(store, user).await? || passkey_factor(cx, store, user).await?)
         })
     }
+
+    /// PKY-12: TOTP is the only second factor of this feature that is not a passkey.
+    fn has_second_factor_without_passkey<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async move { active(self.store.as_ref(), user).await })
+    }
 }
 
 /// The removal of the factors by the application (TFA-4).

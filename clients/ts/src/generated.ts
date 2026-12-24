@@ -3052,6 +3052,26 @@ const passkeysDelete: Operation<PasskeysDeleteCode> = {
   changesSession: false,
 };
 
+export type PasskeysFactorOptionsInput = {
+  id: string;
+};
+
+export type PasskeysFactorOptionsOutput = RequestOptions;
+
+export type PasskeysFactorOptionsCode = "challenge_consumed" | "challenge_expired" | "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const passkeysFactorOptions: Operation<PasskeysFactorOptionsCode> = {
+  id: "passkeys.factor_options",
+  method: "POST",
+  path: "/v1/challenges/{id}/passkey-options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["challenge_consumed", "challenge_expired", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
 export type PasskeysListOutput = PasskeyList;
 
 export type PasskeysListCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "unauthenticated" | "unavailable" | "validation_failed";
@@ -3163,6 +3183,22 @@ const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
   codes: ["account_disabled", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
   changesSession: true,
+};
+
+export type PasskeysStepUpOptionsOutput = RequestOptions;
+
+export type PasskeysStepUpOptionsCode = "internal" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "reauthentication_required" | "unauthenticated" | "unavailable" | "validation_failed";
+
+const passkeysStepUpOptions: Operation<PasskeysStepUpOptionsCode> = {
+  id: "passkeys.step_up_options",
+  method: "POST",
+  path: "/v1/reauthenticate/passkey/options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
 };
 
 export type PasswordlessCompleteEmailSignInInput = {
@@ -4185,6 +4221,12 @@ export interface Operations {
      */
     delete(input: PasskeysDeleteInput, options?: CallOptions): Promise<Result<PasskeysDeleteOutput, PasskeysDeleteCode>>;
     /**
+     * Gives the request options of a passkey as the second factor of a pending sign-in. A new request ends the earlier challenge.
+     *
+     * `POST /v1/challenges/{id}/passkey-options`
+     */
+    factorOptions(input: PasskeysFactorOptionsInput, options?: CallOptions): Promise<Result<PasskeysFactorOptionsOutput, PasskeysFactorOptionsCode>>;
+    /**
      * Lists the passkeys of the user, without the public keys and the credential identifiers.
      *
      * `GET /v1/passkeys`
@@ -4220,6 +4262,12 @@ export interface Operations {
      * `POST /v1/sign-in/passkey/verify`
      */
     signInVerify(input: PasskeysSignInVerifyInput, options?: CallOptions): Promise<Result<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>>;
+    /**
+     * Gives the request options of a passkey step-up of the session. A new request ends the earlier challenge.
+     *
+     * `POST /v1/reauthenticate/passkey/options`
+     */
+    stepUpOptions(options?: CallOptions): Promise<Result<PasskeysStepUpOptionsOutput, PasskeysStepUpOptionsCode>>;
   };
   passwordless: {
     /**
@@ -4471,12 +4519,14 @@ export function operations(send: Send): Operations {
     },
     passkeys: {
       delete: (input, options) => send<PasskeysDeleteOutput, PasskeysDeleteCode>(passkeysDelete, input, options),
+      factorOptions: (input, options) => send<PasskeysFactorOptionsOutput, PasskeysFactorOptionsCode>(passkeysFactorOptions, input, options),
       list: (options) => send<PasskeysListOutput, PasskeysListCode>(passkeysList, undefined, options),
       registrationOptions: (options) => send<PasskeysRegistrationOptionsOutput, PasskeysRegistrationOptionsCode>(passkeysRegistrationOptions, undefined, options),
       registrationVerify: (input, options) => send<PasskeysRegistrationVerifyOutput, PasskeysRegistrationVerifyCode>(passkeysRegistrationVerify, input, options),
       rename: (input, options) => send<PasskeysRenameOutput, PasskeysRenameCode>(passkeysRename, input, options),
       signInOptions: (options) => send<PasskeysSignInOptionsOutput, PasskeysSignInOptionsCode>(passkeysSignInOptions, undefined, options),
       signInVerify: (input, options) => send<PasskeysSignInVerifyOutput, PasskeysSignInVerifyCode>(passkeysSignInVerify, input, options),
+      stepUpOptions: (options) => send<PasskeysStepUpOptionsOutput, PasskeysStepUpOptionsCode>(passkeysStepUpOptions, undefined, options),
     },
     passwordless: {
       completeEmailSignIn: (input, options) => send<PasswordlessCompleteEmailSignInOutput, PasswordlessCompleteEmailSignInCode>(passwordlessCompleteEmailSignIn, input, options),

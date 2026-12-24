@@ -16,6 +16,7 @@ use pqauth_core::session::{AuthMethod, Strength};
 use pqauth_core::sign_in::{
     PASSKEY_COOKIE, SignInOutput, complete_sign_in, sign_in_reply, undo_sign_in,
 };
+use pqauth_core::store::StoreError;
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::ct_eq;
 use pqauth_crypto::sig::{self, PasskeyAlgorithm};
@@ -30,7 +31,7 @@ use crate::store::{ML_DSA_ALGORITHMS, PasskeyUse, StoredPasskey, sign_count_acce
 use crate::support::{
     after, internal, invalid_token, new_id, now, record_event, refused, refused_by,
 };
-use crate::types::{PasskeySignInInput, RequestOptions};
+use crate::types::{AssertionCredential, PasskeySignInInput, RequestOptions};
 use crate::{Ceremony, assertion, authenticator_data, cose_key};
 
 /// The type of a WebAuthn credential.
@@ -98,69 +99,27 @@ impl PasskeysFeature {
         let response = &credential.response;
         let client_data = decode(&response.client_data, "client data")?;
         let found = self.open_challenge(cx, &client_data, now).await?;
-        let stored = found.secret_digest.as_ref().ok_or_else(invalid_token)?;
-        let origins: Vec<&str> = self.party.origins.iter().map(String::as_str).collect();
-        let expected = Expected {
-            ceremony: Ceremony::Assertion,
-            challenge_digest: stored.as_bytes(),
-            origins: &origins,
+        let checked = self
+            .check_assertion(cx, &credential, &client_data, &found, None)
+            .await;
+        let checked = match checked {
+            Ok(checked) => checked,
+            Err(Refusal::Error(error)) => return Err(error),
+            Err(Refusal::Failed(subject)) => return Err(failed(cx, subject).await),
         };
-        let checked = client_data::verify(&client_data, &expected).map_err(refused_by)?;
-        if credential.kind != PUBLIC_KEY {
-            return Err(refused("the type is not public-key"));
-        }
-        let auth_data = decode(&response.authenticator_data, "authenticator data")?;
-        let flags =
-            authenticator_data::parse_assertion(&auth_data, &self.party.id).map_err(refused_by)?;
-        if self.config.user_verification == UserVerification::Required && !flags.user_verified() {
-            return Err(refused("the authenticator did not verify the user"));
-        }
-        let id = decode(&credential.id, "id")?;
-        let raw_id = decode(&credential.raw_id, "rawId")?;
-        if id != raw_id {
-            return Err(refused("id and rawId are not the same"));
-        }
-        let signature = decode(&response.signature, "signature")?;
-        let handle = match &response.user_handle {
-            Some(text) => Some(decode(text, "userHandle")?),
-            None => None,
-        };
-
-        // An unknown credential, a different user handle, a wrong signature and a deleted user
-        // give the same error. The server does one signature verification in each case (QA-7).
-        let known = self.store.find_passkey(&raw_id).await?;
-        let subject = known.as_ref().map(|passkey| passkey.user_id);
-        let usable = match known {
-            Some(passkey) if usable(&passkey, handle.as_deref())? => Some(passkey),
-            _ => None,
-        };
-        let verified = signed(usable.as_ref(), &auth_data, checked.digest(), &signature);
-        let Some(passkey) = usable.filter(|_| verified) else {
-            return Err(failed(cx, subject).await);
-        };
-
-        // PKY-4: a counter that goes backward can show a clone.
-        let backward = !sign_count_accepted(passkey.sign_count, flags.sign_count());
-        if backward {
-            record_event(cx, EventKind::PasskeyCloneSuspected, &passkey).await;
-            if !self.config.permit_backward_counter {
-                return Err(failed(cx, subject).await);
-            }
-        }
 
         // The store reads take time. Thus the claim reads the clock again (ARC-6).
         let claimed_at = crate::support::now(auth)?;
         if !auth.store().claim_challenge(found.id, claimed_at).await? {
             return Err(invalid_token());
         }
-        // With the setting, a counter that goes backward does not change the stored counter.
-        // The time of the use and the backed-up flag change.
-        if backward {
-            self.record_use_keeping_counter(cx, &passkey, &flags, claimed_at)
-                .await?;
-        } else {
-            self.record_use(cx, &passkey, &flags, claimed_at).await?;
-        }
+        self.record_checked_use(cx, &checked, claimed_at).await?;
+        let Checked {
+            passkey,
+            flags,
+            raw_id,
+            ..
+        } = checked;
 
         let attempt = Authenticated::new(passkey.user_id)
             .method(AuthMethod::Passkey, Strength::PostQuantum)
@@ -187,6 +146,98 @@ impl PasskeysFeature {
             });
         }
         Ok(reply)
+    }
+
+    /// Does the checks of the assertion `credential` for the open challenge `found`, and
+    /// verifies the signature (PKY-10, PKY-12). The sign-in and the second factor use these
+    /// checks.
+    ///
+    /// `owner` is the user of a second factor or of a step-up, and `None` for a sign-in. For an
+    /// owner, the passkey must belong to the owner, a missing user handle is permitted, and the
+    /// first factor is a different proof. Thus user verification is not necessary.
+    pub(crate) async fn check_assertion(
+        &self,
+        cx: &Cx<'_>,
+        credential: &AssertionCredential,
+        client_data: &[u8],
+        found: &Challenge,
+        owner: Option<UserId>,
+    ) -> Result<Checked, Refusal> {
+        let response = &credential.response;
+        let stored = found.secret_digest.as_ref().ok_or_else(invalid_token)?;
+        let origins: Vec<&str> = self.party.origins.iter().map(String::as_str).collect();
+        let expected = Expected {
+            ceremony: Ceremony::Assertion,
+            challenge_digest: stored.as_bytes(),
+            origins: &origins,
+        };
+        let checked = client_data::verify(client_data, &expected).map_err(refused_by)?;
+        if credential.kind != PUBLIC_KEY {
+            return Err(refused("the type is not public-key").into());
+        }
+        let auth_data = decode(&response.authenticator_data, "authenticator data")?;
+        let flags =
+            authenticator_data::parse_assertion(&auth_data, &self.party.id).map_err(refused_by)?;
+        let required = self.config.user_verification == UserVerification::Required;
+        if owner.is_none() && required && !flags.user_verified() {
+            return Err(refused("the authenticator did not verify the user").into());
+        }
+        let id = decode(&credential.id, "id")?;
+        let raw_id = decode(&credential.raw_id, "rawId")?;
+        if id != raw_id {
+            return Err(refused("id and rawId are not the same").into());
+        }
+        let signature = decode(&response.signature, "signature")?;
+        let handle = match &response.user_handle {
+            Some(text) => Some(decode(text, "userHandle")?),
+            None => None,
+        };
+
+        // An unknown credential, a different user handle, a wrong signature and a deleted user
+        // give the same error. The server does one signature verification in each case (QA-7).
+        let known = self.store.find_passkey(&raw_id).await?;
+        let subject = known.as_ref().map(|passkey| passkey.user_id);
+        let usable = match known {
+            Some(passkey) if usable(&passkey, handle.as_deref(), owner)? => Some(passkey),
+            _ => None,
+        };
+        let verified = signed(usable.as_ref(), &auth_data, checked.digest(), &signature);
+        let Some(passkey) = usable.filter(|_| verified) else {
+            return Err(Refusal::Failed(subject));
+        };
+
+        // PKY-4: a counter that goes backward can show a clone.
+        let backward = !sign_count_accepted(passkey.sign_count, flags.sign_count());
+        if backward {
+            record_event(cx, EventKind::PasskeyCloneSuspected, &passkey).await;
+            if !self.config.permit_backward_counter {
+                return Err(Refusal::Failed(subject));
+            }
+        }
+        Ok(Checked {
+            passkey,
+            flags,
+            raw_id,
+            backward,
+        })
+    }
+
+    /// Records the use of the checked passkey after the claim (PKY-4, PKY-10). With the setting,
+    /// a counter that goes backward does not change the stored counter. The time of the use and
+    /// the backed-up flag change.
+    pub(crate) async fn record_checked_use(
+        &self,
+        cx: &Cx<'_>,
+        checked: &Checked,
+        at: Timestamp,
+    ) -> Result<(), AuthError> {
+        if checked.backward {
+            self.record_use_keeping_counter(cx, &checked.passkey, &checked.flags, at)
+                .await
+        } else {
+            self.record_use(cx, &checked.passkey, &checked.flags, at)
+                .await
+        }
     }
 
     /// Finds the open challenge of the client data. For a browser, it compares the challenge
@@ -291,10 +342,55 @@ fn signed(
 
 /// Gives `true` if `passkey` can sign in with the user handle `handle`: an ML-DSA passkey of
 /// the user of the handle (PKY-10).
-fn usable(passkey: &StoredPasskey, handle: Option<&[u8]>) -> Result<bool, AuthError> {
+///
+/// For a second factor or a step-up of `owner`, the passkey must belong to `owner`. The server
+/// knows the user, thus a missing user handle is permitted. A different user handle is an error
+/// (PKY-12).
+fn usable(
+    passkey: &StoredPasskey,
+    handle: Option<&[u8]>,
+    owner: Option<UserId>,
+) -> Result<bool, AuthError> {
     let expected = user_handle(&passkey.user_id.to_string())?;
-    let same = handle.is_some_and(|handle| ct_eq(handle, &expected));
-    Ok(same && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+    let same = match handle {
+        Some(handle) => ct_eq(handle, &expected),
+        None => owner.is_some(),
+    };
+    let owned = owner.is_none_or(|owner| owner == passkey.user_id);
+    Ok(same && owned && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+}
+
+/// An assertion after the checks of [`PasskeysFeature::check_assertion`].
+pub(crate) struct Checked {
+    /// The passkey of the assertion.
+    pub(crate) passkey: StoredPasskey,
+    /// The flags and the counter of the authenticator data.
+    pub(crate) flags: AuthenticatorData,
+    /// The credential identifier.
+    pub(crate) raw_id: Vec<u8>,
+    /// `true` if the counter goes backward and the setting permits it (PKY-4).
+    pub(crate) backward: bool,
+}
+
+/// The refusal of an assertion.
+pub(crate) enum Refusal {
+    /// An error that the caller gives as it is.
+    Error(AuthError),
+    /// A failed check of the credential. The value is the user of a known passkey. The caller
+    /// gives one error for each such failure (QA-7).
+    Failed(Option<UserId>),
+}
+
+impl From<AuthError> for Refusal {
+    fn from(error: AuthError) -> Self {
+        Self::Error(error)
+    }
+}
+
+impl From<StoreError> for Refusal {
+    fn from(error: StoreError) -> Self {
+        Self::Error(error.into())
+    }
 }
 
 /// Emits the failure of a passkey sign-in, and gives `invalid_credentials` (PKY-10, PLT-2).

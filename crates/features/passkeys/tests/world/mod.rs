@@ -14,7 +14,8 @@ use http::{Method, Request, Response};
 use pqauth_codec::base64url;
 use pqauth_codec::origin::TrustedOrigins;
 use pqauth_core::contracts::{
-    Authenticated, Contracts, FactorKind, FirstFactorStatus, GateDecision, SignInGate,
+    Authenticated, Contracts, FactorKind, FirstFactorStatus, GateDecision, SecondFactorRequirement,
+    SecondFactorRule, SecondFactorStatus, SignInGate,
 };
 use pqauth_core::events::AuditEvent;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
@@ -55,6 +56,8 @@ pub struct World {
     pub events: MemoryEventSink,
     /// The steps that the store of the feature runs between two calls.
     pub hooks: Hooks,
+    /// The fake two-factor feature of [`World::with_passkey_factor`] (PKY-12).
+    pub factor: PasskeyFactor,
 }
 
 impl World {
@@ -64,23 +67,30 @@ impl World {
 
     /// Makes a world with a change of the configuration.
     pub fn with(change: impl FnOnce(&mut PasskeysConfig)) -> Self {
-        Self::instance(change, false, false)
+        Self::instance(change, false, false, false)
     }
 
     /// Makes a world with a mailer that fails each message.
     pub fn with_failing_mailer() -> Self {
-        Self::instance(|_| {}, true, false)
+        Self::instance(|_| {}, true, false, false)
     }
 
     /// Makes a world with a gate that asks each sign-in for a TOTP code (TFA-8).
     pub fn with_second_factor() -> Self {
-        Self::instance(|_| {}, false, true)
+        Self::instance(|_| {}, false, true, false)
+    }
+
+    /// Makes a world with a fake two-factor feature that asks each sign-in after an email link
+    /// for a passkey (PKY-12).
+    pub fn with_passkey_factor() -> Self {
+        Self::instance(|_| {}, false, false, true)
     }
 
     fn instance(
         change: impl FnOnce(&mut PasskeysConfig),
         failing_mailer: bool,
         second_factor: bool,
+        passkey_factor: bool,
     ) -> Self {
         let ports = TestPorts::new();
         let mut config = PasskeysConfig::new("Example");
@@ -105,6 +115,10 @@ impl World {
         if second_factor {
             builder = builder.feature(AskTotp);
         }
+        let factor = PasskeyFactor::default();
+        if passkey_factor {
+            builder = builder.feature(factor.clone());
+        }
         let auth = builder.build().unwrap();
         let service = AuthService::builder(auth.clone())
             .client_address(ClientAddressSource::Socket)
@@ -119,6 +133,7 @@ impl World {
             service,
             events,
             hooks,
+            factor,
         }
     }
 
@@ -374,6 +389,93 @@ impl Feature for AskTotp {
 
     fn contracts(&self, reg: &mut Contracts) {
         reg.sign_in_gate(Arc::new(Self));
+    }
+
+    fn call<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _op: OperationId,
+        _input: RawInput<'a>,
+    ) -> BoxFuture<'a, Result<RawReply, AuthError>> {
+        Box::pin(async { Err(AuthError::new(ErrorCode::NotFound)) })
+    }
+}
+
+/// A fake two-factor feature (PKY-12). Its gate asks each sign-in after an email link for a
+/// passkey. Each user has the passkey as a second factor. The test selects the rule of TFA-8 and
+/// a different factor.
+#[derive(Clone, Default)]
+pub struct PasskeyFactor {
+    /// `true` if a second factor is necessary for each user (TFA-8).
+    pub rule: Arc<AtomicBool>,
+    /// `true` if each user also has a factor that is not a passkey, for example TOTP.
+    pub other: Arc<AtomicBool>,
+}
+
+impl SignInGate for PasskeyFactor {
+    fn check<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        attempt: &'a Authenticated,
+    ) -> BoxFuture<'a, Result<GateDecision, AuthError>> {
+        let email = attempt.method == AuthMethod::EmailLink;
+        Box::pin(async move {
+            Ok(if email {
+                GateDecision::Challenge(vec![FactorKind::Passkey])
+            } else {
+                GateDecision::Permit
+            })
+        })
+    }
+}
+
+impl SecondFactorStatus for PasskeyFactor {
+    fn has_second_factor<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn has_second_factor_without_passkey<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<bool, AuthError>> {
+        let other = self.other.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(other) })
+    }
+}
+
+impl SecondFactorRequirement for PasskeyFactor {
+    fn rule<'a>(
+        &'a self,
+        _cx: &'a Cx<'a>,
+        _user: UserId,
+    ) -> BoxFuture<'a, Result<SecondFactorRule, AuthError>> {
+        let rule = if self.rule.load(Ordering::SeqCst) {
+            SecondFactorRule::Necessary
+        } else {
+            SecondFactorRule::NotNecessary
+        };
+        Box::pin(async move { Ok(rule) })
+    }
+}
+
+impl Feature for PasskeyFactor {
+    fn id(&self) -> FeatureId {
+        FeatureId::TwoFactor
+    }
+
+    fn routes(&self) -> &'static [Route] {
+        &[]
+    }
+
+    fn contracts(&self, reg: &mut Contracts) {
+        reg.sign_in_gate(Arc::new(self.clone()));
+        reg.second_factor_status(Arc::new(self.clone()));
+        reg.second_factor_requirement(Arc::new(self.clone()));
     }
 
     fn call<'a>(
