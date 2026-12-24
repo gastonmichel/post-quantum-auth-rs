@@ -108,6 +108,7 @@
   <p><strong>One exception</strong> (decided on 2026-12-11). pqauth uses <code>http</code> 1.6.0 before the end of its 14 days. The version came out on 2026-12-01, and the period ends on 2026-12-15. <code>http</code> is the base crate of the hyper project, and its 1.x releases are small. This exception applies only to this version of this crate.</p>
   <p><strong>A second exception</strong> (decided on 2026-12-12). pqauth uses <code>hyper</code> 1.13.1 and <code>hyper-util</code> 0.1.22 before the end of their 14 days. <code>hyper</code> came out on 2026-12-07, and its period ends on 2026-12-21. <code>hyper-util</code> came out on 2026-12-09, and its period ends on 2026-12-23. They come with the <code>tokio</code> feature of <code>axum</code>, and <code>ConnectInfo</code> is not available without this feature (<a href="08-adapters.html#ADP-3">ADP-3</a>). This exception applies only to these two versions.</p>
   <p><strong>One license exception</strong> (decided on 2026-12-11). <code>matchit</code> has the license <code>MIT AND BSD-3-Clause</code>. BSD-3-Clause is permissive, and <code>deny.toml</code> permits it for <code>matchit</code> only. A different crate with this license must get its own decision.</p>
+  <p><strong>Two more license exceptions</strong> (2026-12-24, <a href="features/passkeys.html#PKY-14">PKY-14</a>). <code>ed25519-dalek</code> and <code>curve25519-dalek</code> have the license BSD-3-Clause. You approved <code>ed25519-dalek</code> for the interop crate, and <code>curve25519-dalek</code> comes with it. <code>deny.toml</code> permits the license only for these two crates.</p>
 </article>
 
 <h2>Allowlist</h2>
@@ -167,9 +168,10 @@
 <thead><tr><th>Crate</th><th>In crate</th><th>Capability used</th></tr></thead>
 <tbody>
 <tr><td><code>rsa</code></td><td>interop-classical-jose (milestone 2)</td><td>PKCS#1 v1.5 and PSS verification with public keys. The known timing advisory for this crate is about private-key operations. We never do these operations.</td></tr>
-<tr><td><code>p256</code></td><td>interop-classical-jose (milestone 2)</td><td>ECDSA P-256 verification.</td></tr>
-<tr><td><code>ed25519-dalek</code></td><td>interop-classical-jose (milestone 2)</td><td>Ed25519 verification.</td></tr>
+<tr><td><code>p256</code> 0.14.0</td><td>interop-classical-webauthn, and later interop-classical-jose (milestone 2)</td><td>ECDSA P-256 verification. Only the feature <code>ecdsa</code> is on (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td></tr>
+<tr><td><code>ed25519-dalek</code> 3.0.0</td><td>interop-classical-webauthn, and later interop-classical-jose (milestone 2)</td><td>Ed25519 verification with the strict check. No default feature is on (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td></tr>
 </tbody></table></div>
+<p>The two crates bring these crates into the lockfile: <code>base16ct</code>, <code>cpubits</code>, <code>crypto-bigint</code>, <code>curve25519-dalek</code>, <code>curve25519-dalek-derive</code>, <code>ecdsa</code>, <code>ed25519</code>, <code>elliptic-curve</code>, <code>ff</code>, <code>group</code>, <code>primefield</code>, <code>primeorder</code>, <code>rfc6979</code>, <code>sec1</code> and <code>wnaf</code>. The lockfile also has <code>fiat-crypto</code>. Only the configuration <code>curve25519_dalek_backend = "fiat"</code> compiles it, and pqauth never sets this configuration. A normal build of the facade links none of these crates.</p>
 
 <h3>Banned</h3>
 <div class="scroll"><table>

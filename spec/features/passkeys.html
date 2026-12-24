@@ -357,6 +357,7 @@
     <li>The cargo feature of the facade supplies the verifier. The application must also give the verifier to the passkeys feature. Thus a cargo feature that a different crate enables changes nothing.</li>
     <li>Without the verifier, the server accepts only ML-DSA passkeys. With it, the server gives a warning at the start.</li>
     <li>The capabilities document says if the server accepts classical passkeys.</li>
+    <li>The setting is <code>classical_verifier</code> of the passkeys feature. The facade feature is <code>interop-classical-webauthn</code>, and it does not enable the passkeys feature.</li>
   </ul>
   <p><strong>The keys and the signatures:</strong></p>
   <ul>
@@ -364,12 +365,14 @@
     <li>An Ed25519 key contains only the key type 1 (OKP), the algorithm -8, the curve 6 and the key of 32 bytes. A key of small order is refused.</li>
     <li>An ES256 signature is in the DER form of WebAuthn. A signature with a high <code>s</code> is correct, because authenticators make such signatures.</li>
     <li>Ed25519 uses the strict verification of <code>ed25519-dalek</code>.</li>
+    <li>At the registration, the verifier examines the key. A key that it refuses gives <code>validation_failed</code>.</li>
+    <li>The stored algorithm must be the algorithm of the key. If not, the server refuses the answer.</li>
   </ul>
   <p><strong>The registration:</strong></p>
   <ul>
     <li>The options of PKY-9 offer the two algorithms after the ML-DSA algorithms, in the sequence of PKY-2. All other rules of PKY-9 apply.</li>
     <li>The answer and the list show the strength <code>classical</code>. A new classical passkey is not a second factor until the user turns it on (PKY-12).</li>
-    <li>The sign-up of PKY-13 does not offer these algorithms.</li>
+    <li>The sign-up of PKY-13 does not offer these algorithms. It refuses a classical key with <code>validation_failed</code>.</li>
   </ul>
   <p><strong>The second factor and the step-up:</strong></p>
   <ul>
@@ -380,13 +383,17 @@
   <p><strong>The sign-in:</strong></p>
   <ul>
     <li>A classical passkey never starts a sign-in, and it is not a sign-in method (PKY-10). The user can always delete it, but the rule for a necessary second factor still applies.</li>
+    <li>While the rule applies and the choice is on, the last passkey of any algorithm stays. The deletion of the last one gives <code>conflict</code>.</li>
     <li>A browser can offer a classical passkey on the sign-in page, because the options have no list. If all the checks and the signature are correct, the error is <code>second_factor_only</code>. The application then asks for the password or the email link.</li>
     <li>In each other case, the error is <code>invalid_credentials</code>. Thus only the holder of the passkey can see the difference. Each such answer uses the challenge.</li>
+    <li>The status of <code>second_factor_only</code> is <code>403</code> (<a href="../06-http-api.html#API-3">API-3</a>). A counter that goes backward gives <code>invalid_credentials</code> (PKY-4).</li>
   </ul>
   <p><strong>If the application removes the verifier:</strong></p>
   <ul>
     <li>The classical passkeys stay in the database and in the list, but the server cannot verify them.</li>
     <li>If the choice of PKY-12 is on, the user still has a second factor. The gate then offers the recovery codes and each other factor of the user, but no email code. Thus a change of the configuration does not remove a second factor.</li>
+    <li>The verifier of the method <code>passkey</code> tells the kernel that the user has the factor, also when it cannot answer. The kernel method is <code>FactorVerifier::enrolled</code>.</li>
+    <li>Without the verifier, a classical passkey does not let the user turn on the choice. Under a rule, it does not let the user delete TOTP. The setting <code>refuse_codes_with_passkey</code> then does not refuse a code.</li>
   </ul>
   <p class="alt"><b>Rejected</b> To start the verifier with only the cargo feature. To end the second factor of a user when the application removes the verifier. Only ES256 (the recommendation), which brings four crates fewer.</p>
 </article>

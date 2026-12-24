@@ -67,7 +67,7 @@
 │  │  └─ scim/                # milestone 3
 │  ├─ interop/
 │  │  ├─ classical-jose/      # milestone 2: verify-only RS256 / ES256 / EdDSA for third-party ID tokens
-│  │  └─ classical-webauthn/  # milestone 2: verify-only, second factor only
+│  │  └─ classical-webauthn/  # milestone 2: verify-only ES256 / Ed25519, second factor only (PKY-14)
 │  ├─ storage/
 │  │  ├─ postgres/            # pqauth-store-postgres  SQL files, checked by the sqlx macros (STO-18)
 │  │  ├─ sqlite/              # pqauth-store-sqlite    SQL files and row types, sqlx is optional
@@ -148,7 +148,7 @@ credentials = ["dep:pqauth-credentials",
   <tr><td><code>oauth-client</code>, <code>passwordless</code>, <code>two-factor</code>, <code>tokens</code>, <code>api-keys</code>, <code>organizations</code>, <code>admin</code>, <code>oauth-provider</code></td><td>the feature crate with the same name</td><td>off</td></tr>
   <tr><td><code>postgres</code>, <code>sqlite</code>, <code>d1</code></td><td>pqauth-store-postgres, pqauth-store-sqlite or pqauth-store-d1, with the SQL of each enabled feature</td><td>off</td></tr>
   <tr><td><code>passkeys</code> (milestone 2), <code>sso</code>, <code>scim</code> (both in milestone 3)</td><td>the feature crate with the same name</td><td>off</td></tr>
-  <tr><td><code>interop-classical-jose</code>, <code>interop-classical-webauthn</code> (both in milestone 2)</td><td>the quarantined verify-only crates</td><td>off</td></tr>
+  <tr><td><code>interop-classical-jose</code>, <code>interop-classical-webauthn</code> (both in milestone 2)</td><td>the quarantined verify-only crates. <code>interop-classical-webauthn</code> does not enable <code>passkeys</code>, and the application gives its verifier to the passkeys feature (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td><td>off</td></tr>
   <tr><td><code>tracing</code></td><td>instrumentation for spans and events</td><td>off</td></tr>
   </tbody></table></div>
   <p>Decided on 2026-12-14: the facade and the kernel have one <code>Auth</code> type. The facade exports the type of the kernel again. <code>Auth::builder()</code> always refuses a configuration with no sign-in method, and the error names the sign-in features. A test of the kernel that makes an <code>Auth</code> value with no feature uses a hidden constructor of <code>pqauth-core</code>. The facade builder has one typed method for each feature (<a href="05-architecture.html#ARC-4">ARC-4</a>), and it forwards to the builder of the kernel.</p>

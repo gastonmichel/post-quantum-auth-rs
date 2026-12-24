@@ -184,9 +184,10 @@ Content-Type: application/problem+json
     <li><code>providers</code>: the identifier and the name of each provider.</li>
     <li><code>password_policy</code>: the minimum and the maximum length.</li>
     <li><code>relaxed_device_confirmation</code>: <code>true</code> if the application permits a typed code in place of the link.</li>
+    <li><code>classical_passkeys</code>: <code>true</code> if the server accepts classical passkeys as a second factor (<a href="features/passkeys.html#PKY-14">PKY-14</a>). The field is absent with no passkeys feature.</li>
     <li><code>organization_roles</code> and <code>global_roles</code>: the name and the permissions of each role.</li>
   </ul>
-  <p>Each feature adds its own values through the kernel trait <code>Feature</code>. The item for classical passkeys comes with the passkeys in milestone 2.</p>
+  <p>Each feature adds its own values through the kernel trait <code>Feature</code>.</p>
   <p>Clients can use this document to show the correct options. Without the document, the application configures the options of its client itself.</p>
   <p>Other pages say that the capabilities document shows a setting. Those statements apply only when the route is enabled. The warnings of the builder do not depend on this route.</p>
   <p class="alt"><b>Rejected</b> A public document with all fields (the earlier draft). A public document with only the fields that a sign-in page uses, and a second document for administrators (this was the recommendation).</p>
