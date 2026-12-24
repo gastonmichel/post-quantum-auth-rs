@@ -314,6 +314,7 @@
     <li><code>POST /v1/sign-up/passkey/verify</code> takes the token, the member <code>credential</code> and the optional member <code>name</code>. It creates the user with the passkey.</li>
     <li>The options and the checks of the response are those of PKY-9. The list of algorithms has only ML-DSA, also when the server accepts classical passkeys.</li>
     <li>The link of an existing user cannot do this. The two routes then give <code>invalid_token</code>.</li>
+    <li>The two routes examine the invitation and the sign-up mode. Thus the options route can also give <code>sign_up_not_permitted</code>.</li>
   </ul>
   <p><strong>The challenge:</strong></p>
   <ul>
@@ -335,10 +336,12 @@
   <ul>
     <li>The rules of CRD-4 apply. Only the browser that signed up gets a session, and only if the automatic sign-in is on. If not, the status is <code>verified</code>.</li>
     <li>The session has the method <code>passkey</code>, and the assurance follows the user verification (PKY-10). The gates of the sign-in apply.</li>
+    <li>The response always has the member <code>user</code>, also when it has no session.</li>
   </ul>
   <p><strong>The errors and the events:</strong></p>
   <ul>
     <li>An error of the link has the code of CRD-4. An error of the response or of the challenge has the code of PKY-9.</li>
+    <li>If the batch cannot claim the link, the server reads the link again. Thus the code tells if the link is used or expired.</li>
     <li>If the address or the credential id exists, the result is <code>already_exists</code>, and the link stays valid.</li>
     <li>The events are those of a sign-up with a password, and <code>passkey_created</code>. The server sends no <code>PasskeyChanged</code>, because the person just used the mailbox.</li>
   </ul>
@@ -367,8 +370,8 @@
 <tr><td><code>POST /v1/passkeys/registration/verify</code></td><td>fresh session</td><td>The stored passkey record</td></tr>
 <tr><td><code>POST /v1/sign-in/passkey/options</code></td><td>none</td><td>The request options as JSON (no credential list, because the credentials are discoverable)</td></tr>
 <tr><td><code>POST /v1/sign-in/passkey/verify</code></td><td>none</td><td>A sign-in result</td></tr>
-<tr><td><code>POST /v1/sign-up/passkey/options</code></td><td>the token of the sign-up link</td><td>The creation options as JSON (PKY-13) (milestone 2)</td></tr>
-<tr><td><code>POST /v1/sign-up/passkey/verify</code></td><td>the token of the sign-up link</td><td>The new user, optionally with a sign-in result (PKY-13) (milestone 2)</td></tr>
+<tr><td><code>POST /v1/sign-up/passkey/options</code></td><td>the token of the sign-up link</td><td>The creation options as JSON (PKY-13)</td></tr>
+<tr><td><code>POST /v1/sign-up/passkey/verify</code></td><td>the token of the sign-up link</td><td>The new user, optionally with a sign-in result (PKY-13)</td></tr>
 <tr><td><code>GET /v1/passkeys</code></td><td>session</td><td>A list with id, name, algorithm, strength, backed up, created, last used</td></tr>
 <tr><td><code>PATCH /v1/passkeys/{id}</code></td><td>session</td><td>Changes the name</td></tr>
 <tr><td><code>DELETE /v1/passkeys/{id}</code></td><td>fresh session</td><td><code>204</code>. The server refuses the request if the passkey is the last sign-in method.</td></tr>
