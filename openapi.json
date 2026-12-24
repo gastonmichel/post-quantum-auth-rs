@@ -631,6 +631,16 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "sign_up_with_passkey": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

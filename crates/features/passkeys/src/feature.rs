@@ -293,6 +293,15 @@ impl Feature for PasskeysFeature {
         &[RequiredPort::Mailer]
     }
 
+    // PKY-13: the credentials feature sends the link of a sign-up with a passkey.
+    fn required_features(&self) -> &'static [FeatureId] {
+        if self.config.sign_up_with_passkey {
+            &[FeatureId::Credentials]
+        } else {
+            &[]
+        }
+    }
+
     // PKY-10: an ML-DSA passkey is a sign-in method.
     fn contracts(&self, reg: &mut Contracts) {
         reg.first_factor_status(Arc::new(SignInMethod(self.store.clone())));
@@ -309,6 +318,8 @@ impl Feature for PasskeysFeature {
     fn capabilities(&self, document: &mut Capabilities) {
         // PKY-10: an ML-DSA passkey signs in.
         document.sign_in_methods.push(String::from("passkey"));
+        // PKY-13: a page shows the passkey on the page of the link only with the setting.
+        document.sign_up_with_passkey = Some(self.config.sign_up_with_passkey);
     }
 
     fn call<'a>(

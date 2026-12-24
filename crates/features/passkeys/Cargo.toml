@@ -17,6 +17,10 @@ serde_json.workspace = true
 
 [dev-dependencies]
 http.workspace = true
+# The tests of a sign-up with a passkey run the credentials feature and the organizations
+# feature (PKY-13, ORG-3). A dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-credentials.workspace = true
+pqauth-organizations.workspace = true
 pqauth-http = { path = "../../kernel/http" }
 pqauth-testkit.workspace = true
 

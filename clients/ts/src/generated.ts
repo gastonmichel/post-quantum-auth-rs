@@ -92,6 +92,7 @@ export type Capabilities = {
   providers: Array<ProviderView>;
   relaxed_device_confirmation: boolean;
   sign_in_methods: Array<string>;
+  sign_up_with_passkey?: boolean | null;
 };
 
 export type ChallengeView = {
