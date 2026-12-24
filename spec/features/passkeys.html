@@ -385,9 +385,13 @@
   <ul>
     <li>A classical passkey never starts a sign-in, and it is not a sign-in method (PKY-10). The user can always delete it, but the rule for a necessary second factor still applies.</li>
     <li>While the rule applies and the choice is on, the last passkey of any algorithm stays. The deletion of the last one gives <code>conflict</code>.</li>
+    <li>If the server has no verifier, the last ML-DSA passkey stays in this case, because a classical passkey cannot answer.</li>
+    <li>If the passkey is also the last sign-in method, the error is <code>last_sign_in_method</code>.</li>
     <li>A browser can offer a classical passkey on the sign-in page, because the options have no list. If all the checks and the signature are correct, the error is <code>second_factor_only</code>. The application then asks for the password or the email link.</li>
-    <li>In each other case, the error is <code>invalid_credentials</code>. Thus only the holder of the passkey can see the difference. Each such answer uses the challenge.</li>
-    <li>The status of <code>second_factor_only</code> is <code>403</code> (<a href="../06-http-api.html#API-3">API-3</a>). A counter that goes backward gives <code>invalid_credentials</code> (PKY-4).</li>
+    <li>In each other case, the error and the state of the challenge are those of PKY-10. Thus only the holder of the passkey can see the difference.</li>
+    <li>A correct signature uses the challenge. A wrong signature does not use it, as for an unknown credential.</li>
+    <li>Cost to know: with the verifier, a wrong signature of a classical passkey takes a little longer than an unknown credential. A person must know the credential id to measure this.</li>
+    <li>The status of <code>second_factor_only</code> is <code>403</code> (<a href="../06-http-api.html#API-3">API-3</a>). A counter that goes backward follows the setting of PKY-10.</li>
   </ul>
   <p><strong>If the application removes the verifier:</strong></p>
   <ul>
