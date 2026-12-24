@@ -8,7 +8,9 @@ use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 #[doc(hidden)]
 pub use pqauth_two_factor::store as types;
-use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus};
+use pqauth_two_factor::store::{
+    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus,
+};
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use crate::convert::{count, id, optional_micros, optional_timestamp, text, timestamp};
@@ -26,6 +28,8 @@ row! { TotpRow {
 row! { StatusRow { status: String } }
 row! { CodesRow { codes: i64 } }
 row! { TotpCountRow { totp: i64 } }
+row! { ChoiceRow { on: i64 } }
+row! { ActiveRow { active: i64 } }
 
 pub async fn find_totp(
     store: &impl ListStore,
@@ -166,7 +170,8 @@ pub async fn delete_totp_committed(
     let mut list = List::default();
     end_skips(&mut list, user);
     let status = list.read(delete_factor(user));
-    delete_codes(&mut list, user);
+    // PKY-12: the codes stay while the user has the choice of a passkey.
+    delete_codes_without_choice(&mut list, user);
     list.run_committed(store, |results| deleted_active(results, &status))
         .await
 }
@@ -187,7 +192,7 @@ pub async fn delete_enrollment(
         ),
         Ok(false),
     );
-    delete_codes(&mut list, user);
+    delete_codes_without_choice(&mut list, user);
     list.run(store, |_| Ok(true)).await
 }
 
@@ -218,8 +223,16 @@ pub async fn remove_factors_committed(
     end_skips(&mut list, user);
     let status = list.read(delete_factor(user));
     delete_codes(&mut list, user);
-    list.run_committed(store, |results| deleted_active(results, &status))
-        .await
+    // PKY-12: the removal also deletes the choice of a passkey.
+    let choice = list.read(statement!(
+        "sql/two_factor/passkey_factors_delete.sql" => ChoiceRow,
+        text(user)
+    ));
+    list.run_committed(store, |results| {
+        let active = deleted_active(results, &status);
+        results.readable(&choice).iter().any(|row| row.on == 1) || active
+    })
+    .await
 }
 
 pub async fn replace_recovery_codes(
@@ -230,7 +243,7 @@ pub async fn replace_recovery_codes(
     // Two lists of one user run one after the other, and one set stays (TFA-4).
     let mut list = List::default();
     list.must_exist(
-        statement!("sql/two_factor/totp_active_find.sql" => exists, text(user)),
+        statement!("sql/two_factor/totp_active_find.sql" => exists, text(user), text(user)),
         Ok(false),
     );
     write_codes(&mut list, user, codes);
@@ -262,6 +275,73 @@ pub async fn use_recovery_code(
         count(row.codes).map(Some)
     })
     .await
+}
+
+pub async fn has_passkey_factor(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!("sql/two_factor/passkey_factor_find.sql" => ChoiceRow, text(user)));
+    list.run(store, |mut results| Ok(results.first(&rows)?.is_some_and(|row| row.on == 1)))
+        .await
+}
+
+pub async fn enable_passkey_factor(
+    store: &impl ListStore,
+    user: UserId,
+    now: Timestamp,
+    codes: &[NewRecoveryCode],
+) -> Result<PasskeyFactorEnabled, StoreError> {
+    // Find the user, write the choice, then replace the recovery codes of a user with no active
+    // TOTP factor (PKY-12, TFA-4). The second guard is false for a choice that exists.
+    let mut list = List::default();
+    find_user(&mut list, user);
+    list.write_one(
+        statement!(
+            "sql/two_factor/passkey_factor_create.sql",
+            text(user),
+            now.unix_micros()
+        ),
+        Ok(PasskeyFactorEnabled::AlreadyOn),
+    );
+    let active = list.read(statement!(
+        "sql/two_factor/passkey_factor_totp_active.sql" => ActiveRow,
+        text(user)
+    ));
+    delete_codes_without_totp(&mut list, user);
+    for code in codes {
+        list.write(statement!(
+            "sql/two_factor/recovery_code_create_without_totp.sql",
+            text(code.id),
+            text(user),
+            i64::from(code.mac.version()),
+            code.mac.as_bytes().as_slice(),
+            code.created_at.unix_micros(),
+            text(user),
+        ));
+    }
+    end_skips(&mut list, user);
+    list.run(store, |mut results| {
+        let row = results.first(&active)?.ok_or(StoreError::InvalidRow)?;
+        Ok(if row.active > 0 {
+            PasskeyFactorEnabled::WithKeptCodes
+        } else {
+            PasskeyFactorEnabled::WithNewCodes
+        })
+    })
+    .await
+}
+
+pub async fn disable_passkey_factor(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+    // The statements of `end_skips` change rows only while the user has the choice. Thus they are
+    // before the deletion. The guard is false with no choice, and for a deleted user (PKY-12,
+    // TFA-5, STO-19).
+    let mut list = List::default();
+    end_skips(&mut list, user);
+    delete_codes_without_totp(&mut list, user);
+    list.write_one(
+        statement!("sql/two_factor/passkey_factor_delete.sql", text(user)),
+        Ok(false),
+    );
+    list.run(store, |_| Ok(true)).await
 }
 
 pub async fn count_recovery_codes(store: &impl ListStore, user: UserId) -> Result<u32, StoreError> {
@@ -359,6 +439,24 @@ fn deleted_active(results: &mut Results, deleted: &Rows<StatusRow>) -> bool {
     status == Some(TotpStatus::Active) || results.has_invalid()
 }
 
+/// Deletes the recovery codes of `user` if the user has no choice of a passkey (PKY-12).
+fn delete_codes_without_choice<T>(list: &mut List<T>, user: UserId) {
+    list.write(statement!(
+        "sql/two_factor/recovery_codes_delete_without_choice.sql",
+        text(user),
+        text(user)
+    ));
+}
+
+/// Deletes the recovery codes of `user` if the user has no active TOTP factor (PKY-12).
+fn delete_codes_without_totp<T>(list: &mut List<T>, user: UserId) {
+    list.write(statement!(
+        "sql/two_factor/recovery_codes_delete_without_totp.sql",
+        text(user),
+        text(user)
+    ));
+}
+
 fn delete_codes<T>(list: &mut List<T>, user: UserId) {
     list.write(statement!(
         "sql/two_factor/recovery_codes_delete.sql",
@@ -397,7 +495,9 @@ macro_rules! two_factor_store {
             use $crate::two_factor::reexport::{
                 BoxFuture, Committed, EnrollmentId, StoreError, Tag, Timestamp, UserId,
             };
-            use $crate::two_factor::types::{NewRecoveryCode, StoredTotp, TwoFactorStore};
+            use $crate::two_factor::types::{
+                NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore,
+            };
 
             impl TwoFactorStore for $store {
                 fn find_totp(
@@ -498,6 +598,29 @@ macro_rules! two_factor_store {
                     now: Timestamp,
                 ) -> BoxFuture<'a, Result<Option<u32>, StoreError>> {
                     Box::pin(lists::use_recovery_code(self, user, mac, now))
+                }
+
+                fn has_passkey_factor(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::has_passkey_factor(self, user))
+                }
+
+                fn enable_passkey_factor<'a>(
+                    &'a self,
+                    user: UserId,
+                    now: Timestamp,
+                    codes: &'a [NewRecoveryCode],
+                ) -> BoxFuture<'a, Result<PasskeyFactorEnabled, StoreError>> {
+                    Box::pin(lists::enable_passkey_factor(self, user, now, codes))
+                }
+
+                fn disable_passkey_factor(
+                    &self,
+                    user: UserId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::disable_passkey_factor(self, user))
                 }
 
                 fn count_recovery_codes(

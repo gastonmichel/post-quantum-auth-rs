@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "-- Finds the choice of a user to use a passkey as a second factor, in a batch that locked the\n-- user (PKY-12, TFA-4). The recovery codes stay while the user has the choice.\n-- Parameters: $1 the user.\nSELECT 1 AS \"on!\" FROM pqauth_passkey_factors WHERE user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "on!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ee5efb62ac7e978536c50c7d6afb8eb3ff8aa0a554cefc2017192c8f915ffdad"
+}

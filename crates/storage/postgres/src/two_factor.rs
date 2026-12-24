@@ -5,7 +5,7 @@ use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_crypto::seal::Sealed;
 use pqauth_two_factor::store::{
-    NewRecoveryCode, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
+    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpAlgorithm, TotpStatus, TwoFactorStore,
 };
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
@@ -158,10 +158,14 @@ impl TwoFactorStore for PgStore {
 
     fn delete_totp(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
         Box::pin(async move {
-            // One batch (TFA-8, STO-3): delete the factor, then the recovery codes.
+            // One batch (TFA-8, STO-3): delete the factor, then the recovery codes. The codes stay
+            // while the user has the choice of a passkey (PKY-12).
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             lock_user_sessions(&mut *transaction, user).await?;
-            let active = delete_factors(&mut transaction, user).await?;
+            let active = delete_totp_row(&mut transaction, user).await?;
+            if !has_choice(&mut transaction, user).await? {
+                delete_codes(&mut transaction, user).await?;
+            }
             if active {
                 end_skips(&mut transaction, user).await?;
             }
@@ -191,7 +195,10 @@ impl TwoFactorStore for PgStore {
             if result.rows_affected() != 1 {
                 return Ok(false);
             }
-            delete_codes(&mut transaction, user).await?;
+            // PKY-12: the codes stay while the user has the choice of a passkey.
+            if !has_choice(&mut transaction, user).await? {
+                delete_codes(&mut transaction, user).await?;
+            }
             end_skips(&mut transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(true)
@@ -209,8 +216,11 @@ impl TwoFactorStore for PgStore {
             let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
             lock_user(&mut transaction, user).await?;
             lock_user_sessions(&mut *transaction, user).await?;
-            let active = delete_factors(&mut transaction, user).await?;
-            if active {
+            let active = delete_totp_row(&mut transaction, user).await?;
+            delete_codes(&mut transaction, user).await?;
+            // PKY-12: the removal also deletes the choice of a passkey.
+            let choice = delete_choice(&mut transaction, user).await?;
+            if active || choice {
                 sqlx::query_file!("sql/two_factor/sign_ins_deny.sql", uuid(user)?, time(now)?)
                     .execute(&mut *transaction)
                     .await
@@ -218,7 +228,7 @@ impl TwoFactorStore for PgStore {
                 end_skips(&mut transaction, user).await?;
             }
             transaction.commit().await.map_err(|e| store_error(&e))?;
-            Ok(active)
+            Ok(active || choice)
         })
     }
 
@@ -238,7 +248,8 @@ impl TwoFactorStore for PgStore {
                     .fetch_optional(&mut *transaction)
                     .await
                     .map_err(|e| store_error(&e))?;
-            if active.is_none() {
+            // PKY-12: the choice of a passkey also keeps the recovery codes.
+            if active.is_none() && !has_choice(&mut transaction, user).await? {
                 return Ok(false);
             }
             write_codes(&mut transaction, user, codes).await?;
@@ -273,6 +284,75 @@ impl TwoFactorStore for PgStore {
             let remaining = count_codes(&mut *transaction, user).await?;
             transaction.commit().await.map_err(|e| store_error(&e))?;
             Ok(Some(remaining))
+        })
+    }
+
+    fn has_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let found =
+                sqlx::query_file_scalar!("sql/two_factor/passkey_factor_find.sql", uuid(user)?)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| store_error(&e))?;
+            Ok(found.is_some())
+        })
+    }
+
+    fn enable_passkey_factor<'a>(
+        &'a self,
+        user: UserId,
+        now: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<PasskeyFactorEnabled, StoreError>> {
+        Box::pin(async move {
+            // One batch (PKY-12, TFA-4, STO-3): find the user, write the choice, then replace the
+            // recovery codes of a user with no active TOTP factor. A choice that exists and an
+            // error drop the transaction. Then no row changes.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            lock_user(&mut transaction, user).await?;
+            lock_user_sessions(&mut *transaction, user).await?;
+            let result = sqlx::query_file!(
+                "sql/two_factor/passkey_factor_create.sql",
+                uuid(user)?,
+                time(now)?
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(|e| store_error(&e))?;
+            if result.rows_affected() != 1 {
+                return Ok(PasskeyFactorEnabled::AlreadyOn);
+            }
+            let kept = totp_active(&mut transaction, user).await?;
+            if !kept {
+                write_codes(&mut transaction, user, codes).await?;
+            }
+            end_skips(&mut transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(if kept {
+                PasskeyFactorEnabled::WithKeptCodes
+            } else {
+                PasskeyFactorEnabled::WithNewCodes
+            })
+        })
+    }
+
+    fn disable_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // One batch (PKY-12, TFA-4, STO-3): delete the choice, then the recovery codes of a
+            // user with no active TOTP factor. No choice drops the transaction.
+            let mut transaction = self.pool.begin().await.map_err(|e| store_error(&e))?;
+            if !lock_user_sessions(&mut *transaction, user).await? {
+                return Ok(false);
+            }
+            if !delete_choice(&mut transaction, user).await? {
+                return Ok(false);
+            }
+            if !totp_active(&mut transaction, user).await? {
+                delete_codes(&mut transaction, user).await?;
+            }
+            end_skips(&mut transaction, user).await?;
+            transaction.commit().await.map_err(|e| store_error(&e))?;
+            Ok(true)
         })
     }
 
@@ -373,9 +453,8 @@ async fn lock_user(
         .ok_or(StoreError::Deleted)
 }
 
-/// Deletes the TOTP factor and the recovery codes of `user` (TFA-4, TFA-8). Gives `true` if
-/// the factor was active.
-async fn delete_factors(
+/// Deletes the TOTP factor of `user` (TFA-4, TFA-8). Gives `true` if the factor was active.
+async fn delete_totp_row(
     transaction: &mut sqlx::Transaction<'static, sqlx::Postgres>,
     user: UserId,
 ) -> Result<bool, StoreError> {
@@ -383,8 +462,44 @@ async fn delete_factors(
         .fetch_optional(&mut **transaction)
         .await
         .map_err(|e| store_error(&e))?;
-    delete_codes(transaction, user).await?;
     Ok(status.as_deref() == Some(TotpStatus::Active.as_str()))
+}
+
+/// Deletes the choice of `user` to use a passkey as a second factor (PKY-12). Gives `true` if
+/// the user had the choice.
+async fn delete_choice(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query_file!("sql/two_factor/passkey_factor_delete.sql", uuid(user)?)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Gives `true` if `user` has the choice of a passkey, in a batch that locked the user (PKY-12).
+async fn has_choice(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    let found = sqlx::query_file_scalar!("sql/two_factor/passkey_factor_exists.sql", uuid(user)?)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(found.is_some())
+}
+
+/// Gives `true` if `user` has an active TOTP factor, in a batch that locked the user (PKY-12).
+async fn totp_active(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    let found = sqlx::query_file_scalar!("sql/two_factor/totp_active_find.sql", uuid(user)?)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| store_error(&e))?;
+    Ok(found.is_some())
 }
 
 async fn delete_codes(
@@ -428,6 +543,18 @@ fn step(value: i64) -> Result<u64, StoreError> {
 /// Counts the TOTP rows of `user` for the plan of a purge (STO-2, STO-19).
 pub(crate) async fn count_purge_totp(store: &PgStore, user: UserId) -> Result<i64, StoreError> {
     sqlx::query_file_scalar!("sql/two_factor/totp_count_purge.sql", uuid(user)?)
+        .fetch_one(&store.pool)
+        .await
+        .map_err(|e| store_error(&e))
+}
+
+/// Counts the rows of the choice of a passkey of `user` for the plan of a purge (PKY-12, STO-2,
+/// STO-19).
+pub(crate) async fn count_purge_passkey_factors(
+    store: &PgStore,
+    user: UserId,
+) -> Result<i64, StoreError> {
+    sqlx::query_file_scalar!("sql/two_factor/passkey_factors_count_purge.sql", uuid(user)?)
         .fetch_one(&store.pool)
         .await
         .map_err(|e| store_error(&e))

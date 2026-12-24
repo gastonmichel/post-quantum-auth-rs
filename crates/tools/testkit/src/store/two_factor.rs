@@ -4,7 +4,9 @@ use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
-use pqauth_two_factor::store::{NewRecoveryCode, StoredTotp, TotpStatus, TwoFactorStore};
+use pqauth_two_factor::store::{
+    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TotpStatus, TwoFactorStore,
+};
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 use super::{MemoryStore, State, deniable, deny, ready};
@@ -200,7 +202,10 @@ impl TwoFactorStore for MemoryStore {
         let mut state = self.lock();
         let was_active = active(&state, user);
         state.totp.remove(&user);
-        state.recovery_codes.retain(|_, row| row.user_id != user);
+        // PKY-12: the codes stay while the user has the choice.
+        if !state.passkey_factors.contains_key(&user) {
+            state.recovery_codes.retain(|_, row| row.user_id != user);
+        }
         if was_active {
             end_skips(&mut state, user);
         }
@@ -220,7 +225,9 @@ impl TwoFactorStore for MemoryStore {
                 .is_some_and(|totp| totp.enrollment == enrollment);
         if matches {
             state.totp.remove(&user);
-            state.recovery_codes.retain(|_, row| row.user_id != user);
+            if !state.passkey_factors.contains_key(&user) {
+                state.recovery_codes.retain(|_, row| row.user_id != user);
+            }
             end_skips(&mut state, user);
         }
         ready(Ok(matches))
@@ -235,7 +242,7 @@ impl TwoFactorStore for MemoryStore {
         if state.live_user(user).is_none() {
             return ready(Err(StoreError::Deleted));
         }
-        let was_active = active(&state, user);
+        let was_active = active(&state, user) | state.passkey_factors.remove(&user).is_some();
         state.totp.remove(&user);
         state.recovery_codes.retain(|_, row| row.user_id != user);
         if was_active {
@@ -257,7 +264,7 @@ impl TwoFactorStore for MemoryStore {
         codes: &'a [NewRecoveryCode],
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         let mut state = self.lock();
-        if !active(&state, user) {
+        if !active(&state, user) && !state.passkey_factors.contains_key(&user) {
             return ready(Ok(false));
         }
         if let Err(error) = replace_codes(&mut state, user, codes) {
@@ -288,6 +295,50 @@ impl TwoFactorStore for MemoryStore {
         };
         row.used_at = Some(now);
         ready(Ok(Some(unused(&state, user))))
+    }
+
+    fn has_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let state = self.lock();
+        let on = state.live_user(user).is_some() && state.passkey_factors.contains_key(&user);
+        ready(Ok(on))
+    }
+
+    fn enable_passkey_factor<'a>(
+        &'a self,
+        user: UserId,
+        now: Timestamp,
+        codes: &'a [NewRecoveryCode],
+    ) -> BoxFuture<'a, Result<PasskeyFactorEnabled, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() {
+            return ready(Err(StoreError::Deleted));
+        }
+        if state.passkey_factors.contains_key(&user) {
+            return ready(Ok(PasskeyFactorEnabled::AlreadyOn));
+        }
+        let kept = active(&state, user);
+        if !kept && let Err(error) = replace_codes(&mut state, user, codes) {
+            return ready(Err(error));
+        }
+        state.passkey_factors.insert(user, now);
+        end_skips(&mut state, user);
+        ready(Ok(if kept {
+            PasskeyFactorEnabled::WithKeptCodes
+        } else {
+            PasskeyFactorEnabled::WithNewCodes
+        }))
+    }
+
+    fn disable_passkey_factor(&self, user: UserId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let mut state = self.lock();
+        if state.live_user(user).is_none() || state.passkey_factors.remove(&user).is_none() {
+            return ready(Ok(false));
+        }
+        if !active(&state, user) {
+            state.recovery_codes.retain(|_, row| row.user_id != user);
+        }
+        end_skips(&mut state, user);
+        ready(Ok(true))
     }
 
     fn count_recovery_codes(&self, user: UserId) -> BoxFuture<'_, Result<u32, StoreError>> {

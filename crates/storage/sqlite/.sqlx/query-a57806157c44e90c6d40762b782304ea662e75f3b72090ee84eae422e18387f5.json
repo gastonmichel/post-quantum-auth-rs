@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each recovery code of a user with no choice of a passkey as a second factor (PKY-12,\n-- TFA-8). The batches that delete the TOTP factor run it. The codes stay while the user has the\n-- choice.\n-- Parameters: ? the user, ? the user.\nDELETE FROM pqauth_recovery_codes\nWHERE user_id = ?\n    AND NOT EXISTS (SELECT 1 FROM pqauth_passkey_factors AS f WHERE f.user_id = ?)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a57806157c44e90c6d40762b782304ea662e75f3b72090ee84eae422e18387f5"
+}

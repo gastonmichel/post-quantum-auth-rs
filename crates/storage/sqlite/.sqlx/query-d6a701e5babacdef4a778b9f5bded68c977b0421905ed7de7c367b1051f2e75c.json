@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Counts the active TOTP factor of a user, in the batch that writes the choice of a passkey\n-- (PKY-12, TFA-4). With an active factor, the recovery codes stay.\n-- Parameters: ? the user.\nSELECT count(*) AS \"active!: i64\" FROM pqauth_totp WHERE user_id = ? AND status = 'active'\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "active!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d6a701e5babacdef4a778b9f5bded68c977b0421905ed7de7c367b1051f2e75c"
+}

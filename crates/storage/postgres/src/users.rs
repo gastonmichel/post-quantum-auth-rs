@@ -197,12 +197,13 @@ impl UserStore for PgStore {
                 None => 0,
             };
             #[cfg(feature = "two-factor")]
-            let (totp, recovery_codes) = match row {
+            let (totp, recovery_codes, passkey_factors) = match row {
                 Some(_) => (
                     crate::two_factor::count_purge_totp(self, user).await?,
                     crate::two_factor::count_purge_recovery_codes(self, user).await?,
+                    crate::two_factor::count_purge_passkey_factors(self, user).await?,
                 ),
-                None => (0, 0),
+                None => (0, 0, 0),
             };
             #[cfg(feature = "oauth-client")]
             let (identities, identity_scopes, oauth_states, oauth_state_scopes) = match row {
@@ -270,6 +271,8 @@ impl UserStore for PgStore {
                     ("pqauth_totp", totp),
                     #[cfg(feature = "two-factor")]
                     ("pqauth_recovery_codes", recovery_codes),
+                    #[cfg(feature = "two-factor")]
+                    ("pqauth_passkey_factors", passkey_factors),
                     #[cfg(feature = "oauth-client")]
                     ("pqauth_identities", identities),
                     #[cfg(feature = "oauth-client")]

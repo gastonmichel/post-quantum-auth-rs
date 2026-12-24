@@ -140,8 +140,12 @@ pub async fn sto_19_count_purge_counts_the_rows_of_each_table_for_a_deleted_user
         .iter()
         .copied()
         .chain(
-            [("pqauth_totp", 0), ("pqauth_recovery_codes", 0)]
-                .map(|(table, rows)| TableRows { table, rows }),
+            [
+                ("pqauth_totp", 0),
+                ("pqauth_recovery_codes", 0),
+                ("pqauth_passkey_factors", 0),
+            ]
+            .map(|(table, rows)| TableRows { table, rows }),
         )
         .collect();
     let plan: Vec<TableRows> = store

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes each recovery code of a user with no active TOTP factor (PKY-12, TFA-4). The batches\n-- of the choice of a passkey run it. The codes stay while the user has the active factor.\n-- Parameters: ? the user, ? the user.\nDELETE FROM pqauth_recovery_codes\nWHERE user_id = ?\n    AND NOT EXISTS (\n        SELECT 1 FROM pqauth_totp AS t WHERE t.user_id = ? AND t.status = 'active'\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f697f143c44483bae6ec538730030046c28a3b7fd034100b06fce5b4a563697c"
+}
