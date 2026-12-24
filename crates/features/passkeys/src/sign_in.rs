@@ -356,8 +356,8 @@ fn usable(
         Some(handle) => ct_eq(handle, &expected),
         None => owner.is_some(),
     };
-    let owned = owner.is_none_or(|owner| owner == passkey.user_id);
-    Ok(same && owned && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+    let of_owner = owner.is_none_or(|owner| owner == passkey.user_id);
+    Ok(same && of_owner && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
 }
 
 /// An assertion after the checks of [`PasskeysFeature::check_assertion`].

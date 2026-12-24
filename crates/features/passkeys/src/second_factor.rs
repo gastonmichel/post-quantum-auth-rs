@@ -135,17 +135,15 @@ impl PasskeysFeature {
         let owner = (purpose, session.to_string());
         let times = (at, expires_at);
         let attempts = STEP_UP_ATTEMPTS;
-        match self
+        let options = self
             .new_factor_challenge(cx, (owner.0, &owner.1), user, times, attempts)
-            .await?
-        {
-            Some(options) => Ok(Reply::new(options)),
-            None => {
-                let methods = step_up_methods(cx, user, Requirement::FreshSession).await?;
-                let error = AuthError::new(ErrorCode::ReauthenticationRequired);
-                Err(error.with_methods(methods))
-            }
+            .await?;
+        if let Some(options) = options {
+            return Ok(Reply::new(options));
         }
+        let methods = step_up_methods(cx, user, Requirement::FreshSession).await?;
+        let error = AuthError::new(ErrorCode::ReauthenticationRequired);
+        Err(error.with_methods(methods))
     }
 
     /// Writes a new challenge of `purpose` for `owner` and `user`, and gives its options. Gives
@@ -212,13 +210,12 @@ impl PasskeysFeature {
     ) -> Result<FactorProof, AuthError> {
         let auth = cx.auth();
         let Answer { credential } = serde_json::from_slice(body).map_err(|_| wrong())?;
-        let (purpose, owner) = match pending {
-            Some(id) => (ChallengePurpose::PasskeySecondFactor, id.to_string()),
-            None => {
-                let resolved = cx.session().filter(|resolved| resolved.user.id == user);
-                let session = resolved.ok_or_else(wrong)?.session.id;
-                (ChallengePurpose::PasskeyStepUp, session.to_string())
-            }
+        let (purpose, owner) = if let Some(id) = pending {
+            (ChallengePurpose::PasskeySecondFactor, id.to_string())
+        } else {
+            let resolved = cx.session().filter(|resolved| resolved.user.id == user);
+            let session = resolved.ok_or_else(wrong)?.session.id;
+            (ChallengePurpose::PasskeyStepUp, session.to_string())
         };
         let client_data =
             decode(&credential.response.client_data, "client data").map_err(|_| wrong())?;

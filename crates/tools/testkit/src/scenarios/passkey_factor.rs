@@ -231,12 +231,12 @@ where
         .await
         .unwrap();
     let credential = assertion(&options, user, 2);
-    let mut replay = browser.clone();
+    let mut second = browser.clone();
     let reply = world.answer(&mut browser, id, &credential).await.unwrap();
     assert_eq!(reply["status"], "complete", "{reply}");
     assert_eq!(reply["session"]["assurance"], 2);
     assert_eq!(reply["session"]["methods"], json!(["password", "passkey"]));
-    let again = world.answer(&mut replay, id, &credential).await;
+    let again = world.answer(&mut second, id, &credential).await;
     assert!(again.is_err(), "{again:?}");
     let stored = world.store.list_passkeys(user).await.unwrap();
     assert_eq!(stored[0].sign_count, 2);

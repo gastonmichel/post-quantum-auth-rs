@@ -436,11 +436,11 @@ fn pky_12_the_default_factor_without_passkey_is_the_value_of_has_second_factor()
     let cx = world.cx(Caller::default());
     let user = world.user(1);
     let value = now_or_never(has_second_factor_without_passkey(&cx, user)).unwrap();
-    assert_eq!(value.unwrap(), true);
+    assert!(value.unwrap());
     let empty = World::new();
     let cx = empty.cx(Caller::default());
     let value = now_or_never(has_second_factor_without_passkey(&cx, user)).unwrap();
-    assert_eq!(value.unwrap(), false);
+    assert!(!value.unwrap());
 }
 
 /// Writes a session of `user` with the one method `first` at assurance 1, and gives its token.
