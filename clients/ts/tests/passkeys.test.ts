@@ -12,7 +12,13 @@ import {
   signInWithPasskey,
   stepUpWithPasskey,
 } from "../src/index.ts";
-import { ASSERTION_JSON, assertion, attestation, fakeBrowser } from "./browser.ts";
+import {
+  ASSERTION_JSON,
+  assertion,
+  attestation,
+  fakeBrowser,
+  pendingBrowser,
+} from "./browser.ts";
 import { fakeFetch, json, problem, problemDocument } from "./fake.ts";
 
 const baseUrl = "/auth";
@@ -300,6 +306,34 @@ test("pky_6_a_signal_stops_the_ceremony_in_the_browser", async () => {
   const signal = new AbortController().signal;
   await registerPasskey(createClient({ baseUrl, fetch }), {}, { browser, signal });
   equal((calls.create[0] as { signal?: unknown }).signal, signal);
+});
+
+test("pky_6_a_signal_stops_a_pending_request_of_the_browser", async () => {
+  const cases: [string, object, Run][] = [
+    ["create", CREATION, (client, call) => registerPasskey(client, {}, call)],
+    ["get", REQUEST, (client, call) => signInWithPasskey(client, {}, call)],
+    [
+      "get conditional",
+      REQUEST,
+      (client, call) => signInWithPasskey(client, { mediation: "conditional" }, call),
+    ],
+  ];
+  for (const [name, options, run] of cases) {
+    const { fetch, sent } = fakeFetch(json(options));
+    const { browser, calls, started } = pendingBrowser();
+    const controller = new AbortController();
+    const pending = run(createClient({ baseUrl, fetch }), {
+      browser,
+      signal: controller.signal,
+    });
+    await started;
+    controller.abort();
+
+    deepEqual(await pending, { code: "aborted" }, name);
+    equal(calls.length, 1, name);
+    // The client sends nothing to the verify route.
+    equal(sent.length, 1, name);
+  }
 });
 
 test("pky_6_a_text_that_is_not_base64url_is_an_error", async () => {

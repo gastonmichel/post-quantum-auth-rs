@@ -87,3 +87,31 @@ export function fakeBrowser(
   } as unknown as PasskeyBrowser;
   return { browser, calls };
 }
+
+/**
+ * A fake browser with a request that does not end until the signal stops it. Then the request
+ * fails with `AbortError`, as in a real browser. `started` resolves when the client calls it.
+ */
+export function pendingBrowser(): {
+  browser: PasskeyBrowser;
+  calls: unknown[];
+  started: Promise<void>;
+} {
+  const calls: unknown[] = [];
+  let start = () => {};
+  const started = new Promise<void>((resolve) => (start = resolve));
+  const wait = (options: { signal?: AbortSignal }): Promise<Credential | null> => {
+    calls.push(options);
+    start();
+    return new Promise((_, reject) => {
+      options.signal?.addEventListener("abort", () => {
+        reject(new DOMException("stopped", "AbortError"));
+      });
+    });
+  };
+  const browser = {
+    credentials: { create: wait, get: wait },
+    PublicKeyCredential: {},
+  } as unknown as PasskeyBrowser;
+  return { browser, calls, started };
+}
