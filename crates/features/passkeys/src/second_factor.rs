@@ -147,7 +147,7 @@ impl PasskeysFeature {
     }
 
     /// Writes a new challenge of `purpose` for `owner` and `user`, and gives its options. Gives
-    /// `None`, and writes nothing, for a user with no ML-DSA passkey.
+    /// `None`, and writes nothing, for a user with no passkey that the server can verify.
     async fn new_factor_challenge(
         &self,
         cx: &Cx<'_>,
@@ -160,7 +160,7 @@ impl PasskeysFeature {
         let passkeys = self.store.list_passkeys(user).await?;
         let allowed: Vec<CredentialDescriptor> = passkeys
             .into_iter()
-            .filter(|passkey| ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+            .filter(|passkey| self.verifiable(passkey))
             .map(|passkey| CredentialDescriptor {
                 kind: PUBLIC_KEY.to_owned(),
                 id: base64url::encode(&passkey.credential_id),
@@ -268,6 +268,10 @@ impl PasskeysFeature {
             return Err(wrong());
         }
         self.record_checked_use(cx, &checked, claimed_at).await?;
+        // PKY-14: the server ignores the user verification of a classical passkey.
+        if !ML_DSA_ALGORITHMS.contains(&checked.passkey.algorithm) {
+            return Ok(FactorProof::new(Strength::Classical, false));
+        }
         Ok(FactorProof::new(
             Strength::PostQuantum,
             checked.flags.user_verified(),
@@ -308,7 +312,8 @@ impl FactorVerifier for PasskeyVerifier {
         Box::pin(self.0.verify_factor(cx, user, challenge, answer.body))
     }
 
-    /// A user with an ML-DSA passkey can answer (PKY-10, PKY-12).
+    /// A user with an ML-DSA passkey, or with a classical passkey that the server can verify,
+    /// can answer (PKY-10, PKY-12, PKY-14).
     fn available<'a>(
         &'a self,
         _cx: &'a Cx<'a>,
@@ -316,9 +321,7 @@ impl FactorVerifier for PasskeyVerifier {
     ) -> BoxFuture<'a, Result<bool, AuthError>> {
         Box::pin(async move {
             let passkeys = self.0.store.list_passkeys(user).await?;
-            let usable = passkeys
-                .iter()
-                .any(|passkey| ML_DSA_ALGORITHMS.contains(&passkey.algorithm));
+            let usable = passkeys.iter().any(|passkey| self.0.verifiable(passkey));
             Ok(usable)
         })
     }

@@ -198,10 +198,30 @@ impl PasskeysFeature {
         let known = self.store.find_passkey(&raw_id).await?;
         let subject = known.as_ref().map(|passkey| passkey.user_id);
         let usable = match known {
-            Some(passkey) if usable(&passkey, handle.as_deref(), owner)? => Some(passkey),
+            Some(passkey)
+                if usable(
+                    &passkey,
+                    handle.as_deref(),
+                    owner,
+                    self.verifiable(&passkey),
+                )? =>
+            {
+                Some(passkey)
+            }
             _ => None,
         };
-        let verified = signed(usable.as_ref(), &auth_data, checked.digest(), &signature);
+        // PKY-14: the foreign verifier verifies a classical passkey.
+        let classical = usable
+            .as_ref()
+            .filter(|passkey| !ML_DSA_ALGORITHMS.contains(&passkey.algorithm));
+        let verified = match classical {
+            Some(passkey) => {
+                let message = [auth_data.as_slice(), checked.digest()].concat();
+                self.signed_classical(passkey, &message, &signature)
+                    .unwrap_or_else(|| signed(None, &auth_data, checked.digest(), &signature))
+            }
+            None => signed(usable.as_ref(), &auth_data, checked.digest(), &signature),
+        };
         let Some(passkey) = usable.filter(|_| verified) else {
             return Err(Refusal::Failed(subject));
         };
@@ -346,10 +366,14 @@ fn signed(
 /// For a second factor or a step-up of `owner`, the passkey must belong to `owner`. The server
 /// knows the user, thus a missing user handle is permitted. A different user handle is an error
 /// (PKY-12).
+///
+/// A classical passkey that the server can verify (`verifiable`) can answer only for an owner
+/// (PKY-14).
 fn usable(
     passkey: &StoredPasskey,
     handle: Option<&[u8]>,
     owner: Option<UserId>,
+    verifiable: bool,
 ) -> Result<bool, AuthError> {
     let expected = user_handle(&passkey.user_id.to_string())?;
     let same = match handle {
@@ -357,7 +381,9 @@ fn usable(
         None => owner.is_some(),
     };
     let of_owner = owner.is_none_or(|owner| owner == passkey.user_id);
-    Ok(same && of_owner && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+    let ml_dsa = ML_DSA_ALGORITHMS.contains(&passkey.algorithm);
+    let classical = owner.is_some() && verifiable;
+    Ok(same && of_owner && (ml_dsa || classical))
 }
 
 /// An assertion after the checks of [`PasskeysFeature::check_assertion`].

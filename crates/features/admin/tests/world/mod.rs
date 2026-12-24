@@ -450,17 +450,20 @@ impl World {
         let later = self.at(365 * 86_400);
         let (second, assurance) = match proof {
             Proof::One | Proof::Classical | Proof::PasskeyNotVerified => (None, 1),
-            Proof::Passkey => (None, 2),
+            Proof::Passkey | Proof::ClassicalPasskey => (None, 2),
             Proof::Totp | Proof::ClassicalTotp => (Some(AuthMethod::Totp), 2),
             Proof::Recovery => (Some(AuthMethod::RecoveryCode), 2),
             Proof::Email | Proof::PasskeyEmail => (Some(AuthMethod::EmailCode), 2),
         };
-        let classical = matches!(proof, Proof::Classical | Proof::ClassicalTotp);
+        let classical = matches!(
+            proof,
+            Proof::Classical | Proof::ClassicalTotp | Proof::ClassicalPasskey
+        );
         let passkey = matches!(
             proof,
             Proof::Passkey | Proof::PasskeyNotVerified | Proof::PasskeyEmail
         );
-        let (first, strength) = if classical {
+        let (first, strength) = if classical && proof != Proof::ClassicalPasskey {
             (AuthMethod::Provider, Strength::Classical)
         } else if passkey {
             (AuthMethod::Passkey, Strength::PostQuantum)
@@ -469,6 +472,9 @@ impl World {
         };
         let mut methods = vec![(first, strength)];
         methods.extend(second.map(|method| (method, Strength::Symmetric)));
+        if proof == Proof::ClassicalPasskey {
+            methods.push((AuthMethod::Passkey, Strength::Classical));
+        }
         let record = |(method, strength)| MethodRecord {
             method,
             strength,
@@ -628,6 +634,8 @@ pub enum Proof {
     PasskeyNotVerified,
     /// A passkey and an email code at assurance 2 (TFA-6, PKY-12).
     PasskeyEmail,
+    /// A password and a step-up with a classical passkey: assurance 2 (PKY-14).
+    ClassicalPasskey,
 }
 
 /// A browser with its cookies.

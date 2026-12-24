@@ -500,6 +500,16 @@ impl MemoryStore {
             .map_or_else(Vec::new, |row| row.methods.clone())
     }
 
+    /// Changes the stored algorithm of the passkey with the credential identifier `credential`,
+    /// as a defect of the database can do (PKY-14).
+    pub fn set_passkey_algorithm(&self, credential: &[u8], algorithm: i32) {
+        let mut state = self.lock();
+        let rows = state.passkeys.values_mut();
+        for row in rows.filter(|row| row.credential_id == credential) {
+            row.algorithm = algorithm;
+        }
+    }
+
     /// Gives a copy of each device of `user`, also the expired devices.
     #[must_use]
     pub fn devices(&self, user: UserId) -> Vec<KnownDevice> {

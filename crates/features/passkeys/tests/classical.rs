@@ -1,0 +1,363 @@
+//! The classical passkey as a second factor (PKY-14): the registration, the second factor, the
+//! step-up and the strength in the session. The fake of the testkit verifies the signatures.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod world;
+
+use std::sync::Arc;
+
+use http::Method;
+use pqauth_core::Caller;
+use pqauth_core::contracts::Authenticated;
+use pqauth_core::session::{AuthMethod, SessionStore as _, Strength};
+use pqauth_core::sign_in::{SignInOutcome, complete_sign_in};
+use pqauth_testkit::{FAKE_BAD_KEY_BYTE, FakeForeignVerifier, now_or_never};
+use pqauth_types::{ChallengeId, SessionId, UserId};
+use serde_json::{Value, json};
+use world::authenticator::{UP, UP_UV_BE};
+use world::{Answer, Authenticator, Client, World, user_handle};
+
+const INVALID_CREDENTIALS: (u16, &str) = (401, "invalid_credentials");
+
+/// A world with the fake two-factor feature and the fake foreign verifier.
+fn classical_world() -> (World, FakeForeignVerifier) {
+    let fake = FakeForeignVerifier::new();
+    let verifier = fake.clone();
+    let world = World::with_passkey_factor_and(move |config| {
+        config.classical_verifier = Some(Arc::new(verifier));
+    });
+    (world, fake)
+}
+
+/// Gives the COSE identifiers of the algorithms of the creation options.
+fn offered(options: &Answer) -> Vec<i64> {
+    let params = options.body["pubKeyCredParams"].as_array().unwrap();
+    params.iter().map(|p| p["alg"].as_i64().unwrap()).collect()
+}
+
+/// A pending sign-in after an email link: its challenge and its binding secret.
+struct Pending {
+    id: ChallengeId,
+    binding: String,
+}
+
+/// Signs `user` in with an email link through the kernel. The gate asks for a passkey.
+fn pending(world: &World, user: UserId) -> Pending {
+    let cx = pqauth_core::Cx::new(&world.auth, Caller::default());
+    let attempt = Authenticated::new(user).method(AuthMethod::EmailLink, Strength::Symmetric);
+    match now_or_never(complete_sign_in(&cx, attempt))
+        .unwrap()
+        .unwrap()
+    {
+        SignInOutcome::ChallengeRequired {
+            challenge, binding, ..
+        } => Pending {
+            id: challenge,
+            binding: binding.expose_secret().to_owned(),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+impl Pending {
+    fn cookie(&self) -> String {
+        format!("__Host-pqauth.challenge={}", self.binding)
+    }
+
+    fn options(&self, world: &World) -> Answer {
+        let path = format!("/v1/challenges/{}/passkey-options", self.id);
+        world
+            .anonymous(&path, &json!({}), Some(&self.cookie()))
+            .answer
+    }
+
+    fn verify(&self, world: &World, credential: &Value) -> Answer {
+        let path = format!("/v1/challenges/{}/verify", self.id);
+        let body = json!({"method": "passkey", "credential": credential});
+        world.anonymous(&path, &body, Some(&self.cookie())).answer
+    }
+}
+
+fn step_up_options(world: &World, client: &Client) -> Answer {
+    let path = "/v1/reauthenticate/passkey/options";
+    client.send(world, Method::POST, path, &json!({}))
+}
+
+fn step_up(world: &World, client: &Client, credential: &Value) -> Answer {
+    let body = json!({"method": "passkey", "credential": credential});
+    client.send(world, Method::POST, "/v1/reauthenticate", &body)
+}
+
+/// Gives the session of the answer `answer`, as the store has it.
+fn session_of(world: &World, answer: &Answer) -> pqauth_core::session::Session {
+    let id: SessionId = answer.body["session"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let found = now_or_never(world.ports.store.find_session_by_id(id, world.now()));
+    found.unwrap().unwrap().expect("the session").0
+}
+
+/// Gives the credential identifiers of the options `options`.
+fn allowed(options: &Answer) -> Vec<String> {
+    let list = options.body["allowCredentials"].as_array().unwrap();
+    list.iter()
+        .map(|c| c["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn credential_id(authenticator: &Authenticator) -> String {
+    pqauth_codec::base64url::encode(&authenticator.credential_id)
+}
+
+// The registration.
+
+#[test]
+fn pky_14_the_registration_options_offer_ed25519_and_es256_after_ml_dsa() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    assert_eq!(offered(&ada.options(&world)), [-49, -50, -48, -8, -7]);
+    // Without the verifier, the options stay as PKY-9 gives them.
+    let world = World::with_passkey_factor();
+    let ada = world.client(1);
+    assert_eq!(offered(&ada.options(&world)), [-49, -50, -48]);
+}
+
+#[test]
+fn pky_14_a_classical_passkey_registers_with_the_strength_classical() {
+    for (authenticator, alg) in [
+        (Authenticator::es256(1), -7),
+        (Authenticator::ed25519(2), -8),
+    ] {
+        let (world, _) = classical_world();
+        let ada = world.client(1);
+        let output = ada.register(&world, &authenticator);
+        assert_eq!(output["algorithm"], alg);
+        assert_eq!(output["strength"], "classical");
+        let list = ada.list(&world);
+        assert_eq!(list.body["passkeys"][0]["strength"], "classical");
+        assert_eq!(world.stored(ada.user)[0].algorithm, alg);
+    }
+}
+
+#[test]
+fn pky_14_without_the_verifier_a_classical_passkey_is_refused() {
+    let world = World::with_passkey_factor();
+    let ada = world.client(1);
+    let options = ada.options(&world);
+    let answer = ada.verify(&world, &Authenticator::es256(1).create(&options.body), None);
+    assert_eq!(answer.code(), (422, "validation_failed"));
+    assert_eq!(world.stored(ada.user), []);
+}
+
+#[test]
+fn pky_14_a_key_that_the_verifier_refuses_is_refused() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    for mut authenticator in [Authenticator::es256(1), Authenticator::ed25519(1)] {
+        let mut key = authenticator.cose_key();
+        // The first byte of the x coordinate.
+        key[10] = FAKE_BAD_KEY_BYTE;
+        authenticator.other_key = Some(key);
+        let options = ada.options(&world);
+        let answer = ada.verify(&world, &authenticator.create(&options.body), None);
+        assert_eq!(
+            answer.code(),
+            (422, "validation_failed"),
+            "{:?}",
+            answer.body
+        );
+    }
+    assert_eq!(world.stored(ada.user), []);
+}
+
+// The second factor.
+
+#[test]
+fn pky_14_the_factor_options_contain_the_classical_and_the_ml_dsa_passkeys() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    let ml_dsa = Authenticator::new(1);
+    let es256 = Authenticator::es256(2);
+    let ed25519 = Authenticator::ed25519(3);
+    for authenticator in [&ml_dsa, &es256, &ed25519] {
+        ada.register(&world, authenticator);
+    }
+    let options = pending(&world, ada.user).options(&world);
+    assert_eq!(options.status, 200, "{:?}", options.body);
+    let mut ids = allowed(&options);
+    ids.sort();
+    let mut expected: Vec<String> = [&ml_dsa, &es256, &ed25519]
+        .into_iter()
+        .map(credential_id)
+        .collect();
+    expected.sort();
+    assert_eq!(ids, expected);
+    let options = step_up_options(&world, &ada);
+    assert_eq!(allowed(&options).len(), 3);
+}
+
+#[test]
+fn pky_14_a_classical_second_factor_completes_the_sign_in_with_the_strength_classical() {
+    for authenticator in [Authenticator::es256(1), Authenticator::ed25519(1)] {
+        let (world, fake) = classical_world();
+        let ada = world.client(1);
+        ada.register(&world, &authenticator);
+        let flow = pending(&world, ada.user);
+        let options = flow.options(&world);
+        let credential = authenticator.get(&options.body, Some(&user_handle(ada.user)));
+        let answer = flow.verify(&world, &credential);
+        assert_eq!(answer.status, 200, "{:?}", answer.body);
+        assert_eq!(answer.body["status"], "complete");
+        assert_eq!(fake.verifications(), 1);
+        let session = session_of(&world, &answer);
+        assert!(session.classical);
+        let methods = world.ports.store.session_methods(session.id);
+        let passkey = methods.iter().find(|m| m.method == AuthMethod::Passkey);
+        assert_eq!(passkey.unwrap().strength, Strength::Classical);
+    }
+}
+
+#[test]
+fn pky_14_a_wrong_classical_signature_is_refused() {
+    let authenticator = Authenticator::es256(1);
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    ada.register(&world, &authenticator);
+    let flow = pending(&world, ada.user);
+    let options = flow.options(&world);
+    let mut credential = authenticator.get(&options.body, None);
+    credential["response"]["signature"] = json!("AAAA");
+    assert_eq!(flow.verify(&world, &credential).code(), INVALID_CREDENTIALS);
+}
+
+#[test]
+fn pky_14_a_user_with_ml_dsa_and_classical_passkeys_can_use_each_one() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    let ml_dsa = Authenticator::new(1);
+    let es256 = Authenticator::es256(2);
+    ada.register(&world, &ml_dsa);
+    ada.register(&world, &es256);
+    for (authenticator, classical) in [(&ml_dsa, false), (&es256, true)] {
+        let flow = pending(&world, ada.user);
+        let options = flow.options(&world);
+        let credential = authenticator.get(&options.body, None);
+        let answer = flow.verify(&world, &credential);
+        assert_eq!(answer.status, 200, "{:?}", answer.body);
+        assert_eq!(session_of(&world, &answer).classical, classical);
+    }
+}
+
+// The step-up.
+
+#[test]
+fn pky_14_a_classical_step_up_ignores_the_user_verification() {
+    for flags in [UP, UP_UV_BE] {
+        // The session of `client` has the method password: the step-up has assurance 2.
+        let mut authenticator = Authenticator::ed25519(1);
+        let (world, _) = classical_world();
+        let ada = world.client(1);
+        ada.register(&world, &authenticator);
+        authenticator.flags = flags;
+        let options = step_up_options(&world, &ada);
+        let credential = authenticator.get(&options.body, None);
+        let answer = step_up(&world, &ada, &credential);
+        assert_eq!(answer.status, 200, "{:?}", answer.body);
+        assert_eq!(answer.body["session"]["assurance"], 2, "{flags}");
+        let session = session_of(&world, &answer);
+        assert_eq!(session.fresh_assurance, 2, "{flags}");
+        assert!(session.classical);
+    }
+}
+
+#[test]
+fn pky_14_a_classical_step_up_of_a_passkey_session_has_assurance_1() {
+    for flags in [UP, UP_UV_BE] {
+        let ml_dsa = Authenticator::new(1);
+        let mut es256 = Authenticator::es256(2);
+        let (world, _) = classical_world();
+        let ada = world.client(1);
+        ada.register(&world, &ml_dsa);
+        ada.register(&world, &es256);
+        // A session from a passkey sign-in with user verification: only the method passkey.
+        let signed_in = world.passkey_sign_in(&ml_dsa, ada.user);
+        assert_eq!(signed_in.answer.body["session"]["assurance"], 2);
+        let secret = signed_in.cookie("__Host-pqauth.session").unwrap();
+        let session: SessionId = signed_in.answer.body["session"]["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let client = Client {
+            user: ada.user,
+            session,
+            secret,
+        };
+        es256.flags = flags;
+        let options = step_up_options(&world, &client);
+        let credential = es256.get(&options.body, None);
+        let answer = step_up(&world, &client, &credential);
+        assert_eq!(answer.status, 200, "{:?}", answer.body);
+        // The session keeps its assurance 2. The step-up has assurance 1 (SES-5).
+        let session = session_of(&world, &answer);
+        assert_eq!(session.fresh_assurance, 1, "{flags}");
+        assert!(session.classical);
+    }
+}
+
+// The algorithm and the counter.
+
+#[test]
+fn pky_14_a_stored_algorithm_that_is_not_the_algorithm_of_the_key_is_refused() {
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    let ed25519 = Authenticator::ed25519(1);
+    let es256 = Authenticator::es256(2);
+    let ml_dsa = Authenticator::new(3);
+    ada.register(&world, &ed25519);
+    ada.register(&world, &es256);
+    ada.register(&world, &ml_dsa);
+    // The store says ES256 for the Ed25519 key, Ed25519 for the ES256 key, and ES256 for the
+    // ML-DSA key.
+    for (authenticator, wrong) in [(&ed25519, -7), (&es256, -8), (&ml_dsa, -7)] {
+        world
+            .ports
+            .store
+            .set_passkey_algorithm(&authenticator.credential_id, wrong);
+    }
+    for authenticator in [&ed25519, &es256, &ml_dsa] {
+        let flow = pending(&world, ada.user);
+        let options = flow.options(&world);
+        let credential = authenticator.get(&options.body, None);
+        assert_eq!(flow.verify(&world, &credential).code(), INVALID_CREDENTIALS);
+    }
+}
+
+#[test]
+fn pky_14_the_counter_of_a_classical_passkey_follows_pky_4() {
+    let mut authenticator = Authenticator::es256(1);
+    authenticator.count = 5;
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    ada.register(&world, &authenticator);
+    authenticator.count = 6;
+    let flow = pending(&world, ada.user);
+    let options = flow.options(&world);
+    let answer = flow.verify(&world, &authenticator.get(&options.body, None));
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(world.stored(ada.user)[0].sign_count, 6);
+    // A counter that goes backward can show a clone.
+    authenticator.count = 3;
+    let flow = pending(&world, ada.user);
+    let options = flow.options(&world);
+    let answer = flow.verify(&world, &authenticator.get(&options.body, None));
+    assert_eq!(answer.code(), INVALID_CREDENTIALS);
+    assert_eq!(world.stored(ada.user)[0].sign_count, 6);
+}

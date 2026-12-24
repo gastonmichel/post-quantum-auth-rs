@@ -4,6 +4,7 @@
 //! algorithm with label 3, and the public key `pub` with label -1.
 
 use pqauth_codec::cbor::{self, Value};
+use pqauth_core::ports::{ForeignAlg, ForeignKey};
 
 use crate::PasskeyError;
 
@@ -135,6 +136,17 @@ impl ClassicalKey<'_> {
         match self {
             Self::Es256 { .. } => -7,
             Self::Ed25519 { .. } => -8,
+        }
+    }
+}
+
+impl<'a> ClassicalKey<'a> {
+    /// Gives the algorithm and the key in the form of the port `ForeignVerifier` (CRY-10).
+    #[must_use]
+    pub fn foreign(&self) -> (ForeignAlg, ForeignKey<'a>) {
+        match *self {
+            Self::Es256 { x, y } => (ForeignAlg::Es256, ForeignKey::P256 { x, y }),
+            Self::Ed25519 { x } => (ForeignAlg::EdDsa, ForeignKey::Ed25519(x)),
         }
     }
 }
