@@ -21,6 +21,7 @@ pub mod policy;
 pub mod reset;
 pub mod sign_in;
 pub mod sign_up;
+mod sign_up_link;
 mod step_up;
 pub mod store;
 mod support;

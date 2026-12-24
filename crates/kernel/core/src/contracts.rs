@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use pqauth_crypto::token::SecretToken;
 use pqauth_types::{
     ChallengeId, Email, IdentityId, OrganizationId, PrincipalKind, Secret, SessionId, Timestamp,
     UserId,
@@ -753,6 +754,48 @@ pub trait Invitations: MaybeSend + MaybeSync {
     ) -> BoxFuture<'a, Result<OrganizationId, AuthError>>;
 }
 
+/// The pending sign-up of a link, which a different feature can complete (PKY-13, CRD-4).
+#[derive(Debug, Clone)]
+pub struct SignUpLink {
+    /// The challenge of the link. Only a claim of this challenge uses the link.
+    pub challenge: ChallengeId,
+    /// The expiry of the link.
+    pub expires_at: Timestamp,
+    /// The address of the sign-up. The link proves that the person controls it.
+    pub email: Email,
+    /// The display name of the sign-up, if the person gave one.
+    pub name: Option<String>,
+    /// The source of the account after the examination of the invitation (ORG-3, ARC-13).
+    pub source: SignUpSource,
+    /// The digest of the token of the invitation, if the invitation operates (ORG-3). Accept it
+    /// for the new user before the sign-in.
+    pub invitation: Option<TokenDigest>,
+    /// `true` if the request can sign the new user in: the automatic sign-in is on, and the
+    /// request comes from the browser that signed up (CRD-4, SES-11).
+    pub signs_in: bool,
+}
+
+/// The pending sign-ups of the links of the credentials feature (PKY-13, ARC-5). The credentials
+/// feature implements it. Thus the passkeys feature does not depend on the credentials feature.
+///
+/// Call [`sign_up_link`], not this trait.
+pub trait SignUpLinks: MaybeSend + MaybeSync {
+    /// Gives the pending sign-up of the link with the token `token`. The function does not use
+    /// the link.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of CRD-4: `invalid_token` for an unknown token and for the link of an
+    /// existing user, `challenge_consumed` and `challenge_expired`. Returns
+    /// `sign_up_not_permitted` if the mode does not permit the account (ORG-3, ARC-13), or an
+    /// internal error.
+    fn find<'a>(
+        &'a self,
+        cx: &'a Cx<'a>,
+        token: &'a SecretToken,
+    ) -> BoxFuture<'a, Result<SignUpLink, AuthError>>;
+}
+
 /// The result of [`Administrators::add`] (ADM-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedAdministrator {
@@ -960,6 +1003,7 @@ pub struct Contracts {
     administrator_access: Option<Arc<dyn AdministratorAccess>>,
     password_links: Option<Arc<dyn PasswordLinks>>,
     deleted_organizations: Option<Arc<dyn DeletedOrganizations>>,
+    sign_up_links: Option<Arc<dyn SignUpLinks>>,
 }
 
 impl Contracts {
@@ -1225,6 +1269,11 @@ impl Contracts {
         self.deleted_organizations.as_deref()
     }
 
+    /// Registers the pending sign-ups of the links (PKY-13). Only the credentials feature has them.
+    pub fn find_sign_up_links_with(&mut self, links: Arc<dyn SignUpLinks>) {
+        self.sign_up_links = Some(links);
+    }
+
     /// Registers the value "the account of the user is disabled" of a feature (ADM-2).
     pub fn account_status(&mut self, status: Arc<dyn AccountStatus>) {
         self.account_statuses.push(status);
@@ -1433,6 +1482,20 @@ pub async fn accept_invitation(
     match cx.auth().contracts().invitations() {
         Some(invitations) => invitations.accept(cx, user, token).await.map(Some),
         None => Ok(None),
+    }
+}
+
+/// Gives the pending sign-up of the link with the token `token` (PKY-13, CRD-4). The function
+/// does not use the link.
+///
+/// # Errors
+///
+/// Returns the errors of [`SignUpLinks::find`], and `unavailable` with no feature that has the
+/// links.
+pub async fn sign_up_link(cx: &Cx<'_>, token: &SecretToken) -> Result<SignUpLink, AuthError> {
+    match &cx.auth().contracts().sign_up_links {
+        Some(links) => links.find(cx, token).await,
+        None => Err(AuthError::new(ErrorCode::Unavailable)),
     }
 }
 
