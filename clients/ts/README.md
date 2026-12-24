@@ -160,6 +160,7 @@ const proof = await stepUpWithPasskey(client);
 - If the options of the server are not correct base64url, the result is `invalid_response`.
 - The client uses `PublicKeyCredential.parseCreationOptionsFromJSON`, `parseRequestOptionsFromJSON` and `toJSON()`. For an old browser, it converts the options and the credential itself.
 - Each function has the option `browser`. A test can give a fake browser with it.
+- The options of the server are valid for five minutes (PKY-4). A request with `mediation: "conditional"` can wait longer on an open page. Then the verify route gives `invalid_token`. Start the autofill again with new options.
 - Only some authenticators support ML-DSA at this time. A browser with no such authenticator cannot register a passkey. The registration then fails, and the reason is usually `not_supported`.
 
 ## Session store
