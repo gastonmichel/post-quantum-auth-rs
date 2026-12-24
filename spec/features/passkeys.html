@@ -328,7 +328,8 @@
   <ul>
     <li>The server first does all the checks of the response, of the invitation and of the sign-up mode, and calls the hook. An error of these steps keeps the link valid.</li>
     <li>Then one batch claims the link and the challenge, and writes the principal, the user and the passkey (<a href="../07-storage.html#STO-3">STO-3</a>). If one of these writes is not possible, the batch writes nothing.</li>
-    <li>The batch examines the two expiry times at the time of the write. Thus a password and a passkey cannot use one link together.</li>
+    <li>The server reads the clock again immediately before the batch, and the batch examines the two expiry times with this value.</li>
+    <li>Each link has one claim. Thus a password and a passkey cannot use one link together.</li>
     <li>The email address of the user is verified, and the user has no password. The user can add a password later with a password reset.</li>
     <li>The invitation is accepted before the sign-in, as in a sign-up with a password (<a href="organizations.html#ORG-3">ORG-3</a>).</li>
   </ul>
