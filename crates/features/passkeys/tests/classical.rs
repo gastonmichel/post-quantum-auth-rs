@@ -509,7 +509,7 @@ fn pky_14_a_correct_classical_passkey_on_the_sign_in_gives_second_factor_only() 
 }
 
 #[test]
-fn pky_14_a_wrong_classical_passkey_on_the_sign_in_gives_invalid_credentials_and_uses_the_challenge()
+fn pky_14_a_wrong_classical_passkey_on_the_sign_in_gives_invalid_credentials_and_keeps_the_challenge()
  {
     let authenticator = Authenticator::es256(1);
     let (world, _) = classical_world();
@@ -522,7 +522,8 @@ fn pky_14_a_wrong_classical_passkey_on_the_sign_in_gives_invalid_credentials_and
     credential["response"]["signature"] = json!("AAAA");
     let reply = world.sign_in_verify(&credential, cookie.as_deref());
     assert_eq!(reply.answer.code(), INVALID_CREDENTIALS);
-    assert_eq!(open_sign_ins(&world), 0);
+    // A wrong signature does not use the challenge, as for an unknown credential.
+    assert_eq!(open_sign_ins(&world), 1);
     // A user handle of a different user.
     let options = world.sign_in_options();
     let cookie = options.cookie("__Host-pqauth.passkey");
@@ -587,4 +588,95 @@ fn pky_14_without_the_verifier_a_classical_passkey_stays_but_cannot_answer() {
     // A user with no passkey has no passkey factor.
     let other = world.client(2);
     assert_eq!(verifier_values(&world, other.user), (false, false));
+}
+
+/// Sends `credential` two times with the same challenge. Gives the two answers, `true` after
+/// each answer if the challenge stays open, and the kinds and outcomes of the new events.
+fn two_answers(world: &World, credential: impl Fn(&Value) -> Value) -> Vec<String> {
+    // Each call starts after the window of the credential class (ARC-7).
+    world.advance(61);
+    let options = world.sign_in_options();
+    let cookie = options.cookie("__Host-pqauth.passkey");
+    let credential = credential(&options.answer.body);
+    let before = world.events.events().len();
+    let open = open_sign_ins(world);
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let reply = world.sign_in_verify(&credential, cookie.as_deref());
+        let stays = open_sign_ins(world) == open;
+        seen.push(format!("{:?} {stays}", reply.answer.code()));
+    }
+    let events = world.events.events();
+    for event in events.iter().skip(before) {
+        seen.push(format!("{:?} {:?}", event.kind, event.outcome));
+    }
+    seen
+}
+
+#[test]
+fn pky_14_a_wrong_classical_passkey_on_the_sign_in_does_not_show_that_the_credential_exists() {
+    let es256 = Authenticator::es256(1);
+    let ml_dsa = Authenticator::new(2);
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    ada.register(&world, &es256);
+    ada.register(&world, &ml_dsa);
+    let handle = user_handle(ada.user);
+    let other = user_handle(pqauth_testkit::fixtures::user_id(2));
+    let unknown = two_answers(&world, |options| {
+        Authenticator::new(9).get(options, Some(&handle))
+    });
+    assert_eq!(unknown[0], format!("{INVALID_CREDENTIALS:?} true"));
+    let wrong_signature = |authenticator: &Authenticator| {
+        two_answers(&world, |options| {
+            let mut credential = authenticator.get(options, Some(&handle));
+            credential["response"]["signature"] = json!("AAAA");
+            credential
+        })
+    };
+    assert_eq!(wrong_signature(&ml_dsa), unknown);
+    assert_eq!(wrong_signature(&es256), unknown);
+    // A user handle of a different user.
+    let wrong_handle = two_answers(&world, |options| es256.get(options, Some(&other)));
+    assert_eq!(wrong_handle, unknown);
+}
+
+#[test]
+fn pky_14_a_correct_classical_signature_with_a_backward_counter_uses_the_challenge() {
+    for permit in [false, true] {
+        let mut authenticator = Authenticator::es256(1);
+        authenticator.count = 5;
+        let (world, _) = classical_world_with(permit);
+        let ada = world.client(1);
+        ada.register(&world, &authenticator);
+        authenticator.count = 3;
+        let reply = world.passkey_sign_in(&authenticator, ada.user);
+        let expected = if permit {
+            SECOND_FACTOR_ONLY
+        } else {
+            INVALID_CREDENTIALS
+        };
+        assert_eq!(reply.answer.code(), expected, "{permit}");
+        assert_eq!(open_sign_ins(&world), 0, "{permit}");
+        let events = world.passkey_events();
+        let clone = |event: &pqauth_core::events::AuditEvent| {
+            matches!(
+                event.kind,
+                pqauth_core::events::EventKind::PasskeyCloneSuspected(_)
+            )
+        };
+        assert!(events.iter().any(clone), "{permit}");
+        assert_eq!(world.ports.store.session_count(ada.user), 1, "{permit}");
+    }
+}
+
+/// A world with the fake verifier and the setting `permit_backward_counter` (PKY-10).
+fn classical_world_with(permit: bool) -> (World, FakeForeignVerifier) {
+    let fake = FakeForeignVerifier::new();
+    let verifier = fake.clone();
+    let world = World::with_passkey_factor_and(move |config| {
+        config.classical_verifier = Some(Arc::new(verifier));
+        config.permit_backward_counter = permit;
+    });
+    (world, fake)
 }

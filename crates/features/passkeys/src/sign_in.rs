@@ -107,7 +107,7 @@ impl PasskeysFeature {
             Err(Refusal::Error(error)) => return Err(error),
             Err(Refusal::Failed(subject)) => return Err(failed(cx, subject).await),
             Err(Refusal::Classical { subject, correct }) => {
-                // PKY-14: each answer with a classical passkey uses the challenge.
+                // PKY-14: a correct signature of a classical passkey uses the challenge.
                 let claimed_at = crate::support::now(auth)?;
                 if !auth.store().claim_challenge(found.id, claimed_at).await? {
                     return Err(invalid_token());
@@ -219,12 +219,18 @@ impl PasskeysFeature {
             let of_handle = handle.is_some()
                 && usable(passkey, handle.as_deref(), Some(passkey.user_id), true)?;
             let message = [auth_data.as_slice(), checked.digest()].concat();
-            let mut correct =
+            let signed_by_passkey =
                 of_handle && self.signed_classical(passkey, &message, &signature) == Some(true);
             // QA-7: the same work as each other failure.
             let _ = signed(None, &auth_data, checked.digest(), &signature);
+            // PKY-14: a wrong passkey gives the answer of an unknown credential. Thus a second
+            // request with the same challenge does not show that the credential exists.
+            if !signed_by_passkey {
+                return Err(Refusal::Failed(subject));
+            }
             // PKY-4: a counter that goes backward can show a clone.
-            if correct && !sign_count_accepted(passkey.sign_count, flags.sign_count()) {
+            let mut correct = true;
+            if !sign_count_accepted(passkey.sign_count, flags.sign_count()) {
                 record_event(cx, EventKind::PasskeyCloneSuspected, passkey).await;
                 correct = self.config.permit_backward_counter;
             }
@@ -438,8 +444,9 @@ pub(crate) enum Refusal {
     /// A failed check of the credential. The value is the user of a known passkey. The caller
     /// gives one error for each such failure (QA-7).
     Failed(Option<UserId>),
-    /// A sign-in with a classical passkey of a user (PKY-14). `correct` is `true` if all the
-    /// checks and the signature are correct.
+    /// A sign-in with a classical passkey of a user and a correct signature (PKY-14). `correct`
+    /// is `true` if also the counter is correct, or if the setting permits a counter that goes
+    /// backward.
     Classical {
         /// The user of the passkey.
         subject: Option<UserId>,
