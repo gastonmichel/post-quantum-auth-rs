@@ -62,7 +62,7 @@ Content-Type: application/problem+json
   <tr><td>A media type that is not permitted</td><td class="num">415</td><td><code>malformed_request</code></td></tr>
   <tr><td>A known path with a different method</td><td class="num">405</td><td><code>not_found</code>, with <code>Allow</code></td></tr>
   <tr><td>Unauthenticated</td><td class="num">401</td><td><code>unauthenticated</code>, <code>invalid_credentials</code>, <code>invalid_token</code></td></tr>
-  <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code>, <code>account_disabled</code> (with <code>disabled_until</code> if the ban has an end time, <a href="features/organizations.html#ADM-2">ADM-2</a>)</td></tr>
+  <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code>, <code>account_disabled</code> (with <code>disabled_until</code> if the ban has an end time, <a href="features/organizations.html#ADM-2">ADM-2</a>), <code>second_factor_only</code> (a correct classical passkey on the sign-in, <a href="features/passkeys.html#PKY-14">PKY-14</a>)</td></tr>
   <tr><td>Not found</td><td class="num">404</td><td><code>not_found</code></td></tr>
   <tr><td>Conflict</td><td class="num">409</td><td><code>already_exists</code>, <code>last_sign_in_method</code>, <code>conflict</code> (a purge that a row of the application stops, or a purge plan that is not valid, <a href="07-storage.html#STO-19">STO-19</a>)</td></tr>
   <tr><td>Gone</td><td class="num">410</td><td><code>challenge_expired</code>, <code>challenge_consumed</code></td></tr>

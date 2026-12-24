@@ -3195,7 +3195,7 @@ export type PasskeysSignInVerifyOutput = SignInOutput & {
   session_token?: string;
 };
 
-export type PasskeysSignInVerifyCode = "account_disabled" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
+export type PasskeysSignInVerifyCode = "account_disabled" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "second_factor_only" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
 
 const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
   id: "passkeys.sign_in_verify",
@@ -3204,7 +3204,7 @@ const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
   query: [],
   body: ["credential", "remember_me"],
   answer: "json",
-  codes: ["account_disabled", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  codes: ["account_disabled", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "second_factor_only", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
   changesSession: true,
 };

@@ -442,3 +442,104 @@ fn pky_14_tfa_8_with_the_rule_and_the_choice_a_passkey_of_each_algorithm_keeps_t
     assert_eq!(ada.delete(&world, &of(-8)).code(), (409, "conflict"));
     assert_eq!(world.stored(ada.user).len(), 1);
 }
+
+// The sign-in.
+
+const SECOND_FACTOR_ONLY: (u16, &str) = (403, "second_factor_only");
+
+/// Writes the passkey of `authenticator` for `user` directly in the store, as a registration
+/// with the verifier did before the application removed it.
+fn stored_classical(world: &World, user: UserId, authenticator: &Authenticator, n: u8) {
+    use pqauth_passkeys::store::{PasskeyCreated, PasskeyStore as _, StoredPasskey};
+    let algorithm = match authenticator.classical {
+        Some(pqauth_core::ports::ForeignAlg::Es256) => -7,
+        _ => -8,
+    };
+    let row = StoredPasskey {
+        id: pqauth_types::PasskeyId::new(world.now(), [n; 10]).unwrap(),
+        user_id: user,
+        credential_id: authenticator.credential_id.clone(),
+        public_key: authenticator.cose_key(),
+        algorithm,
+        sign_count: 0,
+        user_verified_at_registration: true,
+        backup_eligible: true,
+        backed_up: false,
+        aaguid: authenticator.aaguid,
+        name: "Passkey".to_owned(),
+        transports: std::collections::BTreeSet::new(),
+        created_at: world.now(),
+        last_used_at: None,
+    };
+    let created = now_or_never(world.ports.store.create_passkey(&row, 10)).unwrap();
+    assert_eq!(created, Ok(PasskeyCreated::Created));
+}
+
+/// Gives the count of the passkey sign-in challenges that are open.
+fn open_sign_ins(world: &World) -> usize {
+    let challenges = world.ports.store.challenges().into_iter();
+    challenges
+        .filter(|c| {
+            c.purpose == pqauth_core::challenge::ChallengePurpose::PasskeySignIn
+                && c.consumed_at.is_none()
+        })
+        .count()
+}
+
+#[test]
+fn pky_14_a_correct_classical_passkey_on_the_sign_in_gives_second_factor_only() {
+    for authenticator in [Authenticator::es256(1), Authenticator::ed25519(2)] {
+        let (world, fake) = classical_world();
+        let ada = world.client(1);
+        ada.register(&world, &authenticator);
+        let reply = world.passkey_sign_in(&authenticator, ada.user);
+        assert_eq!(
+            reply.answer.code(),
+            SECOND_FACTOR_ONLY,
+            "{:?}",
+            reply.answer.body
+        );
+        // The passkey is not a sign-in method: no session.
+        assert!(reply.cookie("__Host-pqauth.session").is_none());
+        assert_eq!(world.ports.store.session_count(ada.user), 1);
+        assert_eq!(fake.verifications(), 1);
+        // The answer uses the challenge.
+        assert_eq!(open_sign_ins(&world), 0);
+    }
+}
+
+#[test]
+fn pky_14_a_wrong_classical_passkey_on_the_sign_in_gives_invalid_credentials_and_uses_the_challenge()
+ {
+    let authenticator = Authenticator::es256(1);
+    let (world, _) = classical_world();
+    let ada = world.client(1);
+    ada.register(&world, &authenticator);
+    // A wrong signature.
+    let options = world.sign_in_options();
+    let cookie = options.cookie("__Host-pqauth.passkey");
+    let mut credential = authenticator.get(&options.answer.body, Some(&user_handle(ada.user)));
+    credential["response"]["signature"] = json!("AAAA");
+    let reply = world.sign_in_verify(&credential, cookie.as_deref());
+    assert_eq!(reply.answer.code(), INVALID_CREDENTIALS);
+    assert_eq!(open_sign_ins(&world), 0);
+    // A user handle of a different user.
+    let options = world.sign_in_options();
+    let cookie = options.cookie("__Host-pqauth.passkey");
+    let other = user_handle(pqauth_testkit::fixtures::user_id(2));
+    let credential = authenticator.get(&options.answer.body, Some(&other));
+    let reply = world.sign_in_verify(&credential, cookie.as_deref());
+    assert_eq!(reply.answer.code(), INVALID_CREDENTIALS);
+}
+
+#[test]
+fn pky_14_without_the_verifier_a_classical_passkey_on_the_sign_in_gives_invalid_credentials() {
+    let authenticator = Authenticator::es256(1);
+    let world = World::with_passkey_factor();
+    let ada = world.client(1);
+    stored_classical(&world, ada.user, &authenticator, 1);
+    let reply = world.passkey_sign_in(&authenticator, ada.user);
+    assert_eq!(reply.answer.code(), INVALID_CREDENTIALS);
+    // The answer is the answer of PKY-10 for a passkey that cannot sign in.
+    assert_eq!(open_sign_ins(&world), 1);
+}

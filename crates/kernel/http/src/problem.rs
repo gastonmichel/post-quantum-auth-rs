@@ -46,6 +46,7 @@ pub(crate) fn title(code: ErrorCode) -> &'static str {
         ErrorCode::WrongBrowser => "This browser did not start the sign-in.",
         ErrorCode::HandoffRequired => "Sign in through the system browser.",
         ErrorCode::AccountDisabled => "The account is disabled.",
+        ErrorCode::SecondFactorOnly => "The passkey is only a second factor.",
         ErrorCode::NotFound => "The item does not exist.",
         ErrorCode::AlreadyExists => "The item exists already.",
         ErrorCode::AccountLinkRequired => "Sign in, and then link the provider to the account.",

@@ -93,6 +93,9 @@ codes! {
     HandoffRequired = "handoff_required", Forbidden;
     /// An administrator disabled the account (ADM-2).
     AccountDisabled = "account_disabled", Forbidden;
+    /// The passkey is correct, but it is only a second factor. The user must sign in with a
+    /// different method first (PKY-14).
+    SecondFactorOnly = "second_factor_only", Forbidden;
     /// The item does not exist.
     NotFound = "not_found", NotFound;
     /// The item exists already.
@@ -189,6 +192,7 @@ mod tests {
             (ErrorCode::WrongBrowser, ErrorCategory::Forbidden),
             (ErrorCode::HandoffRequired, ErrorCategory::Forbidden),
             (ErrorCode::AccountDisabled, ErrorCategory::Forbidden),
+            (ErrorCode::SecondFactorOnly, ErrorCategory::Forbidden),
             (ErrorCode::NotFound, ErrorCategory::NotFound),
             (ErrorCode::AlreadyExists, ErrorCategory::Conflict),
             (ErrorCode::AccountLinkRequired, ErrorCategory::Conflict),

@@ -106,6 +106,18 @@ impl PasskeysFeature {
             Ok(checked) => checked,
             Err(Refusal::Error(error)) => return Err(error),
             Err(Refusal::Failed(subject)) => return Err(failed(cx, subject).await),
+            Err(Refusal::Classical { subject, correct }) => {
+                // PKY-14: each answer with a classical passkey uses the challenge.
+                let claimed_at = crate::support::now(auth)?;
+                if !auth.store().claim_challenge(found.id, claimed_at).await? {
+                    return Err(invalid_token());
+                }
+                let error = failed(cx, subject).await;
+                if correct {
+                    return Err(AuthError::new(ErrorCode::SecondFactorOnly));
+                }
+                return Err(error);
+            }
         };
 
         // The store reads take time. Thus the claim reads the clock again (ARC-6).
@@ -197,6 +209,27 @@ impl PasskeysFeature {
         // give the same error. The server does one signature verification in each case (QA-7).
         let known = self.store.find_passkey(&raw_id).await?;
         let subject = known.as_ref().map(|passkey| passkey.user_id);
+        // PKY-14: a classical passkey never signs in. Only its holder learns that it is correct.
+        let classical_sign_in = known.as_ref().filter(|passkey| {
+            owner.is_none()
+                && !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
+                && self.verifiable(passkey)
+        });
+        if let Some(passkey) = classical_sign_in {
+            let of_handle = handle.is_some()
+                && usable(passkey, handle.as_deref(), Some(passkey.user_id), true)?;
+            let message = [auth_data.as_slice(), checked.digest()].concat();
+            let mut correct =
+                of_handle && self.signed_classical(passkey, &message, &signature) == Some(true);
+            // QA-7: the same work as each other failure.
+            let _ = signed(None, &auth_data, checked.digest(), &signature);
+            // PKY-4: a counter that goes backward can show a clone.
+            if correct && !sign_count_accepted(passkey.sign_count, flags.sign_count()) {
+                record_event(cx, EventKind::PasskeyCloneSuspected, passkey).await;
+                correct = self.config.permit_backward_counter;
+            }
+            return Err(Refusal::Classical { subject, correct });
+        }
         let usable = match known {
             Some(passkey)
                 if usable(
@@ -405,6 +438,14 @@ pub(crate) enum Refusal {
     /// A failed check of the credential. The value is the user of a known passkey. The caller
     /// gives one error for each such failure (QA-7).
     Failed(Option<UserId>),
+    /// A sign-in with a classical passkey of a user (PKY-14). `correct` is `true` if all the
+    /// checks and the signature are correct.
+    Classical {
+        /// The user of the passkey.
+        subject: Option<UserId>,
+        /// `true` if the passkey is correct.
+        correct: bool,
+    },
 }
 
 impl From<AuthError> for Refusal {

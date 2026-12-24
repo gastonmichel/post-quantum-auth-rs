@@ -244,6 +244,7 @@ static ROUTES: [Route; 11] = [
                     ErrorCode::InvalidToken,
                     ErrorCode::WrongBrowser,
                     ErrorCode::InvalidCredentials,
+                    ErrorCode::SecondFactorOnly,
                     ErrorCode::AccountDisabled,
                     ErrorCode::RateLimited,
                 ],
