@@ -118,6 +118,50 @@ if (result.code === "reauthentication_required") {
 
 The method `email_link` uses `client.passwordless.requestEmailStepUp`. The method `provider` uses `client.oauthClient.startStepUp`. The method `passkey` takes the field `credential`, with the options of `client.passkeys.stepUpOptions`.
 
+## Passkeys
+
+The client has a function for each WebAuthn ceremony (PKY-6). Each function calls the options route, the browser, and the verify route. It gives the result of the verify route without a change.
+
+```ts
+import {
+  answerChallengeWithPasskey,
+  isPasskeyAutofillSupported,
+  isPasskeySupported,
+  registerPasskey,
+  signInWithPasskey,
+  stepUpWithPasskey,
+} from "pqauth-client";
+
+// Register a passkey. The session must be fresh.
+const created = await registerPasskey(client, { name: "Laptop" });
+if (created.code === "browser_error" && created.reason === "already_registered") {
+  show("This authenticator already has a passkey for your account.");
+}
+
+// Sign in with the autofill of the browser. Stop it before a different sign-in.
+const autofill = new AbortController();
+if (await isPasskeyAutofillSupported()) {
+  const result = await signInWithPasskey(
+    client,
+    { mediation: "conditional", remember_me: true },
+    { signal: autofill.signal },
+  );
+}
+
+// Answer the second-factor challenge of a pending sign-in.
+const answer = await answerChallengeWithPasskey(client, { id: challenge.id });
+
+// Prove presence again.
+const proof = await stepUpWithPasskey(client);
+```
+
+- Call `isPasskeySupported()` before you show a passkey button.
+- An error of the browser has the code `browser_error`. The member `reason` is `canceled`, `already_registered`, `not_supported` or `unknown`. With `unknown`, the member `error` has the error of the browser.
+- If the options of the server are not correct base64url, the result is `invalid_response`.
+- The client uses `PublicKeyCredential.parseCreationOptionsFromJSON`, `parseRequestOptionsFromJSON` and `toJSON()`. For an old browser, it converts the options and the credential itself.
+- Each function has the option `browser`. A test can give a fake browser with it.
+- Only some authenticators support ML-DSA at this time. A browser with no such authenticator cannot register a passkey. The registration then fails, and the reason is usually `not_supported`.
+
 ## Session store
 
 ```ts
