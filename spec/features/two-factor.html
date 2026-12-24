@@ -236,7 +236,7 @@
 <tr><td><code>DELETE /v1/two-factor/passkey</code></td><td>fresh session</td><td><code>204</code></td></tr>
 <tr><td><code>POST /v1/two-factor/recovery-codes</code></td><td>fresh session</td><td>A new set of recovery codes</td></tr>
 <tr><td><code>DELETE /v1/two-factor/trusted-devices/{id}</code></td><td>session</td><td><code>204</code>. It clears only the skip flag of the device (<a href="#TFA-5">TFA-5</a>). To revoke the device, use <code>DELETE /v1/devices/{id}</code>.</td></tr>
-<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>challenge binding (<a href="../06-http-api.html#API-7">API-7</a>)</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code", "code", "trust_device"}</code>. The route returns a sign-in result. The route refuses the method <code>totp_enrollment</code>.</td></tr>
+<tr><td><code>POST /v1/challenges/{id}/verify</code> (kernel)</td><td>challenge binding (<a href="../06-http-api.html#API-7">API-7</a>)</td><td>The body is <code>{"method": "totp" | "recovery_code" | "email_code" | "passkey", "code", "credential", "trust_device"}</code>. The method <code>passkey</code> takes the member <code>credential</code> (<a href="passkeys.html#PKY-12">PKY-12</a>). The route returns a sign-in result. The route refuses the method <code>totp_enrollment</code>.</td></tr>
 </tbody></table></div>
 
 <h2>Data</h2>

@@ -6,7 +6,7 @@
 //! of its route itself.
 
 use crate::deployment::{Capabilities, Health, OpenApiDocument};
-use crate::describe::Schema;
+use crate::describe::{Schema, SchemaField};
 use crate::devices::{DenySignInInput, DeviceList};
 use crate::error::ErrorCode;
 use crate::operation::{Operation, OperationId};
@@ -90,6 +90,34 @@ const FRESH_ERRORS: &[ErrorCode] = &[
     ErrorCode::ReauthenticationRequired,
     ErrorCode::NotFound,
 ];
+/// Gives the description of the member `credential` of the answer of a passkey (PKY-12): the
+/// assertion of the browser in the JSON form of WebAuthn.
+///
+/// The passkeys feature describes the same type with the same name. The kernel does not depend
+/// on that feature (ARC-5). Thus the description is here again, and the document has one
+/// component for the two. A difference between the two makes the document fail (API-10).
+fn assertion_credential() -> Schema {
+    let field = |name, schema| SchemaField { name, schema };
+    let response = Schema::Object {
+        name: "AssertionResponse",
+        fields: vec![
+            field("clientDataJSON", Schema::String),
+            field("authenticatorData", Schema::String),
+            field("signature", Schema::String),
+            field("userHandle", Schema::Defaulted(Box::new(Schema::String))),
+        ],
+    };
+    Schema::Object {
+        name: "AssertionCredential",
+        fields: vec![
+            field("id", Schema::String),
+            field("rawId", Schema::String),
+            field("type", Schema::String),
+            field("response", response),
+        ],
+    }
+}
+
 const VERIFY_ERRORS: &[ErrorCode] = &[
     ErrorCode::NotFound,
     ErrorCode::WrongBrowser,
@@ -187,6 +215,8 @@ pub static KERNEL_ROUTES: [Route; 16] = [
             )
             // SES-5, API-7: the verifier of the factor reads the code from the complete body.
             .optional_input_field("code", Schema::String)
+            // PKY-12: the verifier of a passkey reads the assertion from the complete body.
+            .optional_input_field("credential", assertion_credential())
             .issues_session()
         },
     ),
@@ -204,6 +234,8 @@ pub static KERNEL_ROUTES: [Route; 16] = [
             .runs_hooks()
             // SES-5, API-7: the verifier of the factor reads the code from the complete body.
             .optional_input_field("code", Schema::String)
+            // PKY-12: the verifier of a passkey reads the assertion from the complete body.
+            .optional_input_field("credential", assertion_credential())
             .issues_session()
         },
     ),

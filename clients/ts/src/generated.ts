@@ -803,6 +803,7 @@ export type StartStepUpInput = {
 
 export type StepUpInput = {
   code?: string | null;
+  credential?: AssertionCredential | null;
   method: string;
   password?: string | null;
 };
@@ -876,6 +877,7 @@ export type UserView = {
 
 export type VerifyChallengeInput = {
   code?: string | null;
+  credential?: AssertionCredential | null;
   method: string;
   token?: string | null;
   trust_device?: boolean;
@@ -1950,6 +1952,7 @@ const kernelListSessions: Operation<KernelListSessionsCode> = {
 
 export type KernelReauthenticateInput = {
   code?: string;
+  credential?: AssertionCredential;
   method: string;
   password?: string;
 };
@@ -1965,7 +1968,7 @@ const kernelReauthenticate: Operation<KernelReauthenticateCode> = {
   method: "POST",
   path: "/v1/reauthenticate",
   query: [],
-  body: ["code", "method", "password"],
+  body: ["code", "credential", "method", "password"],
   answer: "json",
   codes: ["account_disabled", "internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
   issuesSession: true,
@@ -2051,6 +2054,7 @@ const kernelSignOut: Operation<KernelSignOutCode> = {
 export type KernelVerifyChallengeInput = {
   id: string;
   code?: string;
+  credential?: AssertionCredential;
   method: string;
   token?: string;
   trust_device?: boolean;
@@ -2067,7 +2071,7 @@ const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
   method: "POST",
   path: "/v1/challenges/{id}/verify",
   query: [],
-  body: ["code", "method", "token", "trust_device"],
+  body: ["code", "credential", "method", "token", "trust_device"],
   answer: "json",
   codes: ["account_disabled", "challenge_consumed", "challenge_expired", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,

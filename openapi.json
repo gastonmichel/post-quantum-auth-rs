@@ -3666,6 +3666,16 @@
               }
             ]
           },
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssertionCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "method": {
             "type": "string"
           },
@@ -3985,6 +3995,16 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssertionCredential"
               },
               {
                 "type": "null"
