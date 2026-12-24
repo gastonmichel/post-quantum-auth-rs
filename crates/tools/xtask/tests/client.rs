@@ -899,3 +899,26 @@ fn api_11_each_operation_is_in_the_list_that_changes_the_session_or_in_the_list_
     let old: Vec<_> = old.collect();
     assert!(old.is_empty(), "KEEPS_SESSION is not correct for {old:?}");
 }
+
+#[test]
+fn pky_6_the_code_of_a_browser_error_cannot_be_a_code_of_the_server() {
+    let mut operation = plain("test.item");
+    operation["responses"]["400"] = problem(&json!(["browser_error"]));
+    let error = render(&document(&[("/v1/item", "get", operation)]), &[]).unwrap_err();
+    assert!(error.contains("browser_error"), "{error}");
+}
+
+#[test]
+fn pky_6_a_schema_cannot_have_the_name_of_a_type_of_the_passkey_helpers() {
+    for name in [
+        "BrowserFailure",
+        "PasskeyBrowser",
+        "PasskeyCallOptions",
+        "PasskeyResult",
+    ] {
+        let mut doc = document(&[]);
+        doc["components"]["schemas"][name] = json!({ "type": "string" });
+        let error = render(&doc, &[]).expect_err(name);
+        assert!(error.contains(name), "{error}");
+    }
+}

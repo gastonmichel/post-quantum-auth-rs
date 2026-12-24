@@ -39,10 +39,11 @@ pub const CHANGES_SESSION: [&str; 18] = [
     "organizations.remove_member",
 ];
 
-/// The codes that the transport of the client gives. The server cannot have a code with one of
-/// these names.
-const CLIENT_CODES: [&str; 6] = [
+/// The codes that the transport and the passkey helpers of the client give (PKY-6). The server
+/// cannot have a code with one of these names.
+const CLIENT_CODES: [&str; 7] = [
     "aborted",
+    "browser_error",
     "invalid_response",
     "network_error",
     "ok",
@@ -52,9 +53,10 @@ const CLIENT_CODES: [&str; 6] = [
 
 /// The names that a generated type or constant cannot have: the global types that the file uses,
 /// the names that it imports or uses itself, and the other names that the package exports.
-const RESERVED_NAMES: [&str; 20] = [
+const RESERVED_NAMES: [&str; 24] = [
     "Array",
     "BearerOptions",
+    "BrowserFailure",
     "CallOptions",
     "Client",
     "ClientOptions",
@@ -62,6 +64,9 @@ const RESERVED_NAMES: [&str; 20] = [
     "Operation",
     "OperationEvent",
     "Operations",
+    "PasskeyBrowser",
+    "PasskeyCallOptions",
+    "PasskeyResult",
     "Promise",
     "Record",
     "Result",
