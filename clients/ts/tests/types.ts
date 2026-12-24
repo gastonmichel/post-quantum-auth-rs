@@ -1,6 +1,15 @@
 // `tsc` examines this file. No test runs it. Each `@ts-expect-error` fails the examination if the
 // next line has no error.
-import { createClient, createSessionStore } from "../src/index.ts";
+import {
+  answerChallengeWithPasskey,
+  createClient,
+  createSessionStore,
+  isPasskeyAutofillSupported,
+  isPasskeySupported,
+  registerPasskey,
+  signInWithPasskey,
+  stepUpWithPasskey,
+} from "../src/index.ts";
 
 const client = createClient({ baseUrl: "/auth" });
 
@@ -90,7 +99,54 @@ export function api_11_the_state_tells_which_members_it_has(): string {
   return state.status === "signed_in" ? state.user.id : state.status;
 }
 
+export async function pky_6_an_error_of_the_browser_has_its_own_code(): Promise<string> {
+  const result = await signInWithPasskey(client);
+  if (result.code === "browser_error") {
+    // @ts-expect-error An error of the browser has no problem document.
+    void result.problem;
+    return result.reason;
+  }
+  // @ts-expect-error The sign-in with a passkey does not have this code.
+  if (result.code === "already_exists") return "";
+  return result.code === "ok" ? result.data.status : result.code;
+}
+
+export function pky_6_the_ceremonies_have_the_correct_inputs(): void {
+  void registerPasskey(client);
+  // @ts-expect-error The name of a passkey is a text.
+  void registerPasskey(client, { name: 1 });
+  // @ts-expect-error The only mediation of a sign-in is "conditional".
+  void signInWithPasskey(client, { mediation: "silent" });
+  // @ts-expect-error The identifier of the challenge is missing.
+  void answerChallengeWithPasskey(client, {});
+  void stepUpWithPasskey(client, { signal: new AbortController().signal });
+}
+
 // The examples of the README.
+
+export async function pky_6_the_examples_for_the_passkeys_are_correct(
+  show: (text: string) => void,
+  challenge: { id: string },
+): Promise<void> {
+  if (!isPasskeySupported()) return;
+  const created = await registerPasskey(client, { name: "Laptop" });
+  if (created.code === "browser_error" && created.reason === "already_registered") {
+    show("This authenticator already has a passkey for your account.");
+  }
+  const autofill = new AbortController();
+  if (await isPasskeyAutofillSupported()) {
+    const result = await signInWithPasskey(
+      client,
+      { mediation: "conditional", remember_me: true },
+      { signal: autofill.signal },
+    );
+    void result;
+  }
+  const answer = await answerChallengeWithPasskey(client, { id: challenge.id });
+  const proof = await stepUpWithPasskey(client);
+  void answer;
+  void proof;
+}
 
 type Answer = { method: string; code: string } | { method: string; token: string };
 type Proof = { method: string; code: string } | { method: string; password: string };
