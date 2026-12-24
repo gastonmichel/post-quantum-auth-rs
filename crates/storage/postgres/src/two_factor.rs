@@ -554,10 +554,13 @@ pub(crate) async fn count_purge_passkey_factors(
     store: &PgStore,
     user: UserId,
 ) -> Result<i64, StoreError> {
-    sqlx::query_file_scalar!("sql/two_factor/passkey_factors_count_purge.sql", uuid(user)?)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|e| store_error(&e))
+    sqlx::query_file_scalar!(
+        "sql/two_factor/passkey_factors_count_purge.sql",
+        uuid(user)?
+    )
+    .fetch_one(&store.pool)
+    .await
+    .map_err(|e| store_error(&e))
 }
 
 /// Counts the recovery code rows of `user` for the plan of a purge (STO-2, STO-19).

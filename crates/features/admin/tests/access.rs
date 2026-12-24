@@ -463,7 +463,11 @@ fn pky_10_tfa_8_a_passkey_without_user_verification_alone_is_refused() {
         |_| {},
         |world, route| {
             let user = world.administrator(1, &["admin"]).user;
-            let answer = send(world, &world.session(user, Proof::PasskeyNotVerified), route);
+            let answer = send(
+                world,
+                &world.session(user, Proof::PasskeyNotVerified),
+                route,
+            );
             assert_eq!(answer.code(), REAUTHENTICATE, "{}", name(route));
         },
     );

@@ -876,11 +876,18 @@ pub async fn reauthenticate(
     let (Some(method), Some(verifier)) = (method, verifier) else {
         return Err(AuthError::new(ErrorCode::ValidationFailed));
     };
-    // TFA-7: a step-up counts on the same lock as a pending challenge.
-    crate::limits::check_second_factor_lock(cx, user).await?;
-    crate::limits::count_second_factor_answer(cx, user, None).await?;
+    // PKY-12: a passkey does not count on the user. Its verifier counts the answer on its own
+    // challenge (TFA-6).
+    let passkey = input.method == FactorKind::Passkey;
+    if !passkey {
+        // TFA-7: a step-up counts on the same lock as a pending challenge.
+        crate::limits::check_second_factor_lock(cx, user).await?;
+        crate::limits::count_second_factor_answer(cx, user, None).await?;
+    }
     if let Err(error) = verifier.verify(cx, user, None, answer).await {
-        crate::limits::count_wrong_second_factor(cx, user, &error).await?;
+        if !passkey {
+            crate::limits::count_wrong_second_factor(cx, user, &error).await?;
+        }
         return Err(error);
     }
     let issued = step_up(cx, method, Strength::Symmetric).await?;

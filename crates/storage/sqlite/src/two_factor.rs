@@ -279,9 +279,12 @@ pub async fn use_recovery_code(
 
 pub async fn has_passkey_factor(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
     let mut list = List::default();
-    let rows = list.read(statement!("sql/two_factor/passkey_factor_find.sql" => ChoiceRow, text(user)));
-    list.run(store, |mut results| Ok(results.first(&rows)?.is_some_and(|row| row.on == 1)))
-        .await
+    let rows =
+        list.read(statement!("sql/two_factor/passkey_factor_find.sql" => ChoiceRow, text(user)));
+    list.run(store, |mut results| {
+        Ok(results.first(&rows)?.is_some_and(|row| row.on == 1))
+    })
+    .await
 }
 
 pub async fn enable_passkey_factor(
@@ -330,7 +333,10 @@ pub async fn enable_passkey_factor(
     .await
 }
 
-pub async fn disable_passkey_factor(store: &impl ListStore, user: UserId) -> Result<bool, StoreError> {
+pub async fn disable_passkey_factor(
+    store: &impl ListStore,
+    user: UserId,
+) -> Result<bool, StoreError> {
     // The statements of `end_skips` change rows only while the user has the choice. Thus they are
     // before the deletion. The guard is false with no choice, and for a deleted user (PKY-12,
     // TFA-5, STO-19).

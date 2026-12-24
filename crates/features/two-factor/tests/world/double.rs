@@ -7,9 +7,7 @@ use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::StoreError;
 use pqauth_crypto::mac::Tag;
 use pqauth_testkit::MemoryStore;
-use pqauth_two_factor::store::{
-    NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore,
-};
+use pqauth_two_factor::store::{NewRecoveryCode, PasskeyFactorEnabled, StoredTotp, TwoFactorStore};
 use pqauth_types::{EnrollmentId, Timestamp, UserId};
 
 /// A hook that runs one time after a call of `find_totp`.

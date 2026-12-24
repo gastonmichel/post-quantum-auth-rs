@@ -16,13 +16,13 @@ use crate::contracts::{
 };
 use crate::describe::{Describe, Schema};
 use crate::device::{DEVICE_COOKIE, KnownDevice};
-use crate::error::{AuthError, ErrorCode};
+use crate::error::{AuthError, ErrorCategory, ErrorCode};
 use crate::events::{Event, EventKind, Outcome, record};
 use crate::feature::RawInput;
 use crate::kernel::{after, new_id, new_token, now, until};
 use crate::limits::{
-    check_second_factor_lock, count_second_factor_answer, count_wrong_second_factor,
-    limit_identifier,
+    check_second_factor_lock, count_challenge_answer, count_second_factor_answer,
+    count_wrong_second_factor, limit_identifier,
 };
 use crate::mail::{DeviceConfirmation, OutboundEmail, RequestData};
 use crate::operation::{ClientState, IssuedSession, Reply, SessionEffect};
@@ -921,19 +921,31 @@ pub async fn verify_challenge(
     let skip_until = skip_end(cx, user_id, input, now).await?;
     // TFA-8: the same applies to an error of the rule.
     let rule = second_factor_rule(cx, user_id).await?;
-    // TFA-7: the lock of the user stops the verification. It counts no attempt.
-    check_second_factor_lock(cx, user_id).await?;
-    // TFA-7: the kernel counts the answer on the challenge and on the user before the verifier
-    // examines it. Thus answers at the same time cannot pass the two limits.
     let window = until(now, challenge.expires_at);
-    let limit = Some((id, challenge.max_attempts, window));
-    count_second_factor_answer(cx, user_id, limit).await?;
+    // PKY-12: nobody can guess a signature. Thus a passkey answer counts only on its challenge,
+    // and the lock of the user does not stop it.
+    let passkey = input.method == FactorKind::Passkey;
+    if passkey {
+        count_challenge_answer(cx, id, challenge.max_attempts, window).await?;
+    } else {
+        // TFA-7: the lock of the user stops the verification. It counts no attempt.
+        check_second_factor_lock(cx, user_id).await?;
+        // TFA-7: the kernel counts the answer on the challenge and on the user before the
+        // verifier examines it. Thus answers at the same time cannot pass the two limits.
+        let limit = Some((id, challenge.max_attempts, window));
+        count_second_factor_answer(cx, user_id, limit).await?;
+    }
     // PKY-12: the verifier gives the strength of the factor.
     let proof = match verifier.verify_answer(cx, user_id, Some(id), answer).await {
         Ok(proof) => proof,
         Err(error) => {
             // TFA-7: an error of the server is not a wrong answer.
-            if !count_wrong_second_factor(cx, user_id, &error).await? {
+            let wrong = if passkey {
+                error.category() != ErrorCategory::Internal
+            } else {
+                count_wrong_second_factor(cx, user_id, &error).await?
+            };
+            if !wrong {
                 return Err(error);
             }
             auth.store().count_failure(id, now).await?;
