@@ -90,7 +90,7 @@
   <p>Operations marked <code>FreshSession</code> return <code>403 reauthentication_required</code> with the factors that the user can use. The client calls <code>POST /v1/reauthenticate</code>. If the step-up succeeds, the server updates <code>authenticated_at</code> and rotates the token.</p>
   <p>Step-up accepts the methods that the account has (decided on 2026-12-07):</p>
   <ul>
-    <li>A password or a TOTP code. A user who has a password or a second factor must use one of them.</li>
+    <li>A password, a TOTP code or a passkey (<a href="passkeys.html#PKY-12">PKY-12</a>). A user who has a password or a second factor must use one of them.</li>
     <li>An email link, for an account that has no password and no second factor. The link completes only in the browser that asked for it, as in <a href="passwordless.html#PWL-2">PWL-2</a>.</li>
     <li>A new round trip to the provider, for an account that signed in with a provider and has no password and no second factor. pqauth sends <code>max_age=0</code>. The flow record holds the session id, because the callback request carries no session cookie (<a href="../06-http-api.html#API-4">API-4</a>).</li>
   </ul>
@@ -110,7 +110,7 @@
     <li>Delete an organization, and each change that gives or removes the role <code>owner</code> (<a href="organizations.html#ORG-4">ORG-4</a>, you decided this on 2026-12-15). The other changes of an organization do not have this rule.</li>
   </ul>
   <p>Upstream applies freshness only when the user lists sessions or unlinks a provider.</p>
-  <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>
+  <p><strong>The list of methods</strong> (decided on 2026-12-15). The <code>reauthentication_required</code> response has the member <code>methods</code>. The values are <code>password</code>, <code>passkey</code>, <code>totp</code>, <code>recovery_code</code>, <code>email_code</code>, <code>email_link</code> and <code>provider</code>. The list has only the methods that the account can use at this time. The last two values show only for an account with no password and no second factor.</p>
   <p><strong>The step-up with an email link</strong> (decided on 2026-12-15):</p>
   <ul>
     <li><code>POST /v1/reauthenticate/email</code> sends the message <code>ReauthenticationLink</code> to the verified address of the user. With no verified address, the error is <code>email_not_verified</code>. <code>POST /v1/reauthenticate/email/complete</code> takes the token. The passwordless feature has the two routes.</li>
