@@ -485,11 +485,11 @@ version = "1.2.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.ml-dsa]]
-version = "0.1.2"
+version = "0.1.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.module-lattice]]
-version = "0.2.4"
+version = "0.2.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.multiversion_no_op]]
@@ -609,7 +609,7 @@ version = "0.4.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls]]
-version = "0.23.46"
+version = "0.23.48"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls-pki-types]]

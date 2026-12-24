@@ -4,7 +4,7 @@
 
 All vectors of section 16 use the relying-party id `example.org` and the origin `https://example.org`. No vector of section 16 uses ML-DSA. Thus the tests expect the error for an unknown algorithm when they parse the COSE key.
 
-`ml_dsa_44_87_assertions.json` contains one assertion of an ML-DSA-44 passkey and one assertion of an ML-DSA-87 passkey. pqauth never signs with these two sets (CRY-2). Thus we made the assertions on 2026-12-22 with a small program outside the repository. The program used `ml-dsa` 0.1.2, the version that `pqauth-crypto` uses (CRY-1), and did these steps for each set:
+`ml_dsa_44_87_assertions.json` contains one assertion of an ML-DSA-44 passkey and one assertion of an ML-DSA-87 passkey. pqauth never signs with these two sets (CRY-2). Thus we made the assertions on 2026-12-22 with a small program outside the repository. The program used `ml-dsa` 0.1.2, the version that `pqauth-crypto` used on that date (CRY-1), and did these steps for each set:
 
 1. Make the key from the seed of the vector (32 bytes of `0x44` or of `0x87`).
 2. Make the authenticator data: the SHA-256 digest of `example.org`, the flags `0x1d` and the signature counter 2.
