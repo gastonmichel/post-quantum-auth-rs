@@ -17,9 +17,9 @@ fn cry_14_the_cargo_feature_alone_changes_nothing() {
     let auth = builder(&ports).unwrap().build().unwrap();
     let document = capabilities(&auth);
     // The feature adds no feature of the kernel, no sign-in method and no provider.
-    assert!(document.features.is_empty(), "{:?}", document.features);
-    assert!(document.sign_in_methods.is_empty());
-    assert!(document.providers.is_empty());
+    assert_eq!(document.features, Vec::<String>::new());
+    assert_eq!(document.sign_in_methods, Vec::<String>::new());
+    assert_eq!(document.providers.len(), 0);
     // The only warning is that of a builder with no event sink (PLT-2), with or without the
     // cargo feature.
     assert_eq!(auth.warnings(), [ConfigWarning::NoEventSink]);
