@@ -15,8 +15,8 @@ use crate::database::{clean, message};
 use crate::{
     adapter, adapter_fetch, adapter_mail, adapter_ports, adapter_scenarios, adapter_send_email,
     admin, api_keys, applied, batches, counter_cases, credential_cases, credential_races, facts,
-    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations, passkeys,
-    passwordless, races, runner, service, tokens, two_factor,
+    kernel_cases, kernel_races, lists, oauth_client, oauth_provider, organizations,
+    passkey_scenarios, passkeys, passwordless, races, runner, service, tokens, two_factor,
 };
 
 /// What each test gets.
@@ -453,6 +453,17 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         aky_1_one_of_the_uses_at_the_same_time_writes_the_last_use,
         arc_6_one_of_the_claims_of_a_notice_at_the_same_time_wins,
         sto_9_the_cleanups_at_the_same_time_count_each_expired_key_one_time,
+    }
+    passkey_scenarios {
+        qa_4_d1_runs_each_scenario_of_the_passkeys_feature,
+        pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted,
+        pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays,
+        pky_10_scenario_a_different_browser_gets_wrong_browser_and_the_challenge_stays,
+        qa_4_d1_runs_each_scenario_of_a_passkey_as_a_second_factor,
+        pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up,
+        pky_13_scenario_a_passkey_signs_up_and_only_the_same_browser_gets_a_session,
+        pky_11_scenario_a_deny_after_a_completed_sign_in_deletes_the_new_passkey,
+        pky_14_scenario_a_classical_passkey_is_only_a_second_factor,
     }
     passkeys {
         qa_3_d1_runs_each_case_of_the_passkeys_suite,
@@ -986,6 +997,11 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies,
         qa_4_adp_1_two_fields_with_one_name_are_one_list,
         qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in,
+        qa_4_pky_10_a_passkey_signs_in_only_in_the_browser_of_the_passkey_cookie,
+        qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up,
+        qa_4_pky_13_a_passkey_signs_up_and_only_the_same_browser_gets_a_session,
+        qa_4_pky_14_a_classical_passkey_is_only_a_second_factor,
+        qa_4_pky_11_a_deny_after_a_completed_sign_in_deletes_the_new_passkey,
     }
 };
 

@@ -61,7 +61,7 @@ jobs:
       - run: nix develop path:. -c cargo clippy -p pqauth-axum --features tower-http --all-targets --locked -- -D warnings
       # The workspace commands test the facade with no feature. This loop tests each
       # single feature, each pair, the nine features with each store, and all
-      # features (WS-3). The passkeys of milestone 2, the classical passkeys (PKY-14) and the
+      # features (WS-3). The passkeys (PKY-9), the classical passkeys (PKY-14) and the
       # classical JOSE verifier (CRY-14) have their own entries, and they are in each entry with
       # all features. The facade tests need no database.
       - run: |

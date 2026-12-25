@@ -77,4 +77,9 @@ pqauth_testkit::adapter_scenarios! { Actix;
     #[test] fn qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies;
     #[test] fn qa_4_adp_1_two_fields_with_one_name_are_one_list;
     #[test] fn qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in;
+    #[test] fn qa_4_pky_10_a_passkey_signs_in_only_in_the_browser_of_the_passkey_cookie;
+    #[test] fn qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up;
+    #[test] fn qa_4_pky_13_a_passkey_signs_up_and_only_the_same_browser_gets_a_session;
+    #[test] fn qa_4_pky_14_a_classical_passkey_is_only_a_second_factor;
+    #[test] fn qa_4_pky_11_a_deny_after_a_completed_sign_in_deletes_the_new_passkey;
 }
