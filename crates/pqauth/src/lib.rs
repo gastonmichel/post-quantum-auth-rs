@@ -27,8 +27,8 @@
 //! | `organizations` | `pqauth-organizations` | `pqauth::organizations` |
 //! | `admin` | `pqauth-admin` | `pqauth::admin` |
 //! | `oauth-provider` | `pqauth-oauth-provider` | `pqauth::oauth_provider` |
-//! | `passkeys` | `pqauth-passkeys` (milestone 2) | `pqauth::passkeys` |
-//! | `interop-classical-webauthn` | `pqauth-interop-classical-webauthn` (milestone 2) | `pqauth::interop_classical_webauthn` |
+//! | `passkeys` | `pqauth-passkeys` | `pqauth::passkeys` |
+//! | `interop-classical-webauthn` | `pqauth-interop-classical-webauthn` | `pqauth::interop_classical_webauthn` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //! | `d1` | `pqauth-store-d1`, with the SQL of each enabled feature | `pqauth::store::d1` |
