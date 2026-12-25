@@ -335,6 +335,25 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
   <p class="alt"><b>Rejected</b> (2026-12-09) A default limit on the assurance and the step-up of each session that started with a classical signature. Most deployments turn such a rule off. No class. An operator then cannot find the sessions that depend on a classical signature.</p>
 </article>
 
+<article class="decision" id="CRY-14">
+  <header><span class="id">CRY-14</span><span class="chip agreed">Agreed</span><h3>The classical JOSE crate only verifies signatures</h3></header>
+  <p>You approved the crate <code>rsa</code> 0.10.0 on 2026-12-25, only for <code>pqauth-interop-classical-jose</code>. Google and Microsoft sign ID tokens only with RS256. The other details are from the same date.</p>
+  <ul>
+    <li>The crate implements the port <code>ForeignVerifier</code> (CRY-10) for RS256, PS256, ES256 and EdDSA with Ed25519. It uses <code>rsa</code>, <code>p256</code> and <code>ed25519-dalek</code>.</li>
+    <li>It has no function that signs, decrypts or makes a key (<a href="01-principles.html#POL-5">POL-5</a>). It does not parse JSON. The feature that reads the token parses the header, the key and the claims.</li>
+    <li>The cargo feature of the facade is <code>interop-classical-jose</code>. The application must also give the verifier to the feature that uses it. Thus the cargo feature alone changes nothing, as in <a href="features/passkeys.html#PKY-14">PKY-14</a>.</li>
+  </ul>
+  <p><strong>The keys and the signatures:</strong></p>
+  <ul>
+    <li>An RSA key has a modulus of 2,048 to 4,096 bits. The maximum prevents a request that uses too much processor time. The only permitted public exponent is 65537.</li>
+    <li>The modulus is odd, and its first byte is not zero. An RSA signature has the same length as the modulus.</li>
+    <li>RS256 uses PKCS#1 v1.5 with SHA-256. PS256 uses SHA-256, MGF1 with SHA-256, and a salt of 32 bytes (RFC 7518, section 3.5).</li>
+    <li>The ES256 signature of JOSE is <code>r</code> and <code>s</code> with 32 bytes each (RFC 7518, section 3.4). WebAuthn uses the DER form. Thus the port has a different algorithm for each form.</li>
+    <li>The checks of the P-256 key and of the Ed25519 key, and the strict Ed25519 verification, are those of PKY-14.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> SHA-1 and the variants with SHA-384 and SHA-512, because no planned provider must have them. RSA keys of 1,024 bits. Our own RSA code. One interop crate for passkeys and JOSE, because an application with passkeys then also links <code>rsa</code>.</p>
+</article>
+
 <article class="decision" id="CRY-11">
   <header><span class="id">CRY-11</span><span class="chip agreed">Agreed</span><h3>The suite names ML-KEM, but it ships no code until a feature must use it</h3></header>
   <p>No feature in milestone 1 must use public-key encryption. The suite reserves ML-KEM-768 for the time when a feature must use it. The suite does only this. The workspace has no <code>kem</code> module, no dependency on <code>ml-kem</code> and no ML-KEM test job. The module, the pinned crate and its known-answer tests come together with the first consumer.</p>
