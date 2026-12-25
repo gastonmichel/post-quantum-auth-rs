@@ -36,9 +36,9 @@
     { "crate": "hyper-util", "version": "as locked", "table": "Runtime, storage and adapters" },
     { "crate": "hyper-rustls", "version": "as locked", "table": "Runtime, storage and adapters" },
     { "crate": "rustls", "version": "0.23.48", "table": "Runtime, storage and adapters", "note": "All default features are off: no TLS provider (ADP-7)." },
-    { "crate": "rsa", "version": "not selected", "table": "Quarantined (only in interop crates)", "note": "deny.toml permits it only in an interop crate." },
-    { "crate": "p256", "version": "=0.14.0", "table": "Quarantined (only in interop crates)", "note": "Only pqauth-interop-classical-webauthn now (PKY-14). deny.toml permits it only in an interop crate." },
-    { "crate": "ed25519-dalek", "version": "=3.0.0", "table": "Quarantined (only in interop crates)", "note": "Only pqauth-interop-classical-webauthn now (PKY-14). deny.toml permits it only in an interop crate." }
+    { "crate": "rsa", "version": "=0.10.0", "table": "Quarantined (only in interop crates)", "note": "Only pqauth-interop-classical-jose (CRY-14). Only the feature pkcs1v15. deny.toml permits it only in an interop crate." },
+    { "crate": "p256", "version": "=0.14.0", "table": "Quarantined (only in interop crates)", "note": "Only pqauth-interop-classical-webauthn and pqauth-interop-classical-jose now (PKY-14, CRY-14). deny.toml permits it only in an interop crate." },
+    { "crate": "ed25519-dalek", "version": "=3.0.0", "table": "Quarantined (only in interop crates)", "note": "Only pqauth-interop-classical-webauthn and pqauth-interop-classical-jose now (PKY-14, CRY-14). deny.toml permits it only in an interop crate." }
   ],
   "tests": [
     { "crate": "libfuzzer-sys", "version": "0.4.13", "spec": "missing", "note": "The runtime crate of cargo-fuzz, which QA-13 names. The fuzz targets name it." }
