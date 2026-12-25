@@ -1,6 +1,8 @@
 # Test vectors
 
-The three JSON files contain cases of [Project Wycheproof](https://github.com/C2SP/wycheproof), folder `testvectors_v1`, commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`. The license of Wycheproof is Apache-2.0. A small script made the files on 2026-12-25 with these steps:
+The three JSON files contain cases of [Project Wycheproof](https://github.com/C2SP/wycheproof), folder `testvectors_v1`, commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`. The license of Wycheproof is Apache-2.0. The file `LICENSE-wycheproof` is the license file of Wycheproof at that commit, with no change. Wycheproof has no NOTICE file at that commit.
+
+**We changed these files.** They are not the files of Wycheproof (Apache-2.0, section 4(b)). We removed groups, cases and fields, and we wrote the keys in a different form. A small script made the files on 2026-12-25 with these steps:
 
 1. Read these source files:
    - `wycheproof_rs256.json`: `rsa_signature_2048_sha256_test.json`, `rsa_signature_4096_sha256_test.json`, `rsa_signature_8192_sha256_test.json` and `rsa_pkcs1_1024_sig_gen_test.json` (only the group with SHA-256 and the exponent 65537).
@@ -17,5 +19,6 @@ The tests in `verification.rs` use these sources:
 - RFC 7520, section 6 (PS256).
 - RFC 8037, appendix A.4 (Ed25519).
 - RFC 6979, appendix A.2.5 (ES256 with a high s).
+- ed25519-speccheck, file `cases.json`, case 2, commit `65519336fda78a3d016e947df6d82848aca0c9da` (Ed25519 with an R of small order). We copied the values with no change. The license is Apache-2.0, in the file `LICENSE-ed25519-speccheck`. That project has no NOTICE file at that commit.
 
 pqauth never signs with a classical algorithm (POL-5). Thus each correct signature comes from a published source. A refused case changes a correct vector in one place, or uses a key that no signature needs.
