@@ -34,7 +34,10 @@ fn cry_14_the_passkey_verifier_does_not_support_the_jose_algorithms() {
     let key = ForeignKey::P256 { x: &X, y: &Y };
     assert_eq!(verifier.check_key(ForeignAlg::Es256, &key), Ok(()));
     // The correct JOSE signature of a correct key: the passkey verifier refuses it.
-    assert_eq!(verifier.check_key(ForeignAlg::Es256Jose, &key), Err(Invalid));
+    assert_eq!(
+        verifier.check_key(ForeignAlg::Es256Jose, &key),
+        Err(Invalid)
+    );
     assert_eq!(
         verifier.verify(ForeignAlg::Es256Jose, &key, INPUT, &R_S),
         Err(Invalid)
