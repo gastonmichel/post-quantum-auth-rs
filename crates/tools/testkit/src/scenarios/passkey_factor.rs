@@ -292,6 +292,14 @@ where
     let stored = world.store.list_passkeys(user).await.unwrap();
     assert_eq!(stored[0].sign_count, 2);
 
+    // A step-up later than the sign-in: it writes the time of the fresh proof and rotates the
+    // token, and the old token stops (SES-3, SES-5).
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(1));
+    let session = reply["session"]["id"].as_str().unwrap().to_owned();
+    let mut old = browser.clone();
     let options = world
         .call(
             &mut browser,
@@ -304,6 +312,17 @@ where
     let credential = assertion(&options, user, 3);
     let reply = world.step_up(&mut browser, &credential).await.unwrap();
     assert_eq!(reply["session"]["assurance"], 2, "{reply}");
+    let list = ListPasskeys::ID;
+    let stopped = world.call(&mut old, passkeys, list, &Value::Null).await;
+    assert_eq!(stopped.err(), Some(ErrorCode::Unauthenticated));
+    assert_ne!(browser.session, old.session);
+    let sessions = world.store.list_sessions(user, world.now()).await.unwrap();
+    let found = sessions.iter().find(|(s, _)| s.id.to_string() == session);
+    let found = &found.unwrap().0;
+    assert_eq!(found.authenticated_at, world.now());
+    assert_eq!(found.fresh_assurance, 2);
+    let listed = world.call(&mut browser, passkeys, list, &Value::Null).await;
+    assert!(listed.is_ok(), "{listed:?}");
     let again = world.step_up(&mut browser, &credential).await;
     assert_eq!(again.err(), Some(ErrorCode::InvalidCredentials));
     let stored = world.store.list_passkeys(user).await.unwrap();

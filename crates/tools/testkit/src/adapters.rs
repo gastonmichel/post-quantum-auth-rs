@@ -937,18 +937,6 @@ fn signed_up_user() -> UserId {
     "01a2455f-1d93-72e5-bf08-bc17ca1f0f7e".parse().unwrap()
 }
 
-/// Gives the names of the members of the JSON object `object`, sorted.
-fn members(object: &Json) -> Vec<&str> {
-    let mut names: Vec<_> = object
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    names.sort_unstable();
-    names
-}
-
 /// Gives the values of the `Set-Cookie` headers of `reply`, in their sequence.
 fn set_cookies(reply: &Reply) -> Vec<&str> {
     let headers = reply.headers.iter();
@@ -962,27 +950,60 @@ fn passkey_cookie(value: &str) -> String {
     cookie("passkey", value, if value.is_empty() { 0 } else { 300 })
 }
 
-/// The members of the creation options of WebAuthn (PKY-6, PKY-9).
-const CREATION_MEMBERS: [&str; 9] = [
-    "attestation",
-    "authenticatorSelection",
-    "challenge",
-    "excludeCredentials",
-    "extensions",
-    "pubKeyCredParams",
-    "rp",
-    "timeout",
-    "user",
-];
+/// The algorithms of a registration: ML-DSA-87, ML-DSA-65 and ML-DSA-44, then Ed25519 and
+/// ES256 for the classical verifier (PKY-2, PKY-14).
+const ALL_ALGORITHMS: [i64; 5] = [-49, -50, -48, -8, -7];
 
-/// The members of the request options of WebAuthn (PKY-6, PKY-10).
-const REQUEST_MEMBERS: [&str; 5] = [
-    "allowCredentials",
-    "challenge",
-    "rpId",
-    "timeout",
-    "userVerification",
-];
+/// The algorithms of a sign-up with a passkey: only ML-DSA (PKY-13).
+const ML_DSA_ALGORITHMS: [i64; 3] = [-49, -50, -48];
+
+/// The user handle of `ada@example.com` in the creation options: the 16 bytes of the identifier
+/// of the user, in base64url.
+const ADA_HANDLE: &str = "AaJFXx2TcuW_CLwXyh8Pfg";
+
+/// The creation options of WebAuthn, with all their values (PKY-6, PKY-9, PKY-13). `user` is
+/// the handle, the name and the display name. `exclude` is the list of the known credentials.
+fn creation_options(challenge: &str, user: [&str; 3], algorithms: &[i64], exclude: &Json) -> Json {
+    let parameters: Vec<_> = algorithms
+        .iter()
+        .map(|alg| json!({"alg": alg, "type": "public-key"}))
+        .collect();
+    json!({
+        "attestation": "none",
+        "authenticatorSelection": {
+            "requireResidentKey": true,
+            "residentKey": "required",
+            "userVerification": "preferred",
+        },
+        "challenge": challenge,
+        "excludeCredentials": exclude,
+        "extensions": {"credProps": true},
+        "pubKeyCredParams": parameters,
+        "rp": {"id": "app.example", "name": "Example"},
+        "timeout": 300_000,
+        "user": {"displayName": user[2], "id": user[0], "name": user[1]},
+    })
+}
+
+/// The request options of WebAuthn, with all their values (PKY-6, PKY-10, PKY-12). `allow` is
+/// the list of the credentials that can answer.
+fn request_options(challenge: &str, allow: &Json) -> Json {
+    json!({
+        "allowCredentials": allow,
+        "challenge": challenge,
+        "rpId": "app.example",
+        "timeout": 300_000,
+        "userVerification": "preferred",
+    })
+}
+
+/// A credential in a list of the options: `id` is the identifier in base64url (PKY-6).
+fn descriptor(id: &str) -> Json {
+    json!({"id": id, "transports": ["internal", "usb"], "type": "public-key"})
+}
+
+/// The identifier `[0xc7; 16]` in base64url.
+const C7_ID: &str = "x8fHx8fHx8fHx8fHx8fHxw";
 
 impl<A: Adapter> World<A> {
     /// Makes the adapter of the passkey scenarios: the credentials feature, the two-factor
@@ -1030,12 +1051,22 @@ impl<A: Adapter> World<A> {
     }
 
     /// Registers a passkey with the COSE key `cose` and the credential `id` from the browser of
-    /// `jar`. Gives the creation options and the passkey record.
-    async fn register(&self, jar: &mut Jar, cose: &[u8], id: [u8; 16]) -> (Json, Json) {
+    /// `jar`. The creation options must have the known credentials `exclude`. Gives the creation
+    /// options and the passkey record.
+    async fn register(
+        &self,
+        jar: &mut Jar,
+        cose: &[u8],
+        id: [u8; 16],
+        exclude: &Json,
+    ) -> (Json, Json) {
         let path = "/auth/v1/passkeys/registration/options";
         let (reply, options) = self.post(jar, path, &json!({})).await;
         assert_eq!(reply.status, 200, "{}", reply.body);
-        assert_eq!(members(&options), CREATION_MEMBERS);
+        let challenge = options["challenge"].as_str().unwrap();
+        let ada = [ADA_HANDLE, "ada@example.com", "Ada"];
+        let expected = creation_options(challenge, ada, &ALL_ALGORITHMS, exclude);
+        assert_eq!(options, expected);
         let body = json!({"credential": response_with_id(&options, cose, id)});
         let path = "/auth/v1/passkeys/registration/verify";
         let (reply, created) = self.post(jar, path, &body).await;
@@ -1079,7 +1110,13 @@ pub async fn qa_4_pky_10_a_passkey_signs_in_only_in_the_browser_of_the_passkey_c
     let mut jar = Jar::new();
     world.sign_up(&mut jar).await;
     let user = signed_up_user();
-    let (options, created) = world.register(&mut jar, &cose_key(), [0xc7; 16]).await;
+    let (options, created) = world
+        .register(&mut jar, &cose_key(), [0xc7; 16], &json!([]))
+        .await;
+    assert_eq!(
+        options["challenge"],
+        "vdT2cXA8MHNiRP8YHFYtMQm3SDVzzmj-ToLnuAZe980"
+    );
     // The key of ML-DSA-65 has 1,952 bytes (PKY-2).
     let body = json!({"credential": response(&options, &cose_key())}).to_string();
     assert!(
@@ -1098,12 +1135,15 @@ pub async fn qa_4_pky_10_a_passkey_signs_in_only_in_the_browser_of_the_passkey_c
     world.sign_out(&mut jar).await;
     let path = "/auth/v1/sign-in/passkey/options";
     let (reply, options) = world.post(&mut jar, path, &json!({})).await;
-    assert_eq!(members(&options), REQUEST_MEMBERS);
-    let challenge = options["challenge"].as_str().unwrap();
+    let challenge = "rBUjZPhC_j-UWqiElUL8YL8j2tvP3m-rNep_a8eS-8M";
+    assert_eq!(options, request_options(challenge, &json!([])));
     assert_eq!(set_cookies(&reply), [passkey_cookie(challenge)]);
     let mut other = Jar::new();
-    let (_, other_options) = world.post(&mut other, path, &json!({})).await;
-    assert_ne!(other_options["challenge"], options["challenge"]);
+    let (other_reply, other_options) = world.post(&mut other, path, &json!({})).await;
+    assert_eq!(other_reply.status, 200, "{}", other_reply.body);
+    let other_challenge = other_options["challenge"].as_str().unwrap();
+    assert_ne!(other_challenge, challenge);
+    assert_eq!(set_cookies(&other_reply), [passkey_cookie(other_challenge)]);
 
     // The signature of ML-DSA-65 has 3,309 bytes.
     let body = json!({"credential": assertion(&options, user, 2)});
@@ -1135,7 +1175,9 @@ pub async fn qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up<A: Ad
     let mut jar = Jar::new();
     world.sign_up(&mut jar).await;
     let user = signed_up_user();
-    world.register(&mut jar, &cose_key(), [0xc7; 16]).await;
+    world
+        .register(&mut jar, &cose_key(), [0xc7; 16], &json!([]))
+        .await;
     let (reply, codes) = world
         .post(&mut jar, "/auth/v1/two-factor/passkey", &json!({}))
         .await;
@@ -1156,7 +1198,9 @@ pub async fn qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up<A: Ad
     let path = format!("/auth/v1/challenges/{id}/passkey-options");
     let (reply, options) = world.post(&mut jar, &path, &json!({})).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
-    assert_eq!(members(&options), REQUEST_MEMBERS);
+    let challenge = "MDFhMjQ1NWYtMWQ5My03YTViLWI3ZGMtMDJjYzJjNjQzNDViA8svvWKkYQZJfoCjD50g-y7zRA0aXMgUjYfJKeuD5I0";
+    let allow = json!([descriptor(C7_ID)]);
+    assert_eq!(options, request_options(challenge, &allow));
     assert_eq!(set_cookies(&reply), Vec::<&str>::new());
     let body = json!({"method": "passkey", "credential": assertion(&options, user, 2)});
     let path = format!("/auth/v1/challenges/{id}/verify");
@@ -1168,13 +1212,36 @@ pub async fn qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up<A: Ad
     );
     assert_eq!(signed_in["session"]["assurance"], 2);
 
+    // A step-up later than the sign-in: it writes the time of the fresh proof and rotates the
+    // token, and the old token stops (SES-3, SES-5).
+    world.ports.clock.advance(Duration::from_mins(1));
+    let old = jar.clone();
     let path = "/auth/v1/reauthenticate/passkey/options";
     let (reply, options) = world.post(&mut jar, path, &json!({})).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
+    let challenge = "MDFhMjQ1NWYtMWQ5My03MTE5LWFhMTctYzdjZDE4MmMyMTFhujlnLyGTi0CZVYa36Mh0-3CW2gI-czRMpDzmtVXNN-k";
+    assert_eq!(options, request_options(challenge, &allow));
     let body = json!({"method": "passkey", "credential": assertion(&options, user, 3)});
     let (reply, stepped_up) = world.post(&mut jar, "/auth/v1/reauthenticate", &body).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(stepped_up["session"]["assurance"], 2, "{stepped_up}");
+    let token = |jar: &Jar| {
+        let found = jar.iter().find(|(name, _)| name.ends_with(".session"));
+        found.unwrap().1.clone()
+    };
+    assert_eq!(
+        world.session(&mut old.clone()).await,
+        json!({"session": null})
+    );
+    assert_ne!(token(&jar), token(&old));
+    let session = signed_in["session"]["id"].as_str().unwrap();
+    let sessions = now_or_never(world.ports.store.list_sessions(user, world.now()));
+    let sessions = sessions.unwrap().unwrap();
+    let found = sessions.iter().find(|(s, _)| s.id.to_string() == session);
+    let found = &found.unwrap().0;
+    assert_eq!(found.authenticated_at, world.now());
+    assert_eq!(found.fresh_assurance, 2);
+    assert_eq!(world.session(&mut jar).await["session"]["id"], session);
     let (reply, _) = world.post(&mut jar, "/auth/v1/reauthenticate", &body).await;
     assert_eq!(code_of(&reply), (401, "invalid_credentials".to_owned()));
 }
@@ -1199,7 +1266,20 @@ pub async fn qa_4_pky_13_a_passkey_signs_up_and_only_the_same_browser_gets_a_ses
         let path = "/auth/v1/sign-up/passkey/options";
         let (reply, options) = world.post(&mut jar, path, &json!({"token": token})).await;
         assert_eq!(reply.status, 200, "{}", reply.body);
-        assert_eq!(members(&options), CREATION_MEMBERS);
+        let (challenge, handle) = if same_browser {
+            (
+                "wuW_CLwXyh8Pfrfh54zG2GLfmSDlpQIhLzgZQ2VXDgIBokVfHZNzqJbMQK3DKfUkAaJFXx2TdyOr70LvWm0BcA",
+                "AaJFXx2Tc6iWzECtwyn1JA",
+            )
+        } else {
+            (
+                "jUewgYh75OqjB-GWlEgqBrq2hnRMhiNovlhlFJfWfv4BokVfHZN9i5DBhPIWzlEXAaJFXx2Tceyd67bsPuQU9g",
+                "AaJFXx2TfYuQwYTyFs5RFw",
+            )
+        };
+        let user = [handle, email.as_str(), "Ada"];
+        let expected = creation_options(challenge, user, &ML_DSA_ALGORITHMS, &json!([]));
+        assert_eq!(options, expected);
         let credential = response_with_id(&options, &cose_key(), [n; 16]);
         let mut browser = if same_browser { jar } else { Jar::new() };
         let body = json!({"token": token, "credential": credential});
@@ -1218,6 +1298,8 @@ pub async fn qa_4_pky_13_a_passkey_signs_up_and_only_the_same_browser_gets_a_ses
             assert_eq!(read["session"]["assurance"], 2);
         } else {
             assert_eq!(signed_up["status"], "verified", "{signed_up}");
+            assert!(signed_up.get("session").is_none(), "{signed_up}");
+            assert!(signed_up.get("challenge").is_none(), "{signed_up}");
             assert!(!session);
             assert_eq!(read, json!({"session": null}));
         }
@@ -1233,7 +1315,7 @@ pub async fn qa_4_pky_14_a_classical_passkey_is_only_a_second_factor<A: Adapter>
     world.sign_up(&mut jar).await;
     let user = signed_up_user();
     let (options, created) = world
-        .register(&mut jar, &es256_cose_key(), [0xc7; 16])
+        .register(&mut jar, &es256_cose_key(), [0xc7; 16], &json!([]))
         .await;
     let algorithms: Vec<_> = options["pubKeyCredParams"]
         .as_array()
@@ -1290,7 +1372,9 @@ pub async fn qa_4_pky_11_a_deny_after_a_completed_sign_in_deletes_the_new_passke
     let mut jar = Jar::new();
     world.sign_up(&mut jar).await;
     let user = signed_up_user();
-    world.register(&mut jar, &cose_key(), [1; 16]).await;
+    world
+        .register(&mut jar, &cose_key(), [1; 16], &json!([]))
+        .await;
     world.ports.clock.advance(Duration::from_mins(1));
 
     let mut attacker = Jar::new();
@@ -1313,7 +1397,10 @@ pub async fn qa_4_pky_11_a_deny_after_a_completed_sign_in_deletes_the_new_passke
     let path = format!("/auth/v1/challenges/{id}/verify");
     let (reply, _) = world.post(&mut attacker, &path, &body).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
-    world.register(&mut attacker, &cose_key(), [2; 16]).await;
+    let known = json!([descriptor("AQEBAQEBAQEBAQEBAQEBAQ")]);
+    world
+        .register(&mut attacker, &cose_key(), [2; 16], &known)
+        .await;
 
     let path = format!("/auth/v1/challenges/{id}/deny");
     let (reply, _) = world
