@@ -56,12 +56,19 @@ pub const PASSWORDLESS_SCENARIOS: &[&str] = &[
 pub const PASSKEYS_SCENARIOS: &[&str] = &[
     "pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted",
     "pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays",
+    "pky_10_scenario_a_different_browser_gets_wrong_browser_and_the_challenge_stays",
 ];
 
-/// The name of each case of a passkey as a second factor (PKY-12). A store crate with the
-/// cargo features `credentials`, `two-factor` and `passkeys` must run each one.
-pub const PASSKEY_FACTOR_SCENARIOS: &[&str] =
-    &["pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up"];
+/// The name of each case of a passkey as a second factor (PKY-12), and of each other case of
+/// the passkeys with the credentials feature: the sign-up (PKY-13), the deny (PKY-11) and the
+/// classical passkey (PKY-14). A store crate with the cargo features `credentials`,
+/// `two-factor` and `passkeys` must run each one.
+pub const PASSKEY_FACTOR_SCENARIOS: &[&str] = &[
+    "pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up",
+    "pky_13_scenario_a_passkey_signs_up_and_only_the_same_browser_gets_a_session",
+    "pky_11_scenario_a_deny_after_a_completed_sign_in_deletes_the_new_passkey",
+    "pky_14_scenario_a_classical_passkey_is_only_a_second_factor",
+];
 
 /// The name of each case of the two-factor feature. A store crate with the two-factor
 /// feature must run each one.

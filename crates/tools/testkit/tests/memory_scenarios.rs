@@ -57,8 +57,12 @@ pqauth_testkit::oauth_client_scenarios! { harness;
 pqauth_testkit::passkeys_scenarios! { harness;
     #[test] fn pky_9_scenario_a_passkey_is_registered_listed_renamed_and_deleted;
     #[test] fn pky_10_scenario_a_passkey_signs_in_and_the_last_passkey_stays;
+    #[test] fn pky_10_scenario_a_different_browser_gets_wrong_browser_and_the_challenge_stays;
 }
 
 pqauth_testkit::passkey_factor_scenarios! { harness;
     #[test] fn pky_12_scenario_a_passkey_is_the_second_factor_and_does_a_step_up;
+    #[test] fn pky_13_scenario_a_passkey_signs_up_and_only_the_same_browser_gets_a_session;
+    #[test] fn pky_11_scenario_a_deny_after_a_completed_sign_in_deletes_the_new_passkey;
+    #[test] fn pky_14_scenario_a_classical_passkey_is_only_a_second_factor;
 }

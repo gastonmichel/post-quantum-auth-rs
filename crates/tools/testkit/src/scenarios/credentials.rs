@@ -15,7 +15,9 @@ use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{Effects, Operation as _, OperationId, SessionEffect};
 use pqauth_core::ports::Clock as _;
 use pqauth_core::sessions::require;
-use pqauth_core::sign_in::{CHALLENGE_COOKIE, VerifyChallengeInput, verify_challenge};
+use pqauth_core::sign_in::{
+    CHALLENGE_COOKIE, PASSKEY_COOKIE, VerifyChallengeInput, verify_challenge,
+};
 use pqauth_core::user::User;
 use pqauth_core::{Auth, Caller, Cx, ErrorCode, Store};
 use pqauth_credentials::change::{ChangePassword, SetPassword};
@@ -55,6 +57,8 @@ pub(crate) struct Browser {
     pub(crate) session: Option<String>,
     pub(crate) challenge: Option<String>,
     pub(crate) device: Option<String>,
+    /// The cookie `__Host-pqauth.passkey` of a passkey sign-in (PKY-10).
+    pub(crate) passkey: Option<String>,
 }
 
 impl Browser {
@@ -63,6 +67,7 @@ impl Browser {
             credential: self.session.clone().map(Secret::new),
             challenge_binding: self.challenge.clone().map(Secret::new),
             known_device: self.device.clone().map(Secret::new),
+            passkey_challenge: self.passkey.clone().map(Secret::new),
             client_address: Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))),
             ..Caller::default()
         }
@@ -81,6 +86,8 @@ impl Browser {
                 self.challenge = state.value;
             } else if state.name == DEVICE_COOKIE {
                 self.device = state.value;
+            } else if state.name == PASSKEY_COOKIE {
+                self.passkey = state.value;
             }
         }
     }

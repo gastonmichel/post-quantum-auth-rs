@@ -319,18 +319,19 @@ bytes 30..    ciphertext and tag</code></pre>
 
 <article class="decision" id="CRY-10">
   <header><span class="id">CRY-10</span><span class="chip agreed">Agreed</span><h3>Foreign signatures go through one port with an explicit trust label</h3></header>
-<pre><code>pub enum ForeignAlg { MlDsa44, MlDsa65, MlDsa87, Rs256, Ps256, Es256, EdDsa }
+<pre><code>pub enum ForeignAlg { Es256, EdDsa, Rs256, Ps256, Es256Jose }
 
 pub trait ForeignVerifier: MaybeSend + MaybeSync {
     fn supports(&amp;self, alg: ForeignAlg) -&gt; bool;
+    fn check_key(&amp;self, alg: ForeignAlg, key: &amp;ForeignKey) -&gt; Result&lt;(), Invalid&gt;;
     fn verify(&amp;self, alg: ForeignAlg, key: &amp;ForeignKey, msg: &amp;[u8], sig: &amp;[u8]) -&gt; Result&lt;(), Invalid&gt;;
 }</code></pre>
   <ul>
-    <li>The kernel ships a verifier for only the ML-DSA variants. If an identity provider changes to ML-DSA, it is not necessary to enable anything.</li>
-    <li>Each interop crate gives a verifier for its classical variants. The facade registers this verifier only when the related cargo feature is on.</li>
-    <li>A successful verification returns the strength class (<code>PostQuantum</code> or <code>Classical</code>). pqauth records the class in the authentication methods of the session that results. Thus, policy and audit can see the difference between the two classes. In a session, the field <code>strength</code> also has a third value, <code>symmetric</code>, for a method that uses no signature (<a href="features/sessions.html#SES-4">SES-4</a>).</li>
+    <li>pqauth verifies the ML-DSA signatures of third parties itself, and not through this port. If an identity provider changes to ML-DSA, it is not necessary to enable anything.</li>
+    <li>Each interop crate gives a verifier for its classical variants. The facade exports the crate only when the related cargo feature is on. The application gives the verifier to the feature that uses it.</li>
+    <li>Each algorithm has a strength class (<code>PostQuantum</code> or <code>Classical</code>). For the port, the method <code>ForeignAlg::strength</code> gives it. After a successful verification, pqauth records the class in the authentication methods of the session that results. Thus, policy and audit can see the difference between the two classes. In a session, the field <code>strength</code> also has a third value, <code>symmetric</code>, for a method that uses no signature (<a href="features/sessions.html#SES-4">SES-4</a>).</li>
   </ul>
-  <p><strong>The first form of the port</strong> (2026-12-24, <a href="features/passkeys.html#PKY-14">PKY-14</a>). The port has only <code>Es256</code> and <code>EdDsa</code>, and the method <code>check_key</code>. This method examines a key before the server stores it. The enums <code>ForeignAlg</code> and <code>ForeignKey</code> are <code>non_exhaustive</code>. Thus <code>interop-classical-jose</code> can add the other algorithms later. For the passkeys, the application also gives the verifier to the feature.</p>
+  <p><strong>The first form of the port</strong> (2026-12-24, <a href="features/passkeys.html#PKY-14">PKY-14</a>). The first form had only <code>Es256</code> and <code>EdDsa</code>, and the method <code>check_key</code>. This method examines a key before the server stores it. The enums <code>ForeignAlg</code> and <code>ForeignKey</code> are <code>non_exhaustive</code>. Thus a later crate can add its algorithms.</p>
   <p><strong>The JOSE algorithms</strong> (2026-12-25, <a href="#CRY-14">CRY-14</a>). The port adds <code>Rs256</code>, <code>Ps256</code> and <code>Es256Jose</code>, and the key <code>Rsa</code> with the modulus and the exponent. <code>Es256Jose</code> is the 64-byte form of JOSE. <code>Es256</code> stays the DER form of WebAuthn. Each verifier supports only the algorithms of its crate.</p>
   <p>The class is a record (decided on 2026-12-09). pqauth applies one rule from it by default: a session with a classical method cannot use the admin routes (<a href="features/sessions.html#SES-4">SES-4</a>). The application can write more policies that use the class, for example a route that refuses a session with a classical method.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A default limit on the assurance and the step-up of each session that started with a classical signature. Most deployments turn such a rule off. No class. An operator then cannot find the sessions that depend on a classical signature.</p>
