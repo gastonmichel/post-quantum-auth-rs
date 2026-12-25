@@ -183,3 +183,11 @@ export async function ses_5_the_example_for_a_step_up_is_correct(
     }
   }
 }
+
+declare const assertion: Parameters<typeof client.passkeys.signInVerify>[0];
+
+export async function pky_14_a_passkey_sign_in_can_give_second_factor_only(): Promise<boolean> {
+  const result = await client.passkeys.signInVerify(assertion);
+  // The comparison fails the examination if the operation does not have the code.
+  return result.code === "second_factor_only";
+}

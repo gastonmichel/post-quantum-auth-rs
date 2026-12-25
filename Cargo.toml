@@ -41,6 +41,7 @@ members = [
     "crates/features/oauth-provider",
     "crates/features/organizations",
     "crates/features/passkeys",
+    "crates/interop/classical-webauthn",
 ]
 
 [workspace.package]
@@ -84,6 +85,10 @@ rustls = { version = "0.23.48", default-features = false, features = ["std"] }
 worker = { version = "0.9", default-features = false }
 # NFC for passwords (CRD-3). Only pqauth-credentials links it.
 unicode-normalization = { version = "0.1", default-features = false }
+# The classical verification of the passkeys (PKY-14). Only pqauth-interop-classical-webauthn
+# links them (POL-1, DEP-3). The exact pins are intentional. Each upgrade is a reviewed change.
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+ed25519-dalek = { version = "=3.0.0", default-features = false }
 # The internal crates (WS-1). A crate that can be published must give a version.
 pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
 pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }
@@ -111,6 +116,7 @@ pqauth-api-keys = { path = "crates/features/api-keys", version = "0.0.0" }
 pqauth-tokens = { path = "crates/features/tokens", version = "0.0.0" }
 pqauth-oauth-client = { path = "crates/features/oauth-client", version = "0.0.0" }
 pqauth-passkeys = { path = "crates/features/passkeys", version = "0.0.0" }
+pqauth-interop-classical-webauthn = { path = "crates/interop/classical-webauthn", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

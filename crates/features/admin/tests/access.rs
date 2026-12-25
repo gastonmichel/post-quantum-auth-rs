@@ -216,6 +216,31 @@ fn ses_4_a_session_with_a_classical_method_gives_permission_denied_with_a_detail
 }
 
 #[test]
+fn pky_14_an_administrator_after_a_classical_passkey_step_up_gets_permission_denied() {
+    each_route(
+        |_| {},
+        |world, route| {
+            let user = world.user(1);
+            world.give(user, &["admin"]);
+            let answer = send(world, &world.session(user, Proof::ClassicalPasskey), route);
+            assert_eq!(answer.code(), DENIED, "{}", name(route));
+            let detail = answer.body["detail"].as_str().unwrap();
+            assert!(detail.contains("classical"), "{detail}");
+        },
+    );
+    // With `accept_classical`, the classical passkey is a second factor at assurance 2.
+    each_route(
+        |config| config.accept_classical = true,
+        |world, route| {
+            let user = world.user(1);
+            world.give(user, &["admin"]);
+            let answer = send(world, &world.session(user, Proof::ClassicalPasskey), route);
+            assert!(answer.status < 300, "{}: {answer:?}", name(route));
+        },
+    );
+}
+
+#[test]
 fn ses_4_accept_classical_removes_only_the_check_of_the_classical_method() {
     each_route(
         |config| config.accept_classical = true,

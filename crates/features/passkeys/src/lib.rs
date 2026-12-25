@@ -16,6 +16,7 @@
 pub mod assertion;
 pub mod attestation_object;
 pub mod authenticator_data;
+mod classical;
 pub mod client_data;
 mod config;
 pub mod cose_key;

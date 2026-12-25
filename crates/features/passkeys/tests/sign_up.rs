@@ -868,6 +868,25 @@ fn pky_13_the_gates_of_the_sign_in_apply() {
     assert_eq!(world.stored(user).len(), 1);
 }
 
+#[test]
+fn pky_14_the_sign_up_does_not_offer_or_accept_a_classical_passkey() {
+    let verifier = Arc::new(pqauth_testkit::FakeForeignVerifier::new());
+    let world = World::sign_up_with(
+        move |config| config.classical_verifier = Some(verifier),
+        |_| {},
+        |builder, _| builder,
+    );
+    let link = world.start_sign_up(ADA, Some("Ada"));
+    let options = options(&world, &link);
+    let params = options["pubKeyCredParams"].as_array().unwrap();
+    let algorithms: Vec<i64> = params.iter().map(|p| p["alg"].as_i64().unwrap()).collect();
+    assert_eq!(algorithms, [-49, -50, -48]);
+    for authenticator in [Authenticator::es256(1), Authenticator::ed25519(2)] {
+        let (reply, user) = passkey_sign_up(&world, &link, &authenticator);
+        refused(&world, &link, &reply, user, (422, "validation_failed"));
+    }
+}
+
 /// Gives the roles of a user in the organization of the invitation.
 type ReadRoles = Box<dyn Fn(UserId) -> Vec<String> + Send>;
 

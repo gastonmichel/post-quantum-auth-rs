@@ -27,6 +27,8 @@ use world::{World, caller_with_binding};
 const VERIFIED: &[u8] = b"verified";
 /// The answer that the fake passkey verifier accepts with no user verification.
 const PRESENT: &[u8] = b"present";
+/// The answer of a classical passkey that the fake passkey verifier accepts (PKY-14).
+const CLASSICAL: &[u8] = b"classical";
 
 /// A fake feature: its gate asks each user for a passkey or a TOTP code, its passkey verifier
 /// accepts [`VERIFIED`] and [`PRESENT`], its TOTP verifier accepts [`CODE`], and it gives `rule`
@@ -83,6 +85,7 @@ impl FactorVerifier for PasskeyVerifier {
             match body {
                 VERIFIED => Ok(FactorProof::new(Strength::PostQuantum, true)),
                 PRESENT => Ok(FactorProof::new(Strength::PostQuantum, false)),
+                CLASSICAL => Ok(FactorProof::new(Strength::Classical, false)),
                 _ => Err(AuthError::new(ErrorCode::InvalidCredentials)),
             }
         })
@@ -262,6 +265,24 @@ fn pky_12_tfa_8_a_passkey_after_a_different_first_factor_satisfies_each_rule() {
         let token = answer(&world, (id, &binding), PRESENT);
         assert!(token.is_ok(), "{rule:?}: {token:?}");
         assert_eq!(world.ports.store.session_count(user), 1);
+    }
+}
+
+#[test]
+fn pky_14_tfa_8_a_classical_passkey_satisfies_each_rule_and_the_session_is_classical() {
+    for rule in [
+        SecondFactorRule::Necessary,
+        SecondFactorRule::NecessaryNotMailbox,
+    ] {
+        let world = world(rule);
+        let user = world.user(1);
+        let (id, binding) = pending(&world, user);
+        let token = answer(&world, (id, &binding), CLASSICAL).unwrap();
+        let cx = world.cx_with_token(&token);
+        let resolved = cx.session().unwrap();
+        // A passkey is not the mailbox. The session is classical (SES-4).
+        assert_eq!(resolved.session.assurance, 2, "{rule:?}");
+        assert!(resolved.session.classical, "{rule:?}");
     }
 }
 

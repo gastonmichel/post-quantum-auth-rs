@@ -1,9 +1,12 @@
 //! The configuration of the passkeys and its check at the start (PKY-9).
 
+use std::sync::Arc;
+
 use pqauth_codec::base64url;
 use pqauth_codec::origin::Origin;
 use pqauth_core::ConfigProblem;
 use pqauth_core::feature::FeatureId;
+use pqauth_core::ports::ForeignVerifier;
 
 use crate::store::DEFAULT_MAX_PASSKEYS;
 
@@ -71,6 +74,15 @@ pub struct PasskeysConfig {
     /// The setting must have the credentials feature, because that feature sends the link of the
     /// sign-up. Without it, the server does not start.
     pub sign_up_with_passkey: bool,
+    /// The verifier of the classical passkeys, ES256 and Ed25519 (PKY-14). The default is
+    /// `None`: the server accepts only ML-DSA passkeys.
+    ///
+    /// The cargo feature `interop-classical-webauthn` of the facade supplies the verifier. The
+    /// application must also set it here. Thus a cargo feature that a different crate enables
+    /// changes nothing. With the verifier, the server gives a warning at the start.
+    ///
+    /// A classical passkey is only a second factor. It never signs in alone (PKY-8).
+    pub classical_verifier: Option<Arc<dyn ForeignVerifier>>,
 }
 
 impl PasskeysConfig {
@@ -84,6 +96,7 @@ impl PasskeysConfig {
             max_passkeys: DEFAULT_MAX_PASSKEYS,
             permit_backward_counter: false,
             sign_up_with_passkey: false,
+            classical_verifier: None,
         }
     }
 }

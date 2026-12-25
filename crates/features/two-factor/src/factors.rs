@@ -66,7 +66,8 @@ impl SignInGate for Gate {
             if totp {
                 methods.push(FactorKind::Totp);
             }
-            if passkey {
+            // PKY-14: the gate offers only a passkey that the server can verify.
+            if passkey && has_passkey(cx, user).await? {
                 methods.push(FactorKind::Passkey);
             }
             methods.push(FactorKind::RecoveryCode);
@@ -269,14 +270,26 @@ pub(crate) async fn has_passkey(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthE
     Ok(false)
 }
 
+/// Gives `true` if `user` has a stored passkey, also one that the server cannot verify at this
+/// time (PKY-14).
+async fn has_enrolled_passkey(cx: &Cx<'_>, user: UserId) -> Result<bool, AuthError> {
+    for verifier in cx.auth().contracts().factor_verifiers() {
+        if verifier.kind() == FactorKind::Passkey && verifier.enrolled(cx, user).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Gives `true` if the passkey is a second factor of `user`: the choice is on and the user has
-/// a passkey (PKY-12).
+/// a passkey (PKY-12). A passkey that the server cannot verify at this time also counts. Thus a
+/// change of the configuration does not remove a second factor (PKY-14).
 pub(crate) async fn passkey_factor(
     cx: &Cx<'_>,
     store: &dyn TwoFactorStore,
     user: UserId,
 ) -> Result<bool, AuthError> {
-    Ok(store.has_passkey_factor(user).await? && has_passkey(cx, user).await?)
+    Ok(store.has_passkey_factor(user).await? && has_enrolled_passkey(cx, user).await?)
 }
 
 /// Gives `true` if `user` has an active TOTP factor.

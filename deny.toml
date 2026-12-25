@@ -32,6 +32,10 @@ exceptions = [
     { allow = ["ISC"], crate = "rustls-webpki" },
     { allow = ["ISC"], crate = "untrusted" },
     { allow = ["BSD-3-Clause"], crate = "subtle" },
+    # The Ed25519 verification of the classical passkeys (PKY-14). Only the interop crate links
+    # them (DEP-3).
+    { allow = ["BSD-3-Clause"], crate = "curve25519-dalek" },
+    { allow = ["BSD-3-Clause"], crate = "ed25519-dalek" },
 ]
 
 [sources]

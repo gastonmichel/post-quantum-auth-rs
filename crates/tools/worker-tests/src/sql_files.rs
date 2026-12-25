@@ -274,6 +274,7 @@ pub const SQL_FILES: &[(&str, &str)] = files![
     "passkeys/factor_challenge_find.sql",
     "passkeys/passkey_create.sql",
     "passkeys/passkey_delete.sql",
+    "passkeys/passkey_delete_if_any_other.sql",
     "passkeys/passkey_delete_if_other.sql",
     "passkeys/passkey_find.sql",
     "passkeys/passkey_rename.sql",

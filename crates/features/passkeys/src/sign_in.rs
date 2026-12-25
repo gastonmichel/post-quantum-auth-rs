@@ -106,6 +106,18 @@ impl PasskeysFeature {
             Ok(checked) => checked,
             Err(Refusal::Error(error)) => return Err(error),
             Err(Refusal::Failed(subject)) => return Err(failed(cx, subject).await),
+            Err(Refusal::Classical { subject, correct }) => {
+                // PKY-14: a correct signature of a classical passkey uses the challenge.
+                let claimed_at = crate::support::now(auth)?;
+                if !auth.store().claim_challenge(found.id, claimed_at).await? {
+                    return Err(invalid_token());
+                }
+                let error = failed(cx, subject).await;
+                if correct {
+                    return Err(AuthError::new(ErrorCode::SecondFactorOnly));
+                }
+                return Err(error);
+            }
         };
 
         // The store reads take time. Thus the claim reads the clock again (ARC-6).
@@ -197,11 +209,58 @@ impl PasskeysFeature {
         // give the same error. The server does one signature verification in each case (QA-7).
         let known = self.store.find_passkey(&raw_id).await?;
         let subject = known.as_ref().map(|passkey| passkey.user_id);
+        // PKY-14: a classical passkey never signs in. Only its holder learns that it is correct.
+        let classical_sign_in = known.as_ref().filter(|passkey| {
+            owner.is_none()
+                && !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
+                && self.verifiable(passkey)
+        });
+        if let Some(passkey) = classical_sign_in {
+            let of_handle = handle.is_some()
+                && usable(passkey, handle.as_deref(), Some(passkey.user_id), true)?;
+            let message = [auth_data.as_slice(), checked.digest()].concat();
+            let signed_by_passkey =
+                of_handle && self.signed_classical(passkey, &message, &signature) == Some(true);
+            // QA-7: the same work as each other failure.
+            let _ = signed(None, &auth_data, checked.digest(), &signature);
+            // PKY-14: a wrong passkey gives the answer of an unknown credential. Thus a second
+            // request with the same challenge does not show that the credential exists.
+            if !signed_by_passkey {
+                return Err(Refusal::Failed(subject));
+            }
+            // PKY-4: a counter that goes backward can show a clone.
+            let mut correct = true;
+            if !sign_count_accepted(passkey.sign_count, flags.sign_count()) {
+                record_event(cx, EventKind::PasskeyCloneSuspected, passkey).await;
+                correct = self.config.permit_backward_counter;
+            }
+            return Err(Refusal::Classical { subject, correct });
+        }
         let usable = match known {
-            Some(passkey) if usable(&passkey, handle.as_deref(), owner)? => Some(passkey),
+            Some(passkey)
+                if usable(
+                    &passkey,
+                    handle.as_deref(),
+                    owner,
+                    self.verifiable(&passkey),
+                )? =>
+            {
+                Some(passkey)
+            }
             _ => None,
         };
-        let verified = signed(usable.as_ref(), &auth_data, checked.digest(), &signature);
+        // PKY-14: the foreign verifier verifies a classical passkey.
+        let classical = usable
+            .as_ref()
+            .filter(|passkey| !ML_DSA_ALGORITHMS.contains(&passkey.algorithm));
+        let verified = match classical {
+            Some(passkey) => {
+                let message = [auth_data.as_slice(), checked.digest()].concat();
+                self.signed_classical(passkey, &message, &signature)
+                    .unwrap_or_else(|| signed(None, &auth_data, checked.digest(), &signature))
+            }
+            None => signed(usable.as_ref(), &auth_data, checked.digest(), &signature),
+        };
         let Some(passkey) = usable.filter(|_| verified) else {
             return Err(Refusal::Failed(subject));
         };
@@ -324,13 +383,19 @@ impl PasskeysFeature {
 
 /// Verifies the signature with the key of `passkey`. With no usable key, it verifies with a key
 /// of zeros and gives `false`. Thus each failure does the same work (QA-7).
+///
+/// The stored algorithm must be the algorithm of the key (PKY-14). If not, the key is not usable.
 fn signed(
     passkey: Option<&StoredPasskey>,
     auth_data: &[u8],
     digest: &[u8; 32],
     signature: &[u8],
 ) -> bool {
-    let key = passkey.and_then(|passkey| cose_key::parse(&passkey.public_key).ok());
+    let key = passkey.and_then(|passkey| {
+        let key = cose_key::parse(&passkey.public_key).ok()?;
+        let same = key.algorithm().cose_id() == i64::from(passkey.algorithm);
+        same.then_some(key)
+    });
     if let Some(key) = &key {
         return assertion::verify(key, auth_data, digest, signature).is_ok();
     }
@@ -346,10 +411,14 @@ fn signed(
 /// For a second factor or a step-up of `owner`, the passkey must belong to `owner`. The server
 /// knows the user, thus a missing user handle is permitted. A different user handle is an error
 /// (PKY-12).
+///
+/// A classical passkey that the server can verify (`verifiable`) can answer only for an owner
+/// (PKY-14).
 fn usable(
     passkey: &StoredPasskey,
     handle: Option<&[u8]>,
     owner: Option<UserId>,
+    verifiable: bool,
 ) -> Result<bool, AuthError> {
     let expected = user_handle(&passkey.user_id.to_string())?;
     let same = match handle {
@@ -357,7 +426,9 @@ fn usable(
         None => owner.is_some(),
     };
     let of_owner = owner.is_none_or(|owner| owner == passkey.user_id);
-    Ok(same && of_owner && ML_DSA_ALGORITHMS.contains(&passkey.algorithm))
+    let ml_dsa = ML_DSA_ALGORITHMS.contains(&passkey.algorithm);
+    let classical = owner.is_some() && verifiable;
+    Ok(same && of_owner && (ml_dsa || classical))
 }
 
 /// An assertion after the checks of [`PasskeysFeature::check_assertion`].
@@ -379,6 +450,15 @@ pub(crate) enum Refusal {
     /// A failed check of the credential. The value is the user of a known passkey. The caller
     /// gives one error for each such failure (QA-7).
     Failed(Option<UserId>),
+    /// A sign-in with a classical passkey of a user and a correct signature (PKY-14). `correct`
+    /// is `true` if also the counter is correct, or if the setting permits a counter that goes
+    /// backward.
+    Classical {
+        /// The user of the passkey.
+        subject: Option<UserId>,
+        /// `true` if the passkey is correct.
+        correct: bool,
+    },
 }
 
 impl From<AuthError> for Refusal {

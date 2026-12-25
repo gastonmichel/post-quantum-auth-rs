@@ -62,7 +62,7 @@ Content-Type: application/problem+json
   <tr><td>A media type that is not permitted</td><td class="num">415</td><td><code>malformed_request</code></td></tr>
   <tr><td>A known path with a different method</td><td class="num">405</td><td><code>not_found</code>, with <code>Allow</code></td></tr>
   <tr><td>Unauthenticated</td><td class="num">401</td><td><code>unauthenticated</code>, <code>invalid_credentials</code>, <code>invalid_token</code></td></tr>
-  <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code>, <code>account_disabled</code> (with <code>disabled_until</code> if the ban has an end time, <a href="features/organizations.html#ADM-2">ADM-2</a>)</td></tr>
+  <tr><td>Forbidden</td><td class="num">403</td><td><code>reauthentication_required</code>, <code>email_not_verified</code>, <code>origin_not_allowed</code>, <code>permission_denied</code>, <code>account_disabled</code> (with <code>disabled_until</code> if the ban has an end time, <a href="features/organizations.html#ADM-2">ADM-2</a>), <code>second_factor_only</code> (a correct classical passkey on the sign-in, <a href="features/passkeys.html#PKY-14">PKY-14</a>)</td></tr>
   <tr><td>Not found</td><td class="num">404</td><td><code>not_found</code></td></tr>
   <tr><td>Conflict</td><td class="num">409</td><td><code>already_exists</code>, <code>last_sign_in_method</code>, <code>conflict</code> (a purge that a row of the application stops, or a purge plan that is not valid, <a href="07-storage.html#STO-19">STO-19</a>)</td></tr>
   <tr><td>Gone</td><td class="num">410</td><td><code>challenge_expired</code>, <code>challenge_consumed</code></td></tr>
@@ -184,9 +184,10 @@ Content-Type: application/problem+json
     <li><code>providers</code>: the identifier and the name of each provider.</li>
     <li><code>password_policy</code>: the minimum and the maximum length.</li>
     <li><code>relaxed_device_confirmation</code>: <code>true</code> if the application permits a typed code in place of the link.</li>
+    <li><code>classical_passkeys</code>: <code>true</code> if the server accepts classical passkeys as a second factor (<a href="features/passkeys.html#PKY-14">PKY-14</a>). The field is absent with no passkeys feature.</li>
     <li><code>organization_roles</code> and <code>global_roles</code>: the name and the permissions of each role.</li>
   </ul>
-  <p>Each feature adds its own values through the kernel trait <code>Feature</code>. The item for classical passkeys comes with the passkeys in milestone 2.</p>
+  <p>Each feature adds its own values through the kernel trait <code>Feature</code>.</p>
   <p>Clients can use this document to show the correct options. Without the document, the application configures the options of its client itself.</p>
   <p>Other pages say that the capabilities document shows a setting. Those statements apply only when the route is enabled. The warnings of the builder do not depend on this route.</p>
   <p class="alt"><b>Rejected</b> A public document with all fields (the earlier draft). A public document with only the fields that a sign-in page uses, and a second document for administrators (this was the recommendation).</p>

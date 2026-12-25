@@ -24,6 +24,7 @@ pub struct Hooks {
     after_rename: Arc<Mutex<Option<Step>>>,
     after_use: Arc<Mutex<Option<Step>>>,
     after_delete: Arc<Mutex<Option<Step>>>,
+    before_conditional_delete: Arc<Mutex<Option<Step>>>,
     before_use: Arc<Mutex<Option<Step>>>,
 }
 
@@ -59,6 +60,12 @@ impl Hooks {
     /// passkeys of a deny (PKY-11).
     pub fn after_delete(&self, step: impl FnOnce() + Send + 'static) {
         set(&self.after_delete, step);
+    }
+
+    /// Runs `step` one time, immediately before the next deletion that examines the other
+    /// passkeys of the user (PKY-10, PKY-14).
+    pub fn before_conditional_delete(&self, step: impl FnOnce() + Send + 'static) {
+        set(&self.before_conditional_delete, step);
     }
 }
 
@@ -217,7 +224,17 @@ impl PasskeyStore for HookedStore {
         user: UserId,
         id: PasskeyId,
     ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        run(&self.hooks.before_conditional_delete);
         self.inner.delete_passkey_if_other(user, id)
+    }
+
+    fn delete_passkey_if_any_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        run(&self.hooks.before_conditional_delete);
+        self.inner.delete_passkey_if_any_other(user, id)
     }
 
     fn revoke_passkeys_added_since(

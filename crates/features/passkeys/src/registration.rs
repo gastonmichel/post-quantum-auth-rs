@@ -99,9 +99,10 @@ impl PasskeysFeature {
                 display_name,
             },
             challenge: base64url::encode(&bytes),
-            pub_key_cred_params: OFFERED
-                .iter()
-                .map(|&alg| CredentialParameters {
+            pub_key_cred_params: self
+                .offered()
+                .into_iter()
+                .map(|alg| CredentialParameters {
                     kind: PUBLIC_KEY.to_owned(),
                     alg,
                 })
@@ -156,7 +157,9 @@ impl PasskeysFeature {
                 .collect::<Vec<_>>(),
         };
         client_data::verify(&client_data, &expected).map_err(refused_by)?;
-        let passkey = self.checked_passkey(cx, user.id, &credential, input.name, now)?;
+        let offered = self.offered();
+        let passkey =
+            self.checked_passkey_of(cx, (user.id, &credential), input.name, now, &offered)?;
 
         // One batch claims the challenge and writes the passkey (PKY-9). The batch examines the
         // expiry at the time of the write.
@@ -191,6 +194,19 @@ impl PasskeysFeature {
         name: Option<String>,
         now: pqauth_types::Timestamp,
     ) -> Result<StoredPasskey, AuthError> {
+        self.checked_passkey_of(cx, (user, credential), name, now, &OFFERED)
+    }
+
+    /// Does the checks of [`Self::checked_passkey`]. The algorithm of the key must be one of
+    /// `offered` (PKY-9, PKY-14).
+    pub(crate) fn checked_passkey_of(
+        &self,
+        cx: &Cx<'_>,
+        (user, credential): (UserId, &RegistrationCredential),
+        name: Option<String>,
+        now: pqauth_types::Timestamp,
+        offered: &[i32],
+    ) -> Result<StoredPasskey, AuthError> {
         if credential.kind != PUBLIC_KEY {
             return Err(refused("the type is not public-key"));
         }
@@ -210,9 +226,14 @@ impl PasskeysFeature {
         if id != attested.credential_id() || raw_id != attested.credential_id() {
             return Err(refused("id and rawId are not the credential id"));
         }
-        let key = cose_key::parse(attested.public_key()).map_err(refused_by)?;
-        let algorithm = i32::try_from(key.algorithm().cose_id()).map_err(|_| internal())?;
-        if !OFFERED.contains(&algorithm) {
+        let algorithm = match cose_key::parse(attested.public_key()) {
+            Ok(key) => i32::try_from(key.algorithm().cose_id()).map_err(|_| internal())?,
+            Err(error) => match self.classical_algorithm(attested.public_key()) {
+                Some(algorithm) => algorithm?,
+                None => return Err(refused_by(error)),
+            },
+        };
+        if !offered.contains(&algorithm) {
             return Err(refused("the server did not offer the algorithm"));
         }
         let cred_props = credential.extensions.as_ref();

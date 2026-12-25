@@ -91,7 +91,7 @@
   <header><span class="id">PKY-3</span><span class="chip later">Milestone 2</span><h3>Classical passkeys have a label, and a policy can refuse them</h3></header>
   <ul>
     <li>Each credential stores its algorithm. A sign-in with the credential records <code>strength: classical</code> or <code>post_quantum</code> on the session (<a href="sessions.html#SES-4">SES-4</a>).</li>
-    <li><code>passkeys.require_post_quantum_for</code> lets an application make an ML-DSA credential necessary for selected roles or operations.</li>
+    <li>The rules of <a href="sessions.html#SES-4">SES-4</a> let an application refuse a session with a classical method. The admin routes refuse it by default. Thus the passkeys feature has no setting of its own for this (changed on 2026-12-24).</li>
     <li>The capabilities document says if the server accepts classical passkeys. Thus the client can explain a failed registration.</li>
     <li>The passkey list of the user shows the classical credentials. Thus an application can ask the user to replace them when authenticators start to support ML-DSA.</li>
   </ul>
@@ -347,6 +347,60 @@
     <li>The events are those of a sign-up with a password, and <code>passkey_created</code>. The server sends no <code>PasskeyChanged</code>, because the person just used the mailbox.</li>
   </ul>
   <p class="alt"><b>Rejected</b> A separate start route for this sign-up: it sends the same message and has the same rules. A user row before the registration: an abandoned sign-up then leaves a user with no sign-in method.</p>
+</article>
+
+<article class="decision" id="PKY-14">
+  <header><span class="id">PKY-14</span><span class="chip agreed">Agreed</span><h3>The classical passkey as a second factor</h3></header>
+  <p>PKY-8 gives the rule. You decided on 2026-12-24 that the interop crate accepts ES256 and Ed25519. The other details are from the same date.</p>
+  <p><strong>The crate and the configuration:</strong></p>
+  <ul>
+    <li><code>pqauth-interop-classical-webauthn</code> uses <code>p256</code> for ES256 and <code>ed25519-dalek</code> for Ed25519. It implements the port <code>ForeignVerifier</code> (<a href="../04-cryptography.html#CRY-10">CRY-10</a>). It only verifies.</li>
+    <li>The cargo feature of the facade supplies the verifier. The application must also give the verifier to the passkeys feature. Thus a cargo feature that a different crate enables changes nothing.</li>
+    <li>Without the verifier, the server accepts only ML-DSA passkeys. With it, the server gives a warning at the start.</li>
+    <li>The capabilities document says if the server accepts classical passkeys.</li>
+    <li>The setting is <code>classical_verifier</code> of the passkeys feature. The facade feature is <code>interop-classical-webauthn</code>, and it does not enable the passkeys feature.</li>
+  </ul>
+  <p><strong>The keys and the signatures:</strong></p>
+  <ul>
+    <li>An ES256 key contains only the key type 2 (EC2), the algorithm -7, the curve 1 (P-256) and the two coordinates of 32 bytes. The point must be on the curve.</li>
+    <li>An Ed25519 key contains only the key type 1 (OKP), the algorithm -8, the curve 6 and the key of 32 bytes. A key of small order is refused.</li>
+    <li>An ES256 signature is in the DER form of WebAuthn. A signature with a high <code>s</code> is correct, because authenticators make such signatures.</li>
+    <li>Ed25519 uses the strict verification of <code>ed25519-dalek</code>.</li>
+    <li>At the registration, the verifier examines the key. A key that it refuses gives <code>validation_failed</code>.</li>
+    <li>The stored algorithm must be the algorithm of the key. If not, the server refuses the answer.</li>
+  </ul>
+  <p><strong>The registration:</strong></p>
+  <ul>
+    <li>The options of PKY-9 offer the two algorithms after the ML-DSA algorithms, in the sequence of PKY-2. All other rules of PKY-9 apply.</li>
+    <li>The answer and the list show the strength <code>classical</code>. A new classical passkey is not a second factor until the user turns it on (PKY-12).</li>
+    <li>The sign-up of PKY-13 does not offer these algorithms. It refuses a classical key with <code>validation_failed</code>.</li>
+  </ul>
+  <p><strong>The second factor and the step-up:</strong></p>
+  <ul>
+    <li>The rules of PKY-12 apply. The options contain the classical passkeys and the ML-DSA passkeys of the user. The method is <code>passkey</code> with the strength <code>classical</code>.</li>
+    <li>For a step-up, the server ignores the user verification of a classical passkey. The step-up has assurance 2 only if the session has a method that is not a passkey. If not, it has assurance 1.</li>
+    <li>A step-up with a classical passkey marks the session as classical (<a href="sessions.html#SES-4">SES-4</a>). Thus an administrator must use a different factor for the admin routes.</li>
+  </ul>
+  <p><strong>The sign-in:</strong></p>
+  <ul>
+    <li>A classical passkey never starts a sign-in, and it is not a sign-in method (PKY-10). The user can always delete it, but the rule for a necessary second factor still applies.</li>
+    <li>While the rule applies and the choice is on, the last passkey of any algorithm stays. The deletion of the last one gives <code>conflict</code>.</li>
+    <li>If the server has no verifier, the last ML-DSA passkey stays in this case, because a classical passkey cannot answer.</li>
+    <li>If the passkey is also the last sign-in method, the error is <code>last_sign_in_method</code>.</li>
+    <li>A browser can offer a classical passkey on the sign-in page, because the options have no list. If all the checks and the signature are correct, the error is <code>second_factor_only</code>. The application then asks for the password or the email link.</li>
+    <li>In each other case, the error and the state of the challenge are those of PKY-10. Thus only the holder of the passkey can see the difference.</li>
+    <li>A correct signature uses the challenge. A wrong signature does not use it, as for an unknown credential.</li>
+    <li>Cost to know: with the verifier, a wrong signature of a classical passkey takes a little longer than an unknown credential. A person must know the credential id to measure this.</li>
+    <li>The status of <code>second_factor_only</code> is <code>403</code> (<a href="../06-http-api.html#API-3">API-3</a>). A counter that goes backward follows the setting of PKY-10.</li>
+  </ul>
+  <p><strong>If the application removes the verifier:</strong></p>
+  <ul>
+    <li>The classical passkeys stay in the database and in the list, but the server cannot verify them.</li>
+    <li>If the choice of PKY-12 is on, the user still has a second factor. The gate then offers the recovery codes and each other factor of the user, but no email code. Thus a change of the configuration does not remove a second factor.</li>
+    <li>The verifier of the method <code>passkey</code> tells the kernel that the user has the factor, also when it cannot answer. The kernel method is <code>FactorVerifier::enrolled</code>.</li>
+    <li>Without the verifier, a classical passkey does not let the user turn on the choice. Under a rule, it does not let the user delete TOTP. The setting <code>refuse_codes_with_passkey</code> then does not refuse a code.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> To start the verifier with only the cargo feature. To end the second factor of a user when the application removes the verifier. Only ES256 (the recommendation), which brings four crates fewer.</p>
 </article>
 
 <article class="decision" id="PKY-5">

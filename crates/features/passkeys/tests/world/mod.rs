@@ -87,6 +87,11 @@ impl World {
         Self::instance(|_| {}, false, false, true)
     }
 
+    /// Makes a world with the fake two-factor feature and a change of the configuration.
+    pub fn with_passkey_factor_and(change: impl FnOnce(&mut PasskeysConfig)) -> Self {
+        Self::instance(change, false, false, true)
+    }
+
     fn instance(
         change: impl FnOnce(&mut PasskeysConfig),
         failing_mailer: bool,

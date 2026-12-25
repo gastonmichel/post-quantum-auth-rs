@@ -1,0 +1,19 @@
+[package]
+name = "pqauth-interop-classical-webauthn"
+description = "Classical passkeys for pqauth, only as a second factor: verify-only ES256 and Ed25519 (PKY-14)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+p256.workspace = true
+pqauth-core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

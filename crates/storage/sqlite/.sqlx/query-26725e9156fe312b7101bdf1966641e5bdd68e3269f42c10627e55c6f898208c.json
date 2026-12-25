@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Deletes a passkey of a user that is not deleted, only if the user has a different passkey of\n-- any algorithm (PKY-12, PKY-14, STO-19). Thus the last passkey stays as a second factor.\n-- SQLite runs one write at a time. Thus of two deletions of the last two passkeys, the second\n-- one sees the result of the first one. The transports go with the passkey (STO-14).\n-- Parameters: ? the passkey, ? the user.\nDELETE FROM pqauth_passkeys\nWHERE id = ? AND user_id = ?\n    AND EXISTS (\n        SELECT 1 FROM pqauth_principals AS pr\n        WHERE pr.id = pqauth_passkeys.user_id AND pr.deleted_at IS NULL\n    )\n    AND EXISTS (\n        SELECT 1 FROM pqauth_passkeys AS other\n        WHERE other.user_id = pqauth_passkeys.user_id\n            AND other.id <> pqauth_passkeys.id\n    )\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "26725e9156fe312b7101bdf1966641e5bdd68e3269f42c10627e55c6f898208c"
+}

@@ -117,8 +117,10 @@ pub fn authenticator_data(data: &[u8]) {
 }
 
 /// An accepted COSE key encodes again to the same bytes as `{1: 7, 3: alg, -1: pub}`, and the
-/// length of `pub` is the length of FIPS 204 for the algorithm (PKY-1).
+/// length of `pub` is the length of FIPS 204 for the algorithm (PKY-1). The same input also goes
+/// to the parser of the classical keys (PKY-14).
 pub fn cose_key(data: &[u8]) {
+    classical_cose_key(data);
     let Ok(key) = cose_key::parse(data) else {
         return;
     };
@@ -133,6 +135,31 @@ pub fn cose_key(data: &[u8]) {
     encoded.extend(u16::try_from(len).unwrap().to_be_bytes());
     encoded.extend(key.public_key());
     assert_eq!(encoded, data);
+}
+
+/// An accepted classical COSE key encodes again to the same bytes as
+/// `{1: 2, 3: -7, -1: 1, -2: x, -3: y}` or `{1: 1, 3: -8, -1: 6, -2: x}` (PKY-14). The ML-DSA
+/// parser refuses it.
+pub fn classical_cose_key(data: &[u8]) {
+    let Ok(key) = cose_key::parse_classical(data) else {
+        return;
+    };
+    let encoded = match key {
+        cose_key::ClassicalKey::Es256 { x, y } => {
+            let mut encoded = vec![0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20];
+            encoded.extend(x);
+            encoded.extend([0x22, 0x58, 0x20]);
+            encoded.extend(y);
+            encoded
+        }
+        cose_key::ClassicalKey::Ed25519 { x } => {
+            let mut encoded = vec![0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20];
+            encoded.extend(x);
+            encoded
+        }
+    };
+    assert_eq!(encoded, data);
+    assert!(cose_key::parse(data).is_err());
 }
 
 /// An accepted attestation object encodes again to the same bytes from its three members, and

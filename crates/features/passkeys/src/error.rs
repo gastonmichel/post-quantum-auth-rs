@@ -51,8 +51,12 @@ pub enum PasskeyError {
     /// The algorithm of the COSE key is not an ML-DSA algorithm. A later crate adds ES256 and
     /// Ed25519 as a second factor (PKY-8).
     UnsupportedAlgorithm,
-    /// The key type of an ML-DSA key is not 7 (AKP).
+    /// The key type of an ML-DSA key is not 7 (AKP). The key type of an ES256 key is not 2
+    /// (EC2), or the key type of an Ed25519 key is not 1 (OKP) (PKY-14).
     UnsupportedKeyType,
+    /// The curve of an ES256 key is not 1 (P-256), or the curve of an Ed25519 key is not 6
+    /// (PKY-14).
+    UnsupportedCurve,
     /// The COSE key has a parameter other than the key type, the algorithm and the public key
     /// (PKY-1).
     UnexpectedCoseKeyParameter,
@@ -89,6 +93,7 @@ impl fmt::Display for PasskeyError {
             Self::MalformedCoseKey => "malformed COSE key",
             Self::UnsupportedAlgorithm => "unsupported algorithm",
             Self::UnsupportedKeyType => "unsupported key type",
+            Self::UnsupportedCurve => "unsupported curve",
             Self::UnexpectedCoseKeyParameter => "unexpected COSE key parameter",
             Self::InvalidPublicKeyLength => "public key length does not agree with the algorithm",
             Self::MalformedAttestationObject => "malformed attestation object",

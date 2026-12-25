@@ -499,6 +499,8 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         pky_13_one_challenge_as_the_link_and_as_the_challenge_writes_nothing,
         pky_10_delete_passkey_if_other_keeps_the_last_ml_dsa_passkey,
         pky_10_concurrent_deletions_of_the_last_two_ml_dsa_passkeys_keep_one,
+        pky_14_delete_passkey_if_any_other_keeps_the_last_passkey,
+        pky_14_concurrent_deletions_of_the_last_two_passkeys_keep_one,
         pky_11_revoke_deletes_the_new_passkeys_and_the_sessions_and_ends_the_open_challenges,
         sto_19_revoke_changes_nothing_for_a_deleted_user,
         pky_10_a_use_that_keeps_the_counter_writes_the_time_and_the_flag,

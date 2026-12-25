@@ -381,6 +381,18 @@ pub trait PasskeyStore: MaybeSend + MaybeSync {
         id: PasskeyId,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
 
+    /// Deletes the passkey `id` of `user` with its transports, only if the user has a different
+    /// passkey of any algorithm (PKY-12, PKY-14, STO-14). One statement, or one batch that
+    /// locks the user first (STO-3).
+    ///
+    /// Thus the last passkey stays as a second factor. Gives `false`, and deletes nothing, for
+    /// the last passkey, for a passkey of a different user and for a deleted user (STO-19).
+    fn delete_passkey_if_any_other(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+
     /// Removes what a person got from a denied sign-in that completed (PKY-11, SES-11). One
     /// batch that locks the user first (STO-3):
     ///

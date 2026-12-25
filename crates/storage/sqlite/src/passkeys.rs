@@ -464,6 +464,19 @@ pub async fn delete_passkey_if_other(
     changes_one(store, delete).await
 }
 
+pub async fn delete_passkey_if_any_other(
+    store: &impl ListStore,
+    user: UserId,
+    passkey: PasskeyId,
+) -> Result<bool, StoreError> {
+    let delete = statement!(
+        "sql/passkeys/passkey_delete_if_any_other.sql",
+        text(passkey),
+        text(user),
+    );
+    changes_one(store, delete).await
+}
+
 pub async fn revoke_passkeys_added_since(
     store: &impl ListStore,
     user: UserId,
@@ -646,6 +659,14 @@ macro_rules! passkey_store {
                     id: PasskeyId,
                 ) -> BoxFuture<'_, Result<bool, StoreError>> {
                     Box::pin(lists::delete_passkey_if_other(self, user, id))
+                }
+
+                fn delete_passkey_if_any_other(
+                    &self,
+                    user: UserId,
+                    id: PasskeyId,
+                ) -> BoxFuture<'_, Result<bool, StoreError>> {
+                    Box::pin(lists::delete_passkey_if_any_other(self, user, id))
                 }
 
                 fn revoke_passkeys_added_since(

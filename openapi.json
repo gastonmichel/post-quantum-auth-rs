@@ -586,6 +586,16 @@
           "api_version": {
             "type": "string"
           },
+          "classical_passkeys": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "crypto_suite": {
             "type": "string"
           },
@@ -24461,6 +24471,7 @@
                         "code": {
                           "enum": [
                             "wrong_browser",
+                            "second_factor_only",
                             "account_disabled",
                             "permission_denied",
                             "sign_up_not_permitted",
@@ -24473,7 +24484,7 @@
                 }
               }
             },
-            "description": "This browser did not start the sign-in. The account is disabled. The caller does not have the permission. The sign-up mode does not permit this account. The origin of the request is not trusted."
+            "description": "This browser did not start the sign-in. The passkey is only a second factor. The account is disabled. The caller does not have the permission. The sign-up mode does not permit this account. The origin of the request is not trusted."
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"

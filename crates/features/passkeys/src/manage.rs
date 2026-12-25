@@ -74,18 +74,25 @@ impl PasskeysFeature {
         let user = fresh_user(cx)?;
         let id = passkey_id(id)?;
         let passkey = self.passkey_of(user, id).await?;
-        let last_factor = self.keeps_last_factor(cx, user, &passkey).await?;
-        let free = !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
-            || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
+        let last_factor = self.keeps_last_factor(cx, user).await?;
+        let ml_dsa = ML_DSA_ALGORITHMS.contains(&passkey.algorithm);
+        let free = !ml_dsa || has_first_factor_outside(cx, user.id, FeatureId::Passkeys).await?;
+        // PKY-14: without the verifier, a classical passkey cannot answer. Thus the last ML-DSA
+        // passkey stays.
+        let answers = !ml_dsa || self.config.classical_verifier.is_some();
         let deleted = if free && !last_factor {
             self.store.delete_passkey(user.id, id).await?
+        } else if free && answers {
+            // PKY-14: a passkey of each algorithm is a second factor.
+            self.store.delete_passkey_if_any_other(user.id, id).await?
         } else {
             self.store.delete_passkey_if_other(user.id, id).await?
         };
         if !deleted {
             // The passkey is gone, or it is the last ML-DSA passkey of the user.
             self.passkey_of(user, id).await?;
-            if last_factor {
+            // PKY-14: the last sign-in method gives `last_sign_in_method`, also as the last factor.
+            if last_factor && free {
                 return Err(AuthError::new(ErrorCode::Conflict));
             }
             return Err(AuthError::new(ErrorCode::LastSignInMethod));
@@ -93,22 +100,15 @@ impl PasskeysFeature {
         Ok(passkey)
     }
 
-    /// Gives `true` if the user must keep one ML-DSA passkey as a second factor (PKY-12): the
-    /// passkey is an ML-DSA passkey, a rule of TFA-8 applies, and the choice is on.
+    /// Gives `true` if the user must keep one passkey as a second factor (PKY-12, PKY-14): a rule
+    /// of TFA-8 applies, and the choice is on. A classical passkey is also a second factor.
     ///
-    /// Then the statement that deletes the passkey examines the other ML-DSA passkeys of the user,
-    /// and refuses with `conflict` the deletion of the last one. This is also true when the user
+    /// Then the statement that deletes the passkey examines the other passkeys of the user, and
+    /// refuses with `conflict` the deletion of the last one. This is also true when the user
     /// has TOTP. The user first turns off the choice. Thus two deletions at the same time leave one
     /// passkey, and a removal of TOTP at the same time cannot remove the last factor.
-    async fn keeps_last_factor(
-        &self,
-        cx: &Cx<'_>,
-        user: &User,
-        passkey: &StoredPasskey,
-    ) -> Result<bool, AuthError> {
-        if !ML_DSA_ALGORITHMS.contains(&passkey.algorithm)
-            || second_factor_rule(cx, user.id).await? == SecondFactorRule::NotNecessary
-        {
+    async fn keeps_last_factor(&self, cx: &Cx<'_>, user: &User) -> Result<bool, AuthError> {
+        if second_factor_rule(cx, user.id).await? == SecondFactorRule::NotNecessary {
             return Ok(false);
         }
         has_passkey_choice(cx, user.id).await
