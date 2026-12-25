@@ -4,8 +4,8 @@
 //! signature is hedged: it uses 32 new random bytes from the entropy port
 //! (CRY-4). The context string comes from a closed enum, `SigContext`.
 //!
-//! [`verify_passkey`] also verifies ML-DSA-44 and ML-DSA-87, only for a WebAuthn assertion. No
-//! function signs with these two sets.
+//! [`verify_passkey`] also verifies ML-DSA-44 and ML-DSA-87 for a WebAuthn assertion, and
+//! [`verify_jws`] for an ID token (OAC-10). No function signs with these two sets.
 
 use pqauth_rt::{Entropy, EntropyError};
 use pqauth_types::Secret;
@@ -222,6 +222,30 @@ pub fn verify_passkey(
     signature: &[u8],
 ) -> Result<(), Invalid> {
     let ctx = SigContext::WebAuthn.bytes();
+    match algorithm {
+        PasskeyAlgorithm::MlDsa44 => Active::ml_dsa_44_verify(public_key, ctx, msg, signature),
+        PasskeyAlgorithm::MlDsa65 => Active::ml_dsa_65_verify(public_key, ctx, msg, signature),
+        PasskeyAlgorithm::MlDsa87 => Active::ml_dsa_87_verify(public_key, ctx, msg, signature),
+    }
+}
+
+/// Verifies a JWS signature with pure ML-DSA and the context string of [`SigContext::Jws`]
+/// (RFC 9964, OAC-10).
+///
+/// An ID token of a provider can use each parameter set of [`PasskeyAlgorithm`]. pqauth never
+/// signs with ML-DSA-44 or ML-DSA-87 (CRY-2).
+///
+/// # Errors
+///
+/// Returns `Invalid` if the public key or the signature does not have the length of
+/// `algorithm`, or if the signature is not correct for the key and the message.
+pub fn verify_jws(
+    algorithm: PasskeyAlgorithm,
+    public_key: &[u8],
+    msg: &[u8],
+    signature: &[u8],
+) -> Result<(), Invalid> {
+    let ctx = SigContext::Jws.bytes();
     match algorithm {
         PasskeyAlgorithm::MlDsa44 => Active::ml_dsa_44_verify(public_key, ctx, msg, signature),
         PasskeyAlgorithm::MlDsa65 => Active::ml_dsa_65_verify(public_key, ctx, msg, signature),

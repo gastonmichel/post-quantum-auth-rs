@@ -32,8 +32,8 @@
 <p>The script <code>spec/build-index.py</code> generates the tables below from the decision records in the other pages. Run the script after you change a decision.</p>
 
 <!-- index:start -->
-<p><strong>225 decision records:</strong> 195 agreed, 27 scheduled after milestone 1, 3 out of scope.</p>
-<h2>Agreed (195)</h2>
+<p><strong>226 decision records:</strong> 201 agreed, 22 scheduled after milestone 1, 3 out of scope.</p>
+<h2>Agreed (201)</h2>
 <p>Settled by your brief or your answers.</p>
 <div class="scroll"><table>
 <thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
@@ -180,6 +180,7 @@
 <tr><td><a href="features/oauth-client.html#OAC-6"><code>OAC-6</code></a></td><td>pqauth stores provider tokens sealed by default</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-7"><code>OAC-7</code></a></td><td>How we authenticate to the provider</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/oauth-client.html#OAC-8"><code>OAC-8</code></a></td><td>We do not invent email addresses, and an identity without an email is refused by default</td><td>Social and OAuth sign-in</td></tr>
+<tr><td><a href="features/oauth-client.html#OAC-10"><code>OAC-10</code></a></td><td>The checks of an ID token</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-1"><code>PWL-1</code></a></td><td>One email contains a link and a code for the same challenge</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-2"><code>PWL-2</code></a></td><td>A POST request completes the link, and an option binds it to one browser</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-3"><code>PWL-3</code></a></td><td>A setting controls if passwordless sign-in creates accounts</td><td>Passwordless</td></tr>
@@ -195,6 +196,10 @@
 <tr><td><a href="features/two-factor.html#TFA-8"><code>TFA-8</code></a></td><td>How users manage factors, and who must have a second factor</td><td>Two-factor</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-7"><code>PKY-7</code></a></td><td>Passkeys are not in milestone 1 and come in milestone 2</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-8"><code>PKY-8</code></a></td><td>Classical passkeys are a second factor only, never the only factor</td><td>Passkeys</td></tr>
+<tr><td><a href="features/passkeys.html#PKY-1"><code>PKY-1</code></a></td><td>We write our own relying party, with an intentionally small scope</td><td>Passkeys</td></tr>
+<tr><td><a href="features/passkeys.html#PKY-2"><code>PKY-2</code></a></td><td>Order of preference for algorithms</td><td>Passkeys</td></tr>
+<tr><td><a href="features/passkeys.html#PKY-3"><code>PKY-3</code></a></td><td>Classical passkeys have a label, and a policy can refuse them</td><td>Passkeys</td></tr>
+<tr><td><a href="features/passkeys.html#PKY-4"><code>PKY-4</code></a></td><td>Ceremony rules</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-9"><code>PKY-9</code></a></td><td>The registration in the account, and the list of the passkeys</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-10"><code>PKY-10</code></a></td><td>The sign-in with a passkey</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-11"><code>PKY-11</code></a></td><td>A deny deletes the new passkeys, and a password reset keeps all passkeys</td><td>Passkeys</td></tr>
@@ -202,6 +207,7 @@
 <tr><td><a href="features/passkeys.html#PKY-13"><code>PKY-13</code></a></td><td>The sign-up with a passkey and no password</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-14"><code>PKY-14</code></a></td><td>The classical passkey as a second factor</td><td>Passkeys</td></tr>
 <tr><td><a href="features/passkeys.html#PKY-5"><code>PKY-5</code></a></td><td>pqauth decodes CBOR with its own strict decoder for a subset</td><td>Passkeys</td></tr>
+<tr><td><a href="features/passkeys.html#PKY-6"><code>PKY-6</code></a></td><td>The client uses the JSON helpers of the browser</td><td>Passkeys</td></tr>
 <tr><td><a href="features/tokens.html#TOK-1"><code>TOK-1</code></a></td><td>The server makes a JWT on request, for a named audience, with minimum claims</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/tokens.html#TOK-2"><code>TOK-2</code></a></td><td>How the server publishes and rotates the key set</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/tokens.html#TOK-3"><code>TOK-3</code></a></td><td><code>pqauth-jose</code> is a separate verifier for resource servers</td><td>Tokens and API keys</td></tr>
@@ -234,7 +240,7 @@
 <tr><td><a href="features/platform.html#PLT-2"><code>PLT-2</code></a></td><td>Audit events are a primary output, but pqauth does not store them</td><td>Platform features</td></tr>
 <tr><td><a href="features/platform.html#PLT-3"><code>PLT-3</code></a></td><td>The command-line tool is a library that the application embeds</td><td>Platform features</td></tr>
 </tbody></table></div>
-<h2>Scheduled after milestone 1 (27)</h2>
+<h2>Scheduled after milestone 1 (22)</h2>
 <div class="scroll"><table>
 <thead><tr><th>Id</th><th>Decision</th><th>Page</th></tr></thead>
 <tbody>
@@ -247,11 +253,6 @@
 <tr><td><a href="features/oauth-client.html#OAC-9"><code>OAC-9</code></a></td><td>Related upstream plugins</td><td>Social and OAuth sign-in</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-5"><code>PWL-5</code></a></td><td>Sign-in with a phone number</td><td>Passwordless</td></tr>
 <tr><td><a href="features/passwordless.html#PWL-6"><code>PWL-6</code></a></td><td>Anonymous users</td><td>Passwordless</td></tr>
-<tr><td><a href="features/passkeys.html#PKY-1"><code>PKY-1</code></a></td><td>We write our own relying party, with an intentionally small scope</td><td>Passkeys</td></tr>
-<tr><td><a href="features/passkeys.html#PKY-2"><code>PKY-2</code></a></td><td>Order of preference for algorithms</td><td>Passkeys</td></tr>
-<tr><td><a href="features/passkeys.html#PKY-3"><code>PKY-3</code></a></td><td>Classical passkeys have a label, and a policy can refuse them</td><td>Passkeys</td></tr>
-<tr><td><a href="features/passkeys.html#PKY-4"><code>PKY-4</code></a></td><td>Ceremony rules</td><td>Passkeys</td></tr>
-<tr><td><a href="features/passkeys.html#PKY-6"><code>PKY-6</code></a></td><td>The client uses the JSON helpers of the browser</td><td>Passkeys</td></tr>
 <tr><td><a href="features/tokens.html#AKY-2"><code>AKY-2</code></a></td><td>Usage quotas that refill</td><td>Tokens and API keys</td></tr>
 <tr><td><a href="features/organizations.html#ACC-2"><code>ACC-2</code></a></td><td>Layers that protect the routes of the application with pqauth roles and permissions</td><td>Organizations and admin</td></tr>
 <tr><td><a href="features/organizations.html#ORG-5"><code>ORG-5</code></a></td><td>Organization policies</td><td>Organizations and admin</td></tr>
