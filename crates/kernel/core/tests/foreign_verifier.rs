@@ -64,3 +64,30 @@ fn cry_10_the_kernel_keeps_a_foreign_verifier_as_a_shared_object() {
     // A configuration that holds the verifier can show itself in a log.
     assert_eq!(format!("{verifier:?}"), "ForeignVerifier");
 }
+
+#[test]
+fn cry_14_each_jose_algorithm_has_the_strength_classical() {
+    for alg in [ForeignAlg::Rs256, ForeignAlg::Ps256, ForeignAlg::Es256Jose] {
+        assert_eq!(alg.strength(), Strength::Classical, "{alg:?}");
+    }
+    // The DER form of WebAuthn and the 64-byte form of JOSE are different algorithms.
+    assert_ne!(ForeignAlg::Es256, ForeignAlg::Es256Jose);
+}
+
+#[test]
+fn cry_14_an_rsa_key_holds_the_modulus_and_the_exponent() {
+    let (n, e) = ([0xc5; 256], [0x01, 0x00, 0x01]);
+    let key = ForeignKey::Rsa { n: &n, e: &e };
+    let ForeignKey::Rsa {
+        n: modulus,
+        e: exponent,
+    } = key
+    else {
+        unreachable!("the key is an RSA key")
+    };
+    assert_eq!((modulus, exponent), (&n[..], &e[..]));
+    // The verifier of the test supports only Ed25519. Thus it refuses an RSA key.
+    let verifier: Arc<dyn ForeignVerifier> = Arc::new(OnlyEd25519);
+    assert!(!verifier.supports(ForeignAlg::Rs256));
+    assert_eq!(verifier.check_key(ForeignAlg::Rs256, &key), Err(Invalid));
+}
