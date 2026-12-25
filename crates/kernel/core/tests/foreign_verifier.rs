@@ -64,3 +64,12 @@ fn cry_10_the_kernel_keeps_a_foreign_verifier_as_a_shared_object() {
     // A configuration that holds the verifier can show itself in a log.
     assert_eq!(format!("{verifier:?}"), "ForeignVerifier");
 }
+
+#[test]
+fn cry_14_each_jose_algorithm_has_the_strength_classical() {
+    for alg in [ForeignAlg::Rs256, ForeignAlg::Ps256, ForeignAlg::Es256Jose] {
+        assert_eq!(alg.strength(), Strength::Classical, "{alg:?}");
+    }
+    // The DER form of WebAuthn and the 64-byte form of JOSE are different algorithms.
+    assert_ne!(ForeignAlg::Es256, ForeignAlg::Es256Jose);
+}

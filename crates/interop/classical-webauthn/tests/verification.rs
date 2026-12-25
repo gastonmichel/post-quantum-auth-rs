@@ -355,6 +355,35 @@ fn pky_14_an_ed25519_signature_with_s_not_reduced_is_refused() {
     assert_eq!(ed25519(&key, &message, &not_reduced), Err(Invalid));
 }
 
+// Case 2 of ed25519-speccheck ("Taming the many EdDSAs", Chalkias, Garillot and Nikolaenko,
+// 2020): https://github.com/novifinancial/ed25519-speccheck, file cases.json, commit
+// 65519336fda78a3d016e947df6d82848aca0c9da. The license is Apache-2.0, in
+// tests/vectors/LICENSE-ed25519-speccheck. The key A has a mixed order, and the point R has a
+// small order. The message, the key and the signature.
+const SPECCHECK_CASE_2: (&str, &str, &str) = (
+    "aebf3f2601a0c8c5d39cc7d8911642f740b78168218da8471772b35f9d35b9ab",
+    "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa8c4bd45aecaca5b24fb97bc10ac27ac8751a7dfe1baff8b953ec9f5833ca260e",
+);
+
+#[test]
+fn pky_14_an_ed25519_signature_with_r_of_small_order_is_refused() {
+    let (message, key, signature) = SPECCHECK_CASE_2;
+    let (message, key, signature) = (hex(message), bytes32(key), hex(signature));
+    // The usual verification of ed25519-dalek accepts the vector. Thus the vector is correct
+    // for the equation of RFC 8032, and only the strict check refuses it.
+    let dalek = ed25519_dalek::VerifyingKey::from_bytes(&key).unwrap();
+    let parsed = ed25519_dalek::Signature::from_slice(&signature).unwrap();
+    assert!(ed25519_dalek::Verifier::verify(&dalek, &message, &parsed).is_ok());
+    // The key is not of small order. Thus the refusal comes from the strict verification.
+    assert!(!dalek.is_weak());
+    assert_eq!(
+        verifier().check_key(ForeignAlg::EdDsa, &ForeignKey::Ed25519(&key)),
+        Ok(())
+    );
+    assert_eq!(ed25519(&key, &message, &signature), Err(Invalid));
+}
+
 #[test]
 fn pky_14_a_signature_of_the_wrong_length_is_refused() {
     let (key, message, signature) = RFC_8032_TEST_1;

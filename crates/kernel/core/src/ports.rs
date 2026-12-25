@@ -114,8 +114,8 @@ use crate::session::Strength;
 
 /// A signature algorithm of a third party (CRY-10).
 ///
-/// This enum has only the algorithms of the classical passkeys (PKY-14). A later interop crate
-/// adds its algorithms. Thus a `match` must have a wildcard arm.
+/// This enum has the algorithms of the classical passkeys (PKY-14) and of the classical ID tokens
+/// (CRY-14). A later crate can add algorithms. Thus a `match` must have a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ForeignAlg {
@@ -124,6 +124,14 @@ pub enum ForeignAlg {
     Es256,
     /// `EdDSA` with Ed25519 (COSE -8, RFC 8032). The signature has 64 bytes.
     EdDsa,
+    /// RSASSA-PKCS1-v1_5 with SHA-256 (JOSE `RS256`, RFC 7518, section 3.3).
+    Rs256,
+    /// RSASSA-PSS with SHA-256, MGF1 with SHA-256 and a salt of 32 bytes (JOSE `PS256`, RFC 7518,
+    /// section 3.5).
+    Ps256,
+    /// ECDSA with P-256 and SHA-256 in the form of JOSE (`ES256`, RFC 7518, section 3.4): r and s
+    /// with 32 bytes each, big-endian. This form is not the DER form of [`Self::Es256`].
+    Es256Jose,
 }
 
 impl ForeignAlg {
@@ -132,7 +140,9 @@ impl ForeignAlg {
     #[must_use]
     pub const fn strength(self) -> Strength {
         match self {
-            Self::Es256 | Self::EdDsa => Strength::Classical,
+            Self::Es256 | Self::EdDsa | Self::Rs256 | Self::Ps256 | Self::Es256Jose => {
+                Strength::Classical
+            }
         }
     }
 }
@@ -151,6 +161,13 @@ pub enum ForeignKey<'a> {
     },
     /// An Ed25519 public key: the encoded point of RFC 8032, section 5.1.5.
     Ed25519(&'a [u8; 32]),
+    /// An RSA public key (RFC 8017, section 3.1, CRY-14).
+    Rsa {
+        /// The modulus n, big-endian.
+        n: &'a [u8],
+        /// The public exponent e, big-endian.
+        e: &'a [u8],
+    },
 }
 
 /// The port that verifies a signature of a third party (CRY-10).

@@ -1,0 +1,447 @@
+{
+"source": "https://github.com/C2SP/wycheproof, testvectors_v1, commit cb2308fa39a7451e03405ef4796d62dc9924d82d",
+"license": "Apache-2.0",
+"about": "ECDSA with P-256 and SHA-256. The p1363 file has the form r || s of JOSE. The other file has the DER form.",
+"groups": [
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "2927b10512bae3eddcfe467828128bad2903269919f7086069c8c4df6c732838",
+"y": "c7787964eaac00e5921fb1498a60f4606766b3d9685001558d1a974e7341513e",
+"tests": [
+{
+"tcId": 1,
+"comment": "signature malleability",
+"flags": [
+"ValidSignature"
+],
+"msg": "313233343030",
+"sig": "2ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e184cd60b855d442f5b3c7b11eb6c4e0ae7525fe710fab9aa7c77a67f79e6fadd76",
+"result": "valid"
+},
+{
+"tcId": 2,
+"comment": "replaced r by r + n",
+"flags": [
+"RangeCheck"
+],
+"msg": "313233343030",
+"sig": "012ba3a8bd6b94d5ed80a6d9d1190a436ebccc0833490686deac8635bcb9bf536900b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+"result": "invalid"
+},
+{
+"tcId": 3,
+"comment": "replaced r by r + 256 * n",
+"flags": [
+"RangeCheck"
+],
+"msg": "313233343030",
+"sig": "01002ba3a7be6b94d6ec80a6d9d1190a432be6dfbb2cb98d6d4d72972df620817f180000b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+"result": "invalid"
+},
+{
+"tcId": 4,
+"comment": "replaced r by n - r",
+"flags": [
+"ModifiedInteger"
+],
+"msg": "313233343030",
+"sig": "d45c5740946b2a147f59262ee6f5bc90bd01ed280528b62b3aed5fc93f06f739b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+"result": "invalid"
+},
+{
+"tcId": 5,
+"comment": "replaced r by r + 2**256",
+"flags": [
+"IntegerOverflow"
+],
+"msg": "313233343030",
+"sig": "012ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e1800b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+"result": "invalid"
+},
+{
+"tcId": 6,
+"comment": "replaced r by r + 2**320",
+"flags": [
+"IntegerOverflow"
+],
+"msg": "313233343030",
+"sig": "0100000000000000002ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e18000000000000000000b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+"result": "invalid"
+},
+{
+"tcId": 11,
+"comment": "Signature with special case values r=0 and s=0",
+"flags": [
+"InvalidSignature"
+],
+"msg": "313233343030",
+"sig": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"result": "invalid"
+},
+{
+"tcId": 12,
+"comment": "Signature with special case values r=0 and s=1",
+"flags": [
+"InvalidSignature"
+],
+"msg": "313233343030",
+"sig": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+"result": "invalid"
+},
+{
+"tcId": 60,
+"comment": "Edge case for Shamir multiplication",
+"flags": [
+"EdgeCaseShamirMultiplication"
+],
+"msg": "3639383139",
+"sig": "64a1aab5000d0e804f3e2fc02bdee9be8ff312334e2ba16d11547c97711c898e6af015971cc30be6d1a206d4e013e0997772a2f91d73286ffd683b9bb2cf4f1b",
+"result": "valid"
+},
+{
+"tcId": 61,
+"comment": "special case hash",
+"flags": [
+"SpecialCaseHash"
+],
+"msg": "343236343739373234",
+"sig": "16aea964a2f6506d6f78c81c91fc7e8bded7d397738448de1e19a0ec580bf266252cd762130c6667cfe8b7bc47d27d78391e8e80c578d1cd38c3ff033be928e9",
+"result": "valid"
+},
+{
+"tcId": 62,
+"comment": "special case hash",
+"flags": [
+"SpecialCaseHash"
+],
+"msg": "37313338363834383931",
+"sig": "9cc98be2347d469bf476dfc26b9b733df2d26d6ef524af917c665baccb23c882093496459effe2d8d70727b82462f61d0ec1b7847929d10ea631dacb16b56c32",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "0ad99500288d466940031d72a9f5445a4d43784640855bf0a69874d2de5fe103",
+"y": "c5011e6ef2c42dcd50d5d3d29f99ae6eba2c80c9244f4c5422f0979ff0c3ba5e",
+"tests": [
+{
+"tcId": 115,
+"comment": "k*G has a large x-coordinate",
+"flags": [
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "000000000000000000000000000000004319055358e8617b0c46353d039cdaabffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+"result": "valid"
+},
+{
+"tcId": 116,
+"comment": "r too large",
+"flags": [
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "ffffffff00000001000000000000000000000000fffffffffffffffffffffffcffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "ab05fd9d0de26b9ce6f4819652d9fc69193d0aa398f0fba8013e09c582204554",
+"y": "19235271228c786759095d12b75af0692dd4103f19f6a8c32f49435a1e9b8d45",
+"tests": [
+{
+"tcId": 117,
+"comment": "r,s are large",
+"flags": [
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254fffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "a71af64de5126a4a4e02b7922d66ce9415ce88a4c9d25514d91082c8725ac957",
+"y": "5d47723c8fbe580bb369fec9c2665d8e30a435b9932645482e7c9f11e872296b",
+"tests": [
+{
+"tcId": 120,
+"comment": "small r and s",
+"flags": [
+"SmallRandS",
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "00000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000000001",
+"result": "valid"
+},
+{
+"tcId": 121,
+"comment": "incorrect size of signature",
+"flags": [
+"SmallRandS",
+"ArithmeticError",
+"SignatureSize"
+],
+"msg": "313233343030",
+"sig": "0501",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "6627cec4f0731ea23fc2931f90ebe5b7572f597d20df08fc2b31ee8ef16b1572",
+"y": "6170ed77d8d0a14fc5c9c3c4c9be7f0d3ee18f709bb275eaf2073e258fe694a5",
+"tests": [
+{
+"tcId": 122,
+"comment": "small r and s",
+"flags": [
+"SmallRandS",
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "00000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000000003",
+"result": "valid"
+},
+{
+"tcId": 123,
+"comment": "incorrect size of signature",
+"flags": [
+"SmallRandS",
+"ArithmeticError",
+"SignatureSize"
+],
+"msg": "313233343030",
+"sig": "0503",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "d03eb09913cc20c6a8d0070f0d8d2a7f63527fafa44117fce6bd1ef2aa4ae3c4",
+"y": "6d5df3f45ac58fa334c6d102381b3120b7a2455600dcaff3d1a845514f12bf46",
+"tests": [
+{
+"tcId": 136,
+"comment": "r is larger than n",
+"flags": [
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc6325570000000000000000000000000000000000000000000000000000000000000007",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "e075effd9607d08d5f34e3652f64cfa3bd6d20c58d0a232f058491260ab212a4",
+"y": "cc61760ac8b0680c1b644c03cc628ba9dc4a3c0561368489c692bd40f43aa3ca",
+"tests": [
+{
+"tcId": 145,
+"comment": "incorrect size of signature",
+"flags": [
+"ArithmeticError",
+"SignatureSize"
+],
+"msg": "313233343030",
+"sig": "9c44febf31c3594f839ed28247c2b06b",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "cffb758c3073ea3c08efd9f7f17a85b6ae385c5a140c146ad5f1f5a826718bc8",
+"y": "dfdc6bebc894144c6d418ac5d97339726ad2ae925df868426e5628e9f4e62342",
+"tests": [
+{
+"tcId": 147,
+"comment": "incorrect size of signature",
+"flags": [
+"ArithmeticError",
+"SignatureSize"
+],
+"msg": "313233343030",
+"sig": "09df8b682430beef6f5fd7c7cd0fd0a62e13778f4222a0d61c8a",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "61722eaba731c697c7a9ba4d0afdbb5713d8aa12b0eab601bb33dbaf792c5adc",
+"y": "272cd993b2b663aba5b3a26c101182ff178684945e83879e71598b95fe647dfc",
+"tests": [
+{
+"tcId": 154,
+"comment": "edge case modular inverse",
+"flags": [
+"ModularInverse",
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "555555550000000055555555555555553ef7a8e48d07df81a693439654210c7002f676969f451a8ccafa4c4f09791810e6d632dbd60b1d5540f3284fbe1889b0",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "c4c91981e720e20d7e478ff19d09b95a98f58c0f469b72801a8ce844a3473165",
+"y": "94afcd4188182e7779889b3258d0368ece1e66797fe7c648c6f0b9e26bd71871",
+"tests": [
+{
+"tcId": 155,
+"comment": "edge case modular inverse",
+"flags": [
+"ModularInverse",
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "555555550000000055555555555555553ef7a8e48d07df81a693439654210c704e260962e33362ef0046126d2d5a4edc6947ab20e19b8ec19cf79e5908b6e628",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "b533d4695dd5b8c5e07757e55e6e516f7e2c88fa0239e23f60e8ec07dd70f287",
+"y": "1b134ee58cc583278456863f33c3a85d881f7d4a39850143e29d4eaf009afe47",
+"tests": [
+{
+"tcId": 169,
+"comment": "point at infinity during verify",
+"flags": [
+"PointDuplication",
+"ArithmeticError"
+],
+"msg": "313233343030",
+"sig": "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8555555550000000055555555555555553ef7a8e48d07df81a693439654210c70",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "5b812fd521aafa69835a849cce6fbdeb6983b442d2444fe70e134c027fc46963",
+"y": "838a40f2a36092e9004e92d8d940cf5638550ce672ce8b8d4e15eba5499249e9",
+"tests": [
+{
+"tcId": 204,
+"comment": "point duplication during verification",
+"flags": [
+"PointDuplication"
+],
+"msg": "313233343030",
+"sig": "6f2347cab7dd76858fe0555ac3bc99048c4aacafdfb6bcbe05ea6c42c4934569bb726660235793aa9957a61e76e00c2c435109cf9a15dd624d53f4301047856b",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "5b812fd521aafa69835a849cce6fbdeb6983b442d2444fe70e134c027fc46963",
+"y": "7c75bf0c5c9f6d17ffb16d2726bf30a9c7aaf31a8d317472b1ea145ab66db616",
+"tests": [
+{
+"tcId": 205,
+"comment": "duplication bug",
+"flags": [
+"PointDuplication"
+],
+"msg": "313233343030",
+"sig": "6f2347cab7dd76858fe0555ac3bc99048c4aacafdfb6bcbe05ea6c42c4934569bb726660235793aa9957a61e76e00c2c435109cf9a15dd624d53f4301047856b",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+"y": "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+"tests": [
+{
+"tcId": 221,
+"comment": "public key shares x-coordinate with generator",
+"flags": [
+"PointDuplication"
+],
+"msg": "313233343030",
+"sig": "bb5a52f42f9c9261ed4361f59422a1e30036e7c32b270c8807a419feca605023249249246db6db6ddb6db6db6db6db6dad4591868595a8ee6bf5f864ff7be0c2",
+"result": "invalid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "04aaec73635726f213fb8a9e64da3b8632e41495a944d0045b522eba7240fad5",
+"y": "87d9315798aaa3a5ba01775787ced05eaaf7b4e09fc81d6d1aa546e8365d525d",
+"tests": [
+{
+"tcId": 225,
+"comment": "pseudorandom signature",
+"flags": [
+"ValidSignature"
+],
+"msg": "",
+"sig": "b292a619339f6e567a305c951c0dcbcc42d16e47f219f9e98e76e09d8770b34a0177e60492c5a8242f76f07bfe3661bde59ec2a17ce5bd2dab2abebdf89a62e2",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_p1363_test.json",
+"x": "4f337ccfd67726a805e4f1600ae2849df3807eca117380239fbd816900000000",
+"y": "ed9dea124cc8c396416411e988c30f427eb504af43a3146cd5df7ea60666d685",
+"tests": [
+{
+"tcId": 229,
+"comment": "x-coordinate of the public key has many trailing 0's",
+"flags": [
+"EdgeCasePublicKey"
+],
+"msg": "4d657373616765",
+"sig": "d434e262a49eab7781e353a3565e482550dd0fd5defa013c7f29745eff3569f19b0c0a93f267fb6052fd8077be769c2b98953195d7bc10de844218305c6ba17a",
+"result": "valid"
+},
+{
+"tcId": 230,
+"comment": "x-coordinate of the public key has many trailing 0's",
+"flags": [
+"EdgeCasePublicKey"
+],
+"msg": "4d657373616765",
+"sig": "0fe774355c04d060f76d79fd7a772e421463489221bf0a33add0be9b1979110b500dcba1c69a8fbd43fa4f57f743ce124ca8b91a1f325f3fac6181175df55737",
+"result": "valid"
+}
+]
+},
+{
+"file": "ecdsa_secp256r1_sha256_test.json",
+"x": "04aaec73635726f213fb8a9e64da3b8632e41495a944d0045b522eba7240fad5",
+"y": "87d9315798aaa3a5ba01775787ced05eaaf7b4e09fc81d6d1aa546e8365d525d",
+"tests": [
+{
+"tcId": 1,
+"comment": "pseudorandom signature",
+"flags": [
+"ValidSignature"
+],
+"msg": "",
+"sig": "3045022100b292a619339f6e567a305c951c0dcbcc42d16e47f219f9e98e76e09d8770b34a02200177e60492c5a8242f76f07bfe3661bde59ec2a17ce5bd2dab2abebdf89a62e2",
+"result": "valid"
+}
+]
+}
+]
+}

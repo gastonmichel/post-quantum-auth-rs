@@ -16,6 +16,8 @@ We downloaded all files on 2026-12-09. We downloaded the files of ML-DSA-44 and 
 
 We wrote each JSON file again with an indent of one space. The data did not change.
 
+The file `wycheproof/LICENSE-wycheproof` is the license file of Wycheproof at the commit in the table, with no change. Wycheproof has no NOTICE file at that commit.
+
 ## Files and filters
 
 | File | Source file | What we kept |

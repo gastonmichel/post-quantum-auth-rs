@@ -42,6 +42,7 @@ members = [
     "crates/features/organizations",
     "crates/features/passkeys",
     "crates/interop/classical-webauthn",
+    "crates/interop/classical-jose",
 ]
 
 [workspace.package]
@@ -89,6 +90,10 @@ unicode-normalization = { version = "0.1", default-features = false }
 # links them (POL-1, DEP-3). The exact pins are intentional. Each upgrade is a reviewed change.
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false }
+# The RSA verification of the classical ID tokens (CRY-14). Only pqauth-interop-classical-jose
+# links it (POL-1, DEP-3). The exact pin is intentional. Only the feature pkcs1v15 is on: PSS
+# has no feature. The features encoding, getrandom, serde, hazmat and std are off (POL-5).
+rsa = { version = "=0.10.0", default-features = false, features = ["pkcs1v15"] }
 # The internal crates (WS-1). A crate that can be published must give a version.
 pqauth-types = { path = "crates/foundation/types", version = "0.0.0" }
 pqauth-rt = { path = "crates/foundation/rt", version = "0.0.0" }
@@ -117,6 +122,7 @@ pqauth-tokens = { path = "crates/features/tokens", version = "0.0.0" }
 pqauth-oauth-client = { path = "crates/features/oauth-client", version = "0.0.0" }
 pqauth-passkeys = { path = "crates/features/passkeys", version = "0.0.0" }
 pqauth-interop-classical-webauthn = { path = "crates/interop/classical-webauthn", version = "0.0.0" }
+pqauth-interop-classical-jose = { path = "crates/interop/classical-jose", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

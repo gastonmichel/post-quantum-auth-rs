@@ -184,6 +184,10 @@ criteria = "safe-to-deploy"
 version = "0.2.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.crypto-primes]]
+version = "0.7.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.ctutils]]
 version = "0.4.8"
 criteria = "safe-to-deploy"
@@ -271,6 +275,7 @@ criteria = "safe-to-deploy"
 [[exemptions.fiat-crypto]]
 version = "0.3.0"
 criteria = "safe-to-deploy"
+notes = 'Only in the lockfile: no build of pqauth compiles it (DEP-3). Only curve25519_dalek_backend = "fiat" compiles it.'
 
 [[exemptions.find-msvc-tools]]
 version = "0.1.17"
@@ -668,6 +673,11 @@ criteria = "safe-to-deploy"
 version = "0.17.14"
 criteria = "safe-to-deploy"
 
+[[exemptions.rsa]]
+version = "0.10.0"
+criteria = "safe-to-deploy"
+notes = "Only pqauth-interop-classical-jose links it (CRY-14, DEP-3). Only public-key verification."
+
 [[exemptions.rustc_version]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
@@ -731,6 +741,11 @@ criteria = "safe-to-deploy"
 [[exemptions.serde_urlencoded]]
 version = "0.7.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.serdect]]
+version = "0.4.3"
+criteria = "safe-to-deploy"
+notes = "Only in the lockfile: no build of pqauth compiles it (DEP-3). The feature alloc of crypto-bigint names it with serdect?/alloc."
 
 [[exemptions.sha1]]
 version = "0.11.0"
