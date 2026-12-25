@@ -1583,6 +1583,7 @@ dependencies = [
  "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-http",
+ "pqauth-interop-classical-jose",
  "pqauth-interop-classical-webauthn",
  "pqauth-oauth-client",
  "pqauth-oauth-provider",

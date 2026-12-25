@@ -29,6 +29,7 @@
 //! | `oauth-provider` | `pqauth-oauth-provider` | `pqauth::oauth_provider` |
 //! | `passkeys` | `pqauth-passkeys` (milestone 2) | `pqauth::passkeys` |
 //! | `interop-classical-webauthn` | `pqauth-interop-classical-webauthn` (milestone 2) | `pqauth::interop_classical_webauthn` |
+//! | `interop-classical-jose` | `pqauth-interop-classical-jose` (milestone 2) | `pqauth::interop_classical_jose` |
 //! | `postgres` | `pqauth-store-postgres`, with the SQL of each enabled feature | `pqauth::store::postgres` |
 //! | `sqlite` | `pqauth-store-sqlite`, with the SQL of each enabled feature | `pqauth::store::sqlite` |
 //! | `d1` | `pqauth-store-d1`, with the SQL of each enabled feature | `pqauth::store::d1` |
@@ -143,6 +144,14 @@ pub use pqauth_passkeys as passkeys;
 /// ```
 #[cfg(feature = "interop-classical-webauthn")]
 pub use pqauth_interop_classical_webauthn as interop_classical_webauthn;
+
+/// The verifier of the classical ID tokens: RS256, PS256, ES256 and `EdDSA` (cargo feature
+/// `interop-classical-jose`, CRY-14).
+///
+/// The cargo feature alone changes nothing. The application must also give the verifier to the
+/// feature that reads the ID tokens.
+#[cfg(feature = "interop-classical-jose")]
+pub use pqauth_interop_classical_jose as interop_classical_jose;
 
 /// The organizations, the members, the roles and the invitations (cargo feature `organizations`).
 #[cfg(feature = "organizations")]
