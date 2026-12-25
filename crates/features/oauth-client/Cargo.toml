@@ -12,6 +12,7 @@ pqauth-core.workspace = true
 pqauth-types.workspace = true
 pqauth-codec.workspace = true
 pqauth-crypto.workspace = true
+pqauth-jose.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
@@ -22,6 +23,9 @@ pqauth-http = { path = "../../kernel/http" }
 # dev-dependency is not an edge of the crate graph (WS-2).
 pqauth-organizations.workspace = true
 pqauth-testkit.workspace = true
+# The tests of an ID token verify published classical signatures with the real verifier
+# (OAC-10). A dev-dependency is not an edge of the crate graph (WS-2).
+pqauth-interop-classical-jose.workspace = true
 # The tests run the gate of a second factor and the other sign-in methods. A
 # dev-dependency is not an edge of the crate graph (WS-2).
 pqauth-credentials.workspace = true
