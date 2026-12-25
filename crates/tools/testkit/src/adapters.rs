@@ -950,7 +950,7 @@ fn passkey_cookie(value: &str) -> String {
     cookie("passkey", value, if value.is_empty() { 0 } else { 300 })
 }
 
-/// The algorithms of a registration: ML-DSA-87, ML-DSA-65 and ML-DSA-44, then Ed25519 and
+/// The algorithms of a registration: ML-DSA-65, ML-DSA-87 and ML-DSA-44, then Ed25519 and
 /// ES256 for the classical verifier (PKY-2, PKY-14).
 const ALL_ALGORITHMS: [i64; 5] = [-49, -50, -48, -8, -7];
 
