@@ -12,6 +12,11 @@
 //! The expected text of a flow has the exact identifiers and cookie values, because the fake clock
 //! and the fake entropy source set them. No expected value comes from a reply.
 //!
+//! The passkey scenarios (PKY-10 to PKY-14) are different. They run each passkey flow through the
+//! adapter, because a large body and the cookie `__Host-pqauth.passkey` go through it. They compare
+//! the status, the cookies, the codes and the names of the WebAuthn members. The signature of an
+//! assertion signs the challenge of a reply. Thus these scenarios use values from a reply.
+//!
 //! The comparison ignores only these details of the host, because they have no effect on a client:
 //!
 //! - The sequence of two headers with different names, and the letter case of a name. HTTP gives
@@ -31,19 +36,29 @@
 use core::future::Future;
 use core::net::IpAddr;
 use core::time::Duration;
+use std::sync::Arc;
 
 use pqauth_core::contracts::Contracts;
 use pqauth_core::feature::{Feature, FeatureId, RawInput, RawReply};
 use pqauth_core::mail::OutboundEmail;
 use pqauth_core::operation::{ClientState, Effects, Operation, OperationId};
-use pqauth_core::ports::BoxFuture;
+use pqauth_core::ports::{BoxFuture, Clock as _};
 use pqauth_core::route::{InputSource, Method, OperationDoc, RateClass, Requirement, Route};
+use pqauth_core::session::SessionStore as _;
 use pqauth_core::{Auth, AuthError, Cx};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::Argon2Params;
+use pqauth_passkeys::store::PasskeyStore as _;
+use pqauth_passkeys::{PasskeysConfig, PasskeysFeature};
+use pqauth_two_factor::{TwoFactor, TwoFactorConfig};
+use pqauth_types::{Timestamp, UserId};
 use serde_json::{Value as Json, json};
 
 use crate::builder::{TestPorts, builder, fixtures};
+use crate::scenarios::{
+    assertion, cose_key, es256_assertion, es256_cose_key, response, response_with_id,
+};
+use crate::{FakeForeignVerifier, now_or_never};
 
 /// The name of each scenario that runs through each adapter. The tests of an adapter must run each
 /// one.
@@ -70,6 +85,11 @@ pub const SCENARIOS: &[&str] = &[
     "qa_4_adp_1_two_cookie_fields_are_one_list_of_cookies",
     "qa_4_adp_1_two_fields_with_one_name_are_one_list",
     "qa_4_adp_1_the_flow_from_sign_up_to_sign_out_and_sign_in",
+    "qa_4_pky_10_a_passkey_signs_in_only_in_the_browser_of_the_passkey_cookie",
+    "qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up",
+    "qa_4_pky_13_a_passkey_signs_up_and_only_the_same_browser_gets_a_session",
+    "qa_4_pky_14_a_classical_passkey_is_only_a_second_factor",
+    "qa_4_pky_11_a_deny_after_a_completed_sign_in_deletes_the_new_passkey",
 ];
 
 /// The name of each scenario that does not run, because the adapters give different replies to it.
@@ -910,6 +930,401 @@ pub async fn qa_4_adp_1_two_fields_with_one_name_are_one_list<A: Adapter>() {
             .check(two(name, first, second).json("{}"), &expected)
             .await;
     }
+}
+
+/// The user of the flows, from [`USER`].
+fn signed_up_user() -> UserId {
+    "01a2455f-1d93-72e5-bf08-bc17ca1f0f7e".parse().unwrap()
+}
+
+/// Gives the names of the members of the JSON object `object`, sorted.
+fn members(object: &Json) -> Vec<&str> {
+    let mut names: Vec<_> = object
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Gives the values of the `Set-Cookie` headers of `reply`, in their sequence.
+fn set_cookies(reply: &Reply) -> Vec<&str> {
+    let headers = reply.headers.iter();
+    let cookies = headers.filter(|(name, _)| name == "set-cookie");
+    cookies.map(|(_, value)| value.as_str()).collect()
+}
+
+/// The `Set-Cookie` header of the passkey sign-in with `value`: it lives five minutes, and a
+/// cookie with no value has the maximum age 0 (PKY-10).
+fn passkey_cookie(value: &str) -> String {
+    cookie("passkey", value, if value.is_empty() { 0 } else { 300 })
+}
+
+/// The members of the creation options of WebAuthn (PKY-6, PKY-9).
+const CREATION_MEMBERS: [&str; 9] = [
+    "attestation",
+    "authenticatorSelection",
+    "challenge",
+    "excludeCredentials",
+    "extensions",
+    "pubKeyCredParams",
+    "rp",
+    "timeout",
+    "user",
+];
+
+/// The members of the request options of WebAuthn (PKY-6, PKY-10).
+const REQUEST_MEMBERS: [&str; 5] = [
+    "allowCredentials",
+    "challenge",
+    "rpId",
+    "timeout",
+    "userVerification",
+];
+
+impl<A: Adapter> World<A> {
+    /// Makes the adapter of the passkey scenarios: the credentials feature, the two-factor
+    /// feature and the passkeys feature. The sign-up with a passkey is on, and the fake
+    /// verifier accepts classical passkeys (PKY-13, PKY-14).
+    fn passkeys() -> Self {
+        let ports = TestPorts::new();
+        let mut config = CredentialsConfig::default();
+        // The smallest parameters that Argon2 accepts.
+        config.argon2 = Argon2Params {
+            memory_kib: 8,
+            iterations: 1,
+            lanes: 1,
+        };
+        let builder = builder(&ports).unwrap().no_breach_check();
+        let mut passkeys = PasskeysConfig::new("Example");
+        passkeys.sign_up_with_passkey = true;
+        passkeys.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+        let store = ports.store.clone();
+        let passkeys = PasskeysFeature::new(passkeys, builder.base_url_value(), store.clone());
+        let auth = builder
+            .feature(Credentials::new(config, store.clone()))
+            .feature(TwoFactor::new(TwoFactorConfig::default(), store))
+            .feature(passkeys)
+            .build()
+            .unwrap();
+        let adapter = A::new(auth, &[]);
+        Self { ports, adapter }
+    }
+
+    /// Sends the JSON `body` to `path` from the browser of `jar`. Gives the reply and its body
+    /// as JSON. A body that is empty is `null`.
+    async fn post(&self, jar: &mut Jar, path: &str, body: &Json) -> (Reply, Json) {
+        let request = Request::new("POST", path).json(body.to_string());
+        let reply = self.browse(jar, request).await;
+        let json = serde_json::from_str(&reply.body).unwrap_or(Json::Null);
+        (reply, json)
+    }
+
+    /// Reads the session of the browser of `jar`.
+    async fn session(&self, jar: &mut Jar) -> Json {
+        let reply = self.browse(jar, read_session()).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        serde_json::from_str(&reply.body).unwrap()
+    }
+
+    /// Registers a passkey with the COSE key `cose` and the credential `id` from the browser of
+    /// `jar`. Gives the creation options and the passkey record.
+    async fn register(&self, jar: &mut Jar, cose: &[u8], id: [u8; 16]) -> (Json, Json) {
+        let path = "/auth/v1/passkeys/registration/options";
+        let (reply, options) = self.post(jar, path, &json!({})).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert_eq!(members(&options), CREATION_MEMBERS);
+        let body = json!({"credential": response_with_id(&options, cose, id)});
+        let path = "/auth/v1/passkeys/registration/verify";
+        let (reply, created) = self.post(jar, path, &body).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        (options, created)
+    }
+
+    /// Signs the browser of `jar` out.
+    async fn sign_out(&self, jar: &mut Jar) {
+        let sign_out = Request::new("DELETE", "/auth/v1/session");
+        assert_eq!(self.browse(jar, sign_out).await, signed_out());
+    }
+
+    /// Gives the last message of the outbox, after the spawned tasks.
+    fn last_message(&self) -> OutboundEmail {
+        self.ports.spawner.run_until_idle();
+        self.ports.outbox.messages().pop().unwrap()
+    }
+
+    /// Gives the time of the fake clock.
+    fn now(&self) -> Timestamp {
+        let micros = i64::try_from(self.ports.clock.now().as_micros()).unwrap();
+        Timestamp::from_unix_micros(micros).unwrap()
+    }
+}
+
+/// Gives the status and the code of the problem `reply`.
+fn code_of(reply: &Reply) -> (u16, String) {
+    let body: Json = serde_json::from_str(&reply.body).unwrap();
+    (reply.status, body["code"].as_str().unwrap().to_owned())
+}
+
+/// PKY-9, PKY-10, PKY-6: a user registers an ML-DSA-65 passkey and lists it. The sign-in sets the
+/// cookie `__Host-pqauth.passkey`, and only the browser with that cookie signs in, at assurance 2.
+/// The verify reply deletes the cookie, and a replay fails. The bodies have the ML-DSA-65 key and
+/// signature, and they are below the body limit.
+pub async fn qa_4_pky_10_a_passkey_signs_in_only_in_the_browser_of_the_passkey_cookie<
+    A: Adapter,
+>() {
+    let world = World::<A>::passkeys();
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let user = signed_up_user();
+    let (options, created) = world.register(&mut jar, &cose_key(), [0xc7; 16]).await;
+    // The key of ML-DSA-65 has 1,952 bytes (PKY-2).
+    let body = json!({"credential": response(&options, &cose_key())}).to_string();
+    assert!(
+        body.len() > 2_600 && body.len() < BODY_LIMIT,
+        "{}",
+        body.len()
+    );
+    assert_eq!(created["strength"], "post_quantum", "{created}");
+    assert_eq!(created["name"], "Passkey");
+    let list = world
+        .browse(&mut jar, Request::new("GET", "/auth/v1/passkeys"))
+        .await;
+    let list: Json = serde_json::from_str(&list.body).unwrap();
+    assert_eq!(list, json!({"passkeys": [created]}));
+
+    world.sign_out(&mut jar).await;
+    let path = "/auth/v1/sign-in/passkey/options";
+    let (reply, options) = world.post(&mut jar, path, &json!({})).await;
+    assert_eq!(members(&options), REQUEST_MEMBERS);
+    let challenge = options["challenge"].as_str().unwrap();
+    assert_eq!(set_cookies(&reply), [passkey_cookie(challenge)]);
+    let mut other = Jar::new();
+    let (_, other_options) = world.post(&mut other, path, &json!({})).await;
+    assert_ne!(other_options["challenge"], options["challenge"]);
+
+    // The signature of ML-DSA-65 has 3,309 bytes.
+    let body = json!({"credential": assertion(&options, user, 2)});
+    assert!(body.to_string().len() > 4_400 && body.to_string().len() < BODY_LIMIT);
+    let verify = "/auth/v1/sign-in/passkey/verify";
+    for mut wrong in [Jar::new(), other] {
+        let (reply, _) = world.post(&mut wrong, verify, &body).await;
+        assert_eq!(code_of(&reply), (403, "wrong_browser".to_owned()));
+        assert_eq!(set_cookies(&reply), Vec::<&str>::new());
+    }
+    let (reply, signed_in) = world.post(&mut jar, verify, &body).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(signed_in["status"], "complete");
+    assert_eq!(signed_in["session"]["methods"], json!(["passkey"]));
+    assert_eq!(signed_in["session"]["assurance"], 2);
+    assert!(set_cookies(&reply).contains(&&*passkey_cookie("")));
+    assert!(!jar.iter().any(|(name, _)| name.ends_with(".passkey")));
+    assert_eq!(world.session(&mut jar).await["session"]["assurance"], 2);
+
+    let mut again = vec![("__Host-pqauth.passkey".to_owned(), challenge.to_owned())];
+    let (reply, _) = world.post(&mut again, verify, &body).await;
+    assert_eq!(code_of(&reply), (401, "invalid_token".to_owned()));
+}
+
+/// PKY-12, SES-5: the user turns on the passkey as the second factor. A password sign-in then
+/// asks for the passkey, and the answer gives assurance 2. The same passkey does a step-up.
+pub async fn qa_4_pky_12_a_passkey_is_the_second_factor_and_does_a_step_up<A: Adapter>() {
+    let world = World::<A>::passkeys();
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let user = signed_up_user();
+    world.register(&mut jar, &cose_key(), [0xc7; 16]).await;
+    let (reply, codes) = world
+        .post(&mut jar, "/auth/v1/two-factor/passkey", &json!({}))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(codes["recovery_codes"].as_array().unwrap().len(), 10);
+
+    world.sign_out(&mut jar).await;
+    let body = json!({"email": "ada@example.com", "password": PASSWORD});
+    let (_, reply) = world
+        .post(&mut jar, "/auth/v1/sign-in/password", &body)
+        .await;
+    assert_eq!(reply["status"], "challenge_required", "{reply}");
+    assert_eq!(
+        reply["challenge"]["methods"],
+        json!(["passkey", "recovery_code"])
+    );
+    let id = reply["challenge"]["id"].as_str().unwrap();
+    let path = format!("/auth/v1/challenges/{id}/passkey-options");
+    let (reply, options) = world.post(&mut jar, &path, &json!({})).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(members(&options), REQUEST_MEMBERS);
+    assert_eq!(set_cookies(&reply), Vec::<&str>::new());
+    let body = json!({"method": "passkey", "credential": assertion(&options, user, 2)});
+    let path = format!("/auth/v1/challenges/{id}/verify");
+    let (reply, signed_in) = world.post(&mut jar, &path, &body).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(
+        signed_in["session"]["methods"],
+        json!(["password", "passkey"])
+    );
+    assert_eq!(signed_in["session"]["assurance"], 2);
+
+    let path = "/auth/v1/reauthenticate/passkey/options";
+    let (reply, options) = world.post(&mut jar, path, &json!({})).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let body = json!({"method": "passkey", "credential": assertion(&options, user, 3)});
+    let (reply, stepped_up) = world.post(&mut jar, "/auth/v1/reauthenticate", &body).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(stepped_up["session"]["assurance"], 2, "{stepped_up}");
+    let (reply, _) = world.post(&mut jar, "/auth/v1/reauthenticate", &body).await;
+    assert_eq!(code_of(&reply), (401, "invalid_credentials".to_owned()));
+}
+
+/// PKY-13, CRD-4: the person starts the sign-up, and the link of the message gives the creation
+/// options. The browser that signed up gets a session. A different browser gets the user with no
+/// session.
+pub async fn qa_4_pky_13_a_passkey_signs_up_and_only_the_same_browser_gets_a_session<A: Adapter>() {
+    let world = World::<A>::passkeys();
+    for (n, same_browser) in [(1_u8, true), (2, false)] {
+        let mut jar = Jar::new();
+        let email = format!("user{n}@example.com");
+        let body = json!({"email": email, "name": "Ada"});
+        let (reply, _) = world
+            .post(&mut jar, "/auth/v1/sign-up/password", &body)
+            .await;
+        assert_eq!(reply.status, 202, "{}", reply.body);
+        let OutboundEmail::VerifyEmail(message) = world.last_message() else {
+            panic!("the sign-up sent no link")
+        };
+        let token = message.link.split(['=', '#', '/']).next_back().unwrap();
+        let path = "/auth/v1/sign-up/passkey/options";
+        let (reply, options) = world.post(&mut jar, path, &json!({"token": token})).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert_eq!(members(&options), CREATION_MEMBERS);
+        let credential = response_with_id(&options, &cose_key(), [n; 16]);
+        let mut browser = if same_browser { jar } else { Jar::new() };
+        let body = json!({"token": token, "credential": credential});
+        let path = "/auth/v1/sign-up/passkey/verify";
+        let (reply, signed_up) = world.post(&mut browser, path, &body).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert_eq!(signed_up["user"]["email"], email.as_str());
+        let session = set_cookies(&reply)
+            .into_iter()
+            .any(|value| value.starts_with("__Host-pqauth.session=pqs_"));
+        let read = world.session(&mut browser).await;
+        if same_browser {
+            assert_eq!(signed_up["status"], "complete", "{signed_up}");
+            assert_eq!(signed_up["session"]["methods"], json!(["passkey"]));
+            assert!(session);
+            assert_eq!(read["session"]["assurance"], 2);
+        } else {
+            assert_eq!(signed_up["status"], "verified", "{signed_up}");
+            assert!(!session);
+            assert_eq!(read, json!({"session": null}));
+        }
+    }
+}
+
+/// PKY-14, PKY-8, SES-4: a classical passkey is only a second factor. Alone, its correct answer
+/// gives `second_factor_only`. After the password, it completes the sign-in, and the session has
+/// the classical mark.
+pub async fn qa_4_pky_14_a_classical_passkey_is_only_a_second_factor<A: Adapter>() {
+    let world = World::<A>::passkeys();
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let user = signed_up_user();
+    let (options, created) = world
+        .register(&mut jar, &es256_cose_key(), [0xc7; 16])
+        .await;
+    let algorithms: Vec<_> = options["pubKeyCredParams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|parameter| parameter["alg"].as_i64().unwrap())
+        .collect();
+    assert_eq!(algorithms, [-49, -50, -48, -8, -7]);
+    assert_eq!(created["strength"], "classical", "{created}");
+    let (reply, _) = world
+        .post(&mut jar, "/auth/v1/two-factor/passkey", &json!({}))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    let mut other = Jar::new();
+    let path = "/auth/v1/sign-in/passkey/options";
+    let (_, options) = world.post(&mut other, path, &json!({})).await;
+    let body = json!({"credential": es256_assertion(&options, user, 2, [0xc7; 16])});
+    let path = "/auth/v1/sign-in/passkey/verify";
+    let (reply, _) = world.post(&mut other, path, &body).await;
+    assert_eq!(code_of(&reply), (403, "second_factor_only".to_owned()));
+    assert!(!other.iter().any(|(name, _)| name.ends_with(".session")));
+
+    world.sign_out(&mut jar).await;
+    let body = json!({"email": "ada@example.com", "password": PASSWORD});
+    let (_, reply) = world
+        .post(&mut jar, "/auth/v1/sign-in/password", &body)
+        .await;
+    assert_eq!(reply["status"], "challenge_required", "{reply}");
+    let id = reply["challenge"]["id"].as_str().unwrap();
+    let path = format!("/auth/v1/challenges/{id}/passkey-options");
+    let (_, options) = world.post(&mut jar, &path, &json!({})).await;
+    let credential = es256_assertion(&options, user, 3, [0xc7; 16]);
+    let body = json!({"method": "passkey", "credential": credential});
+    let path = format!("/auth/v1/challenges/{id}/verify");
+    let (reply, signed_in) = world.post(&mut jar, &path, &body).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(
+        signed_in["session"]["methods"],
+        json!(["password", "passkey"])
+    );
+    let session = signed_in["session"]["id"].as_str().unwrap();
+    let sessions = now_or_never(world.ports.store.list_sessions(user, world.now()));
+    let sessions = sessions.unwrap().unwrap();
+    let found = sessions.iter().find(|(s, _)| s.id.to_string() == session);
+    assert!(found.unwrap().0.classical);
+}
+
+/// PKY-11, SES-11: an attacker with the password confirms a new browser, and registers a passkey.
+/// The "this was not me" link of that completed sign-in deletes the new passkey and the session.
+/// The passkey from before the sign-in stays.
+pub async fn qa_4_pky_11_a_deny_after_a_completed_sign_in_deletes_the_new_passkey<A: Adapter>() {
+    let world = World::<A>::passkeys();
+    let mut jar = Jar::new();
+    world.sign_up(&mut jar).await;
+    let user = signed_up_user();
+    world.register(&mut jar, &cose_key(), [1; 16]).await;
+    world.ports.clock.advance(Duration::from_mins(1));
+
+    let mut attacker = Jar::new();
+    let body = json!({"email": "ada@example.com", "password": PASSWORD});
+    let (_, reply) = world
+        .post(&mut attacker, "/auth/v1/sign-in/password", &body)
+        .await;
+    assert_eq!(reply["status"], "challenge_required", "{reply}");
+    let OutboundEmail::DeviceConfirmation(message) = world.last_message() else {
+        panic!("the sign-in sent no confirmation link")
+    };
+    let query = message.link.split_once('?').unwrap().1;
+    let value = |name: &str| {
+        let prefix = format!("{name}=");
+        let found = query.split('&').find_map(|pair| pair.strip_prefix(&prefix));
+        found.unwrap().to_owned()
+    };
+    let (id, token) = (value("challenge"), value("token"));
+    let body = json!({"method": "device_confirmation", "token": token});
+    let path = format!("/auth/v1/challenges/{id}/verify");
+    let (reply, _) = world.post(&mut attacker, &path, &body).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    world.register(&mut attacker, &cose_key(), [2; 16]).await;
+
+    let path = format!("/auth/v1/challenges/{id}/deny");
+    let (reply, _) = world
+        .post(&mut Jar::new(), &path, &json!({"token": token}))
+        .await;
+    assert_eq!(reply.status, 204, "{}", reply.body);
+    let stored = now_or_never(world.ports.store.list_passkeys(user));
+    let kept: Vec<_> = stored.unwrap().unwrap();
+    let kept: Vec<_> = kept.iter().map(|p| p.credential_id.clone()).collect();
+    assert_eq!(kept, [vec![1; 16]]);
+    assert_eq!(world.session(&mut attacker).await, json!({"session": null}));
 }
 
 #[cfg(test)]

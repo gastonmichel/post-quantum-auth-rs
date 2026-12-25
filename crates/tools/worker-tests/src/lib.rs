@@ -14,7 +14,8 @@
 //! fixtures. The modules `kernel_races` and `credential_races` have the calls of the functions at
 //! the same time, and the module `lists` has the tests of the lists. The module `runner` has the
 //! tests of the migration runner. The D1 store has all
-//! the groups of the SQLite store.
+//! the groups of the SQLite store. The module `passkey_scenarios` runs the scenarios of the passkeys
+//! on the D1 store (QA-4).
 //!
 //! The modules `adapter`, `adapter_ports`, `adapter_fetch`, `adapter_mail` and `adapter_send_email`
 //! have the tests of the Workers adapter `pqauth-workers`. The module `adapter_scenarios` runs the
@@ -79,6 +80,8 @@ mod oauth_provider;
 mod object;
 #[cfg(target_arch = "wasm32")]
 mod organizations;
+#[cfg(target_arch = "wasm32")]
+mod passkey_scenarios;
 #[cfg(target_arch = "wasm32")]
 mod passkeys;
 #[cfg(target_arch = "wasm32")]
