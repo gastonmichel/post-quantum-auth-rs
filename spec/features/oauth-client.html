@@ -179,13 +179,15 @@
     <li>The token is a compact JWS of 16 KiB or less. The header and the payload are JSON objects with no duplicate member name.</li>
     <li>The algorithm must be in the list of the provider definition. The header only selects one item of this list. The list can have the ML-DSA algorithms, RS256, PS256, ES256 and EdDSA.</li>
     <li>pqauth verifies ML-DSA itself. For the other algorithms, the application gives the verifier of <code>interop-classical-jose</code> (<a href="../04-cryptography.html#CRY-14">CRY-14</a>).</li>
-    <li>A header with <code>crit</code> is refused. The <code>typ</code> is absent or <code>JWT</code>.</li>
+    <li>Thus pqauth also verifies ML-DSA-44 and ML-DSA-87 for an ID token, and not only for a passkey (<a href="../04-cryptography.html#CRY-2">CRY-2</a>). It never signs with these two sets.</li>
+    <li>A header with <code>crit</code> is refused. The <code>typ</code> is absent or exactly <code>JWT</code>.</li>
     <li>pqauth never uses a key or a key location from the token. It ignores <code>jwk</code>, <code>jku</code>, <code>x5u</code> and <code>x5c</code>.</li>
   </ul>
   <p><strong>The key set of the provider:</strong></p>
   <ul>
     <li>A key set has 256 KiB or less, and 100 keys or fewer.</li>
     <li>pqauth ignores a key that it cannot use, for example a key of a different type. It also ignores a key for encryption and a key with a private member. Thus one such key does not stop the sign-in.</li>
+    <li>A key with <code>key_ops</code> that does not contain <code>verify</code> is a key for encryption.</li>
     <li>A key with the member <code>alg</code> is only for this algorithm.</li>
     <li>The <code>kid</code> of the token selects the key. A token with no <code>kid</code> is correct only if one key of the set fits the algorithm.</li>
     <li>If two keys fit, the token is refused. If no key fits, the caller can fetch the key set again (OAC-3).</li>
@@ -193,11 +195,11 @@
   <p><strong>The claims:</strong></p>
   <ul>
     <li><code>iss</code> is exactly the issuer of the provider definition.</li>
-    <li><code>aud</code> contains the client identifier. If <code>aud</code> has more than one value, <code>azp</code> is necessary. If <code>azp</code> is present, it is a client identifier that the application permits.</li>
-    <li><code>exp</code> and <code>iat</code> are necessary. The clock skew is 60 seconds. The caller gives the maximum age of <code>iat</code>. It is 10 minutes in the redirect flow.</li>
+    <li><code>aud</code> contains the client identifier. If <code>aud</code> has more than one value, <code>azp</code> is necessary. If <code>azp</code> is present, it is a client identifier that the application permits. The application always permits the client identifier itself.</li>
+    <li><code>exp</code> and <code>iat</code> are necessary. The clock skew is 60 seconds. The caller gives the maximum age of <code>iat</code>. It is 10 minutes in the redirect flow, and the clock skew adds to it.</li>
     <li>If <code>nbf</code> is present, the time must be correct. Each time is an integer that is not negative.</li>
     <li><code>nonce</code> is necessary, and it is the nonce of the flow. pqauth compares it in constant time.</li>
-    <li><code>sub</code> has 1 to 255 ASCII characters (OpenID Connect Core, section 2).</li>
+    <li><code>sub</code> has 1 to 255 ASCII characters (OpenID Connect Core, section 2). pqauth refuses a control character, because the subject goes into the database.</li>
   </ul>
   <p><strong>The result:</strong></p>
   <ul>
