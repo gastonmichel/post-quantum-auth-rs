@@ -331,6 +331,7 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
     <li>A successful verification returns the strength class (<code>PostQuantum</code> or <code>Classical</code>). pqauth records the class in the authentication methods of the session that results. Thus, policy and audit can see the difference between the two classes. In a session, the field <code>strength</code> also has a third value, <code>symmetric</code>, for a method that uses no signature (<a href="features/sessions.html#SES-4">SES-4</a>).</li>
   </ul>
   <p><strong>The first form of the port</strong> (2026-12-24, <a href="features/passkeys.html#PKY-14">PKY-14</a>). The port has only <code>Es256</code> and <code>EdDsa</code>, and the method <code>check_key</code>. This method examines a key before the server stores it. The enums <code>ForeignAlg</code> and <code>ForeignKey</code> are <code>non_exhaustive</code>. Thus <code>interop-classical-jose</code> can add the other algorithms later. For the passkeys, the application also gives the verifier to the feature.</p>
+  <p><strong>The JOSE algorithms</strong> (2026-12-25, <a href="#CRY-14">CRY-14</a>). The port adds <code>Rs256</code>, <code>Ps256</code> and <code>Es256Jose</code>, and the key <code>Rsa</code> with the modulus and the exponent. <code>Es256Jose</code> is the 64-byte form of JOSE. <code>Es256</code> stays the DER form of WebAuthn. Each verifier supports only the algorithms of its crate.</p>
   <p>The class is a record (decided on 2026-12-09). pqauth applies one rule from it by default: a session with a classical method cannot use the admin routes (<a href="features/sessions.html#SES-4">SES-4</a>). The application can write more policies that use the class, for example a route that refuses a session with a classical method.</p>
   <p class="alt"><b>Rejected</b> (2026-12-09) A default limit on the assurance and the step-up of each session that started with a classical signature. Most deployments turn such a rule off. No class. An operator then cannot find the sessions that depend on a classical signature.</p>
 </article>
@@ -350,6 +351,9 @@ pub trait ForeignVerifier: MaybeSend + MaybeSync {
     <li>RS256 uses PKCS#1 v1.5 with SHA-256. PS256 uses SHA-256, MGF1 with SHA-256, and a salt of 32 bytes (RFC 7518, section 3.5).</li>
     <li>The ES256 signature of JOSE is <code>r</code> and <code>s</code> with 32 bytes each (RFC 7518, section 3.4). WebAuthn uses the DER form. Thus the port has a different algorithm for each form.</li>
     <li>The checks of the P-256 key and of the Ed25519 key, and the strict Ed25519 verification, are those of PKY-14.</li>
+    <li>An ES256 signature with a high <code>s</code> is correct, because RFC 7518 does not refuse it.</li>
+    <li>The exponent is the three bytes <code>01 00 01</code>. A leading zero byte in the exponent or in the modulus is refused, because the JWK form has none (RFC 7518, section 6.3.1).</li>
+    <li>The crate has a copy of the P-256 and Ed25519 key checks of <code>pqauth-interop-classical-webauthn</code>. A shared place makes a dependency between the two interop crates.</li>
   </ul>
   <p class="alt"><b>Rejected</b> SHA-1 and the variants with SHA-384 and SHA-512, because no planned provider must have them. RSA keys of 1,024 bits. Our own RSA code. One interop crate for passkeys and JOSE, because an application with passkeys then also links <code>rsa</code>.</p>
 </article>

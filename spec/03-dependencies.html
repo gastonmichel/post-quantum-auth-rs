@@ -174,11 +174,12 @@
 <div class="scroll"><table>
 <thead><tr><th>Crate</th><th>In crate</th><th>Capability used</th></tr></thead>
 <tbody>
-<tr><td><code>rsa</code> 0.10.0</td><td>interop-classical-jose (milestone 2)</td><td>PKCS#1 v1.5 and PSS verification with public keys. The known timing advisory for this crate is about private-key operations. We never do these operations.</td></tr>
-<tr><td><code>p256</code> 0.14.0</td><td>interop-classical-webauthn, and later interop-classical-jose (milestone 2)</td><td>ECDSA P-256 verification. Only the feature <code>ecdsa</code> is on (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td></tr>
-<tr><td><code>ed25519-dalek</code> 3.0.0</td><td>interop-classical-webauthn, and later interop-classical-jose (milestone 2)</td><td>Ed25519 verification with the strict check. No default feature is on (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td></tr>
+<tr><td><code>rsa</code> 0.10.0</td><td>interop-classical-jose (milestone 2)</td><td>PKCS#1 v1.5 and PSS verification with public keys. The known timing advisory for this crate is about private-key operations. We never do these operations. Only the feature <code>pkcs1v15</code> is on. PSS has no feature (<a href="04-cryptography.html#CRY-14">CRY-14</a>).</td></tr>
+<tr><td><code>p256</code> 0.14.0</td><td>interop-classical-webauthn and interop-classical-jose (milestone 2)</td><td>ECDSA P-256 verification. Only the feature <code>ecdsa</code> is on (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td></tr>
+<tr><td><code>ed25519-dalek</code> 3.0.0</td><td>interop-classical-webauthn and interop-classical-jose (milestone 2)</td><td>Ed25519 verification with the strict check. No default feature is on (<a href="features/passkeys.html#PKY-14">PKY-14</a>).</td></tr>
 </tbody></table></div>
 <p>The two crates bring these crates into the lockfile: <code>base16ct</code>, <code>cpubits</code>, <code>crypto-bigint</code>, <code>curve25519-dalek</code>, <code>curve25519-dalek-derive</code>, <code>ecdsa</code>, <code>ed25519</code>, <code>elliptic-curve</code>, <code>ff</code>, <code>group</code>, <code>primefield</code>, <code>primeorder</code>, <code>rfc6979</code>, <code>sec1</code> and <code>wnaf</code>. The lockfile also has <code>fiat-crypto</code>. Only the configuration <code>curve25519_dalek_backend = "fiat"</code> compiles it, and pqauth never sets this configuration. A normal build of the facade links none of these crates.</p>
+<p><code>rsa</code> brings <code>crypto-primes</code> 0.7.2 into the lockfile. The lockfile also has <code>serdect</code> 0.4.3, but no build compiles it (<a href="#DEP-3">DEP-3</a>). An application with only <code>interop-classical-webauthn</code> does not link <code>rsa</code>.</p>
 
 <h3>Banned</h3>
 <div class="scroll"><table>
