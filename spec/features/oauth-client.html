@@ -272,7 +272,7 @@
     <li>The builder refuses an OpenID Connect definition with an endpoint or an RFC 9207 issuer of the OAuth 2 engine. Each additional origin is an HTTPS origin in its exact text form.</li>
     <li>The default scopes are <code>openid</code>, <code>email</code> and <code>profile</code>. pqauth always asks for <code>openid</code>. The OAuth 2 engine still refuses this scope.</li>
   </ul>
-  <p>The builder refuses an OpenID Connect provider that answers with <code>form_post</code>. The support comes with Apple (<a href="#OAC-7">OAC-7</a>).</p>
+  <p>An OpenID Connect provider can also answer with <code>form_post</code>. <a href="#OAC-15">OAC-15</a> gives the rules.</p>
   <p><strong>Do not change the issuer of a provider identifier that has identities.</strong> The identities belong to the identifier and the subject. A person with the same subject at the new issuer can then sign in to the account of a different user. Use a new identifier for a new issuer. pqauth does not store the issuer, thus it cannot find this error.</p>
   <p><strong>The start of the flow:</strong></p>
   <ul>
@@ -395,6 +395,49 @@
   <p><strong>Google One Tap:</strong> it has no route of its own. The page gives the nonce and the client identifier to the script of Google. Then the page sends the token from the callback of the script to the sign-in route. pqauth does not support the mode with <code>login_uri</code>, because Google then sends a form from a different site.</p>
   <p><strong>Microsoft:</strong> the <code>sub</code> is different for each client identifier. Thus a person who signs in through a native client identifier is a different identity (OAC-13).</p>
   <p class="alt"><b>Rejected</b> A nonce that the client makes, because the server then cannot prevent a second use of a token. The nonce from the ID token before the check of the signature. A route for the form of One Tap.</p>
+</article>
+
+<article class="decision" id="OAC-15">
+  <header><span class="id">OAC-15</span><span class="chip agreed">Agreed</span><h3>Apple, and the answer with a form for OpenID Connect</h3></header>
+  <p>OAC-4 and OAC-7 give the rules. These details are from 2026-12-28, from the discovery document and the documentation of Apple.</p>
+  <p><strong>The answer with a form</strong> (each OpenID Connect provider):</p>
+  <ul>
+    <li>The form can come only from the origin of the issuer. The server knows this origin with no request to the provider.</li>
+    <li>If the <code>authorization_endpoint</code> of the discovery document has a different origin, the start of the flow gives <code>unavailable</code>.</li>
+    <li>The cookie and the known device obey the rules of OAC-1 and <a href="sessions.html#SES-12">SES-12</a> for <code>form_post</code>.</li>
+    <li>pqauth asks only for a code. It ignores an ID token in the form, because the token endpoint gives a new one.</li>
+  </ul>
+  <p><strong>The definition of Apple:</strong></p>
+  <ul>
+    <li>The identifier is <code>apple</code>, and the issuer is <code>https://appleid.apple.com</code>. There are no additional origins, and only RS256 is permitted.</li>
+    <li>The scopes are <code>openid</code>, <code>email</code> and <code>name</code>. Apple then answers only with <code>form_post</code>.</li>
+    <li>The client secret goes in the form (<code>client_secret_post</code>). There is no login hint, because Apple does not document one.</li>
+    <li>The error <code>user_cancelled_authorize</code> gives <code>permission_denied</code>, the same as <code>access_denied</code>.</li>
+  </ul>
+  <p><strong>The profile:</strong></p>
+  <ul>
+    <li>The claim <code>email_verified</code> of Apple is <code>true</code> or the text <code>"true"</code>. The two values mean that the address is verified. This rule is only for the mapping of Apple.</li>
+    <li>An address of the private relay of Apple is a usual address.</li>
+    <li>Apple gives the name only at the first sign-in, in the field <code>user</code> of the form. It is JSON with no signature, and it comes through the browser. Thus pqauth reads only the first name and the last name from it, and only for a new user.</li>
+    <li>pqauth never reads an address from this field. A field <code>user</code> that is not correct has no effect. The usual limits of a display name apply.</li>
+    <li>pqauth reads this field only for a definition with the issuer of Apple.</li>
+  </ul>
+  <p><strong>The client secret:</strong></p>
+  <ul>
+    <li>The client secret is an ES256 JWT that the application makes. It is valid for six months or less. pqauth does not sign it and does not verify its signature (OAC-7).</li>
+    <li>The builder reads the JWT. It refuses a text that is not a JWT. It also refuses a different <code>alg</code>, a <code>sub</code> that is not the client identifier and an <code>aud</code> that is not the issuer.</li>
+    <li>The builder does not refuse an expired JWT, because one expired secret must not stop the other sign-in methods. Each sign-in with Apple then gives <code>unavailable</code>.</li>
+    <li>The reminder is a command of the CLI. It reads the JWT from the standard input and shows the end time. It fails if the JWT ends in less than 30 days. It never shows the JWT.</li>
+  </ul>
+  <p><strong>The ID token from a native application</strong> (<a href="#OAC-14">OAC-14</a>): the bundle identifier goes in <code>native_client_ids</code>. The application gives the nonce to Apple with no change, because the ID token must contain exactly this nonce. This route does not get the name. The application can set it after the sign-in.</p>
+  <p><strong>Limits:</strong></p>
+  <ul>
+    <li>Apple does not document PKCE. pqauth sends the PKCE parameters, and a server must ignore a parameter that it does not know (RFC 6749, section 3.1). The nonce, the state and the cookie protect the flow in the two cases.</li>
+    <li>Apple gives no <code>auth_time</code>. Thus a step-up can show only that the provider session is active (<a href="sessions.html#SES-5">SES-5</a>).</li>
+    <li>pqauth does not revoke the tokens at Apple when a user deletes the account or unlinks Apple. Apple asks for this in an application of its store. The application must do it.</li>
+    <li>We did not test the flow with the real service of Apple. A person with a developer account must do this test.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> The origin of the discovery document for the form, because the check of the origin must send no request. The address from the field <code>user</code>, because a person can change it in the browser. To sign the client secret in pqauth, because pqauth does not sign with a classical algorithm.</p>
 </article>
 
 <h2>Routes</h2>
