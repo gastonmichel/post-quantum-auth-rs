@@ -36,6 +36,7 @@ mod config;
 pub mod discovery;
 mod feature;
 pub mod id_token;
+pub mod id_token_sign_in;
 pub mod identities;
 mod profile;
 mod provider;

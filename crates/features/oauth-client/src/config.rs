@@ -13,6 +13,8 @@ use crate::id_token::foreign_alg;
 use crate::provider::{OidcDefinition, ProviderDefinition, ResponseMode};
 
 /// One provider with the data of the client registration (OAC-4, OAC-7).
+// Each flag is an independent setting of the application (OAC-5, OAC-6, OAC-8, OAC-14).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct ProviderConfig {
@@ -816,7 +818,7 @@ mod tests {
     fn oac_14_the_sign_in_with_an_id_token_is_off_by_default() {
         let provider = oidc(IDP, "client-id");
         assert!(!provider.id_token_sign_in);
-        assert!(provider.native_client_ids.is_empty());
+        assert_eq!(provider.native_client_ids, [""; 0]);
         let mut provider = oidc(IDP, "client-id");
         provider.id_token_sign_in = true;
         provider.native_client_ids = vec!["ios-client".into()];

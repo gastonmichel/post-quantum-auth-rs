@@ -71,6 +71,10 @@ crate::described! {
         /// passkeys feature.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub classical_passkeys: Option<bool>,
+        /// The identifiers of the providers that accept an ID token from the client (OAC-14).
+        /// The value is absent with no OAuth client feature.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub id_token_sign_in: Option<Vec<String>>,
         /// The definitions of the roles of an organization (ACC-1).
         pub organization_roles: Vec<RoleView>,
         /// The definitions of the global roles (ACC-1).
@@ -116,6 +120,7 @@ pub fn capabilities(auth: &Auth) -> Capabilities {
         relaxed_device_confirmation: false,
         sign_up_with_passkey: None,
         classical_passkeys: None,
+        id_token_sign_in: None,
         organization_roles: Vec::new(),
         global_roles: Vec::new(),
     };

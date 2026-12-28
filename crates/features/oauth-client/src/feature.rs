@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::callback::{Callback, FormCallback, callback};
 use crate::config::OAuthClientConfig;
+use crate::id_token_sign_in::{self, IdTokenOptions, IdTokenSignIn};
 use crate::identities::{
     ListIdentities, UnlinkIdentity, list_identities, unlink_denied, unlink_identity,
 };
@@ -51,7 +52,7 @@ const START_ERRORS: &[ErrorCode] = &[
     ErrorCode::Unavailable,
 ];
 
-static ROUTES: [Route; 7] = [
+static ROUTES: [Route; 9] = [
     Route {
         method: Method::Post,
         path: "/v1/sign-in/oauth/{provider}",
@@ -161,6 +162,51 @@ static ROUTES: [Route; 7] = [
             )
         },
     },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/oauth/{provider}/id-token/options",
+        operation: IdTokenOptions::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<IdTokenOptions>(
+                "Gives a nonce for a sign-in with an ID token from the client. A browser also gets the nonce in a cookie.",
+                &[ErrorCode::NotFound, ErrorCode::ValidationFailed],
+            )
+        },
+    },
+    Route {
+        method: Method::Post,
+        path: "/v1/sign-in/oauth/{provider}/id-token",
+        operation: IdTokenSignIn::ID,
+        input: InputSource::Json,
+        requires: Requirement::Anonymous,
+        rate_class: RateClass::Credential,
+        browser_only: false,
+        describe: || {
+            OperationDoc::of::<IdTokenSignIn>(
+                "Verifies an ID token from the client, for example from Google One Tap, and signs the user in.",
+                &[
+                    ErrorCode::NotFound,
+                    ErrorCode::ValidationFailed,
+                    ErrorCode::InvalidToken,
+                    ErrorCode::WrongBrowser,
+                    ErrorCode::PermissionDenied,
+                    ErrorCode::AccountLinkRequired,
+                    ErrorCode::EmailRequired,
+                    ErrorCode::EmailNotVerified,
+                    ErrorCode::SignUpNotPermitted,
+                    ErrorCode::AccountDisabled,
+                    ErrorCode::RateLimited,
+                    ErrorCode::Unavailable,
+                ],
+            )
+            .runs_hooks()
+            .issues_session()
+        },
+    },
 ];
 
 /// The path parameter of the routes of one provider.
@@ -185,6 +231,14 @@ impl Feature for OAuthClient {
                 id: provider.definition.id.clone().into_owned(),
                 name: provider.definition.name.clone().into_owned(),
             }));
+        // OAC-14: the providers that accept an ID token from the client.
+        let id_token = self.config.providers.iter();
+        document.id_token_sign_in = Some(
+            id_token
+                .filter(|provider| provider.id_token_sign_in)
+                .map(|provider| provider.definition.id.clone().into_owned())
+                .collect(),
+        );
     }
 
     fn id(&self) -> FeatureId {
@@ -245,6 +299,18 @@ impl Feature for OAuthClient {
                     let path: ProviderPath = decode(input)?;
                     let input = decode(input)?;
                     encode(start_step_up(cx, config, store, &path.provider, input).await?)
+                }
+                IdTokenOptions::ID => {
+                    let path: ProviderPath = decode(input)?;
+                    let id_token_sign_in::IdTokenOptionsInput {} = decode(input)?;
+                    encode(id_token_sign_in::options(cx, config, &path.provider).await?)
+                }
+                IdTokenSignIn::ID => {
+                    let path: ProviderPath = decode(input)?;
+                    let input = decode(input)?;
+                    encode(
+                        id_token_sign_in::sign_in(cx, config, store, &path.provider, input).await?,
+                    )
                 }
                 Callback::ID | FormCallback::ID => {
                     let path: ProviderPath = decode(input)?;
