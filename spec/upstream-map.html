@@ -126,7 +126,7 @@
 <tr><td>DPoP proofs</td><td>EdDSA, ES256, ES512, PS256, RS256</td><td>Postponed</td></tr>
 <tr><td>SAML assertions</td><td>RSA and ECDSA XML signatures</td><td>Not ported (<a href="features/enterprise.html#ENT-4">ENT-4</a>)</td></tr>
 <tr><td>SAML request signing and assertion decryption</td><td>RSA service-provider key</td><td>Not ported</td></tr>
-<tr><td>Apple client secret</td><td>ES256 JWT. Upstream, the operator also supplies it.</td><td>Apple is not a built-in provider in milestone 1. With the generic OIDC engine, the operator supplies it.</td></tr>
+<tr><td>Apple client secret</td><td>ES256 JWT. Upstream, the operator also supplies it.</td><td>Apple is the built-in definition <code>APPLE</code> (OAC-15). The operator supplies the JWT, and the builder reads it with no check of the signature. The CLI command <code>auth oauth apple-secret</code> shows when the JWT expires.</td></tr>
 <tr><td>Wallet sign-in</td><td>secp256k1. An application callback verifies it.</td><td>Out</td></tr>
 </tbody></table></div>
 
