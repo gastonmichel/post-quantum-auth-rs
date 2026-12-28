@@ -1081,3 +1081,86 @@ fn oac_10_ml_dsa_44_and_ml_dsa_87_keys_fit_and_a_wrong_signature_is_refused() {
         assert!(keys(vec![short]).is_empty(), "{name}");
     }
 }
+
+/// The fake verifier, with a count of the calls of `check_key`.
+#[derive(Default)]
+struct CountingVerifier {
+    fake: FakeForeignVerifier,
+    key_checks: std::sync::atomic::AtomicUsize,
+}
+
+impl ForeignVerifier for CountingVerifier {
+    fn supports(&self, alg: ForeignAlg) -> bool {
+        self.fake.supports(alg)
+    }
+
+    fn check_key(
+        &self,
+        alg: ForeignAlg,
+        key: &ForeignKey<'_>,
+    ) -> Result<(), pqauth_core::ports::Invalid> {
+        self.key_checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.fake.check_key(alg, key)
+    }
+
+    fn verify(
+        &self,
+        alg: ForeignAlg,
+        key: &ForeignKey<'_>,
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Result<(), pqauth_core::ports::Invalid> {
+        self.fake.verify(alg, key, msg, sig)
+    }
+}
+
+#[test]
+fn oac_10_the_verifier_examines_only_a_key_that_fits_in_kid_alg_and_type() {
+    let mut ps256 = rsa_jwk("r2");
+    ps256["alg"] = json!("PS256");
+    let set = keys(vec![
+        rsa_jwk("r1"),
+        ps256,
+        rsa_jwk("r3"),
+        ec_jwk("r3"),
+        ed_jwk("o1"),
+    ]);
+    let token = fake_sign(
+        ForeignAlg::Rs256,
+        &rsa_key(),
+        &rs256_header("r3"),
+        &claims(),
+    );
+    let verifier = CountingVerifier::default();
+    assert!(id_token::verify(&token, &set, Some(&verifier), &expected()).is_ok());
+    // Only the RSA key r3 fits. The other keys have a different kid, alg or type.
+    assert_eq!(
+        verifier
+            .key_checks
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+}
+
+#[test]
+fn oac_10_a_key_that_the_fake_verifier_refuses_does_not_fit() {
+    // The fake refuses a key whose first byte is FAKE_BAD_KEY_BYTE.
+    let mut bad_x = ED_X;
+    bad_x[0] = pqauth_testkit::FAKE_BAD_KEY_BYTE;
+    let bad = json!({ "kty": "OKP", "crv": "Ed25519", "x": base64url::encode(&bad_x) });
+    let mut good = ed_jwk("o1");
+    good.as_object_mut().unwrap().remove("kid");
+    let header = json!({ "alg": "EdDSA" });
+    let token = fake_sign(
+        ForeignAlg::EdDsa,
+        &ForeignKey::Ed25519(&ED_X),
+        &header,
+        &claims(),
+    );
+    assert!(verify_classical(&token, &keys(vec![bad.clone(), good])).is_ok());
+    assert_eq!(
+        result(&token, &keys(vec![bad])),
+        Err(IdTokenError::NoKeyFits)
+    );
+}

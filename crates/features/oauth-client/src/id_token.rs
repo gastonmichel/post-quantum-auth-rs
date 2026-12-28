@@ -556,10 +556,18 @@ pub fn verify(
         Some(Value::String(kid)) => Some(kid.as_str()),
         Some(_) => return Err(invalid(Check::Malformed)),
     };
-    let mut fitting = keys
-        .keys
-        .iter()
-        .filter(|key| key.fits(alg) && kid.is_none_or(|kid| key.kid.as_deref() == Some(kid)));
+    // A classical key that the verifier refuses does not fit, for example an RSA key of
+    // 1,024 bits. The verifier examines only a key that fits in kid, alg and type.
+    let accepted = |key: &ProviderKey| match foreign {
+        None => true,
+        Some((verifier, foreign_alg)) => key
+            .material
+            .foreign()
+            .is_some_and(|key| verifier.check_key(foreign_alg, &key).is_ok()),
+    };
+    let mut fitting = keys.keys.iter().filter(|key| {
+        key.fits(alg) && kid.is_none_or(|kid| key.kid.as_deref() == Some(kid)) && accepted(key)
+    });
     let key = fitting.next().ok_or(IdTokenError::NoKeyFits)?;
     if fitting.next().is_some() {
         return Err(invalid(Check::AmbiguousKey));
