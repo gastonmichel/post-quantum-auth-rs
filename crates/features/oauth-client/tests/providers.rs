@@ -2080,3 +2080,46 @@ fn oac_13_the_definition_for_personal_accounts_keeps_its_fixed_tenant() {
         [""; 0]
     );
 }
+
+// OAC-11: no dot segment in the path of an issuer.
+
+/// Paths with a segment `.` or `..`, also percent-encoded.
+const DOT_PATHS: [&str; 12] = [
+    "/.", "/..", "/./a", "/../a", "/a/./b", "/a/../b", "/%2e", "/%2E%2E", "/.%2e/a", "/%2e./a",
+    "/a/%2E/b", "/a/..",
+];
+
+/// Paths with a segment that has dots and other characters.
+const DOTTED_PATHS: [&str; 6] = ["/a..b", "/.well", "/..a", "/a.", "/...", "/%2e%2e%2e"];
+
+#[test]
+fn oac_11_the_builder_refuses_an_issuer_with_a_dot_segment() {
+    for path in DOT_PATHS {
+        let issuer = format!("https://idp.example{path}");
+        let generic = ProviderDefinition::oidc("idp", "IdP", issuer.clone());
+        assert_eq!(refused(generic), ["issuer"], "{issuer}");
+        let gitlab =
+            ProviderDefinition::gitlab_server(&format!("https://example.org/gitlab{path}"));
+        assert_eq!(refused(gitlab), ["issuer"], "{path}");
+        let base = format!("https://sso.example.com{path}");
+        assert_eq!(
+            refused(ProviderDefinition::keycloak("sso", &base, "staff")),
+            ["issuer"],
+            "{path}"
+        );
+    }
+    for path in DOTTED_PATHS {
+        let issuer = format!("https://idp.example{path}");
+        let generic = ProviderDefinition::oidc("idp", "IdP", issuer.clone());
+        assert_eq!(refused(generic), [""; 0], "{issuer}");
+        let gitlab =
+            ProviderDefinition::gitlab_server(&format!("https://example.org/gitlab{path}"));
+        assert_eq!(refused(gitlab), [""; 0], "{path}");
+        let base = format!("https://sso.example.com{path}");
+        assert_eq!(
+            refused(ProviderDefinition::keycloak("sso", &base, "staff")),
+            [""; 0],
+            "{path}"
+        );
+    }
+}
