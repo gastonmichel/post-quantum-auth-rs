@@ -119,7 +119,10 @@ pub(crate) struct TokenAnswer {
 #[derive(Deserialize)]
 struct TokenBody {
     access_token: Option<SecretText>,
-    id_token: Option<SecretText>,
+    /// A value of a different type is the same as no ID token, because the OAuth 2 engine
+    /// ignores the ID token (OAC-2).
+    #[serde(default)]
+    id_token: Value,
     token_type: Option<String>,
     refresh_token: Option<SecretText>,
     #[serde(default)]
@@ -257,7 +260,10 @@ fn token_answer(response: &OutboundResponse) -> Result<TokenAnswer, AuthError> {
             .or_else(|| body.expires_in.as_str()?.parse().ok())
             .map(|seconds| Duration::from_secs(seconds.min(MAX_EXPIRES_IN))),
         scopes: body.scope.as_str().map(scope_list),
-        id_token: body.id_token.map(|token| token.0),
+        id_token: body
+            .id_token
+            .as_str()
+            .map(|token| Secret::new(token.to_owned())),
     })
 }
 
@@ -456,5 +462,24 @@ mod tests {
         let body = r#"{"access_token":"token-secret","token_type":"bearer","refresh_token":"refresh-secret"}"#;
         let text = format!("{:?}", read(200, body).unwrap());
         assert!(!text.contains("secret"), "{text}");
+    }
+
+    #[test]
+    fn oac_12_pol_8_the_answer_keeps_the_id_token_and_its_debug_form_does_not_show_it() {
+        let body =
+            r#"{"access_token":"a","token_type":"Bearer","id_token":"header.id-token-secret.sig"}"#;
+        let answer = read(200, body).unwrap();
+        let text = format!("{answer:?}");
+        assert!(!text.contains("secret"), "{text}");
+        assert_eq!(
+            answer.id_token.unwrap().expose_secret(),
+            "header.id-token-secret.sig"
+        );
+        let none = read(200, r#"{"access_token":"a","token_type":"Bearer"}"#).unwrap();
+        assert!(none.id_token.is_none());
+        // OAC-2: the OAuth 2 engine ignores the ID token. Thus an ID token that is not a text
+        // does not stop the answer. The `OpenID` Connect engine then has no ID token.
+        let body = r#"{"access_token":"a","token_type":"Bearer","id_token":1}"#;
+        assert!(read(200, body).unwrap().id_token.is_none());
     }
 }

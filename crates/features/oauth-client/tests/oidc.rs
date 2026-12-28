@@ -849,3 +849,74 @@ fn oac_12_oac_6_a_refresh_with_no_document_gives_unavailable_and_releases_the_cl
     );
     assert_eq!(provider_token(&world, user).unwrap(), "refreshed-access");
 }
+
+// One configuration, and the secrets.
+
+#[test]
+fn oac_12_two_providers_of_different_kinds_operate_in_one_configuration() {
+    let world = oidc_world();
+    world.github_with(7, "octo@example.com", true);
+    let mut github = Browser::default();
+    world.idp.take_requests();
+    assert_eq!(github.sign_in(&world, "github"), WELCOME);
+    // The OAuth 2 engine fetches no document and no key set.
+    let urls = requests(&world);
+    assert!(!urls.iter().any(|url| url.starts_with(ISSUER)), "{urls:?}");
+    let octo = world.find_user("octo@example.com").unwrap().id;
+    assert_eq!(
+        sessions(&world, octo)[0].1,
+        [(AuthMethod::Provider, Strength::Classical)]
+    );
+
+    let mut browser = Browser::default();
+    assert_eq!(
+        location(&sign_in_with(&world, &mut browser, |_| {})),
+        WELCOME
+    );
+    let user = user_of(&world);
+    assert_ne!(user, octo);
+    assert_eq!(
+        sessions(&world, user)[0].1,
+        [(AuthMethod::Provider, Strength::PostQuantum)]
+    );
+    // The capabilities document names each provider (OAC-4).
+    let document = pqauth_core::deployment::capabilities(&world.auth);
+    let ids: Vec<&str> = document.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["github", "discord", "issuer", "forms", "oidc"]);
+    assert_eq!(document.providers[4].name, "Example OIDC");
+}
+
+#[test]
+fn oac_12_pol_8_no_token_nonce_or_code_is_in_an_event_or_a_debug_form() {
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "oidc");
+    let nonce = sent.get("nonce").to_owned();
+    let token = ml_token(&claims(&world, &nonce));
+    oidc::answer(&world, Some(&token));
+    let response = oidc::come_back(&world, &mut browser, &sent, "");
+    assert_eq!(location(&response), WELCOME);
+    // A refused token also gives no text of the token.
+    let mut other = Browser::default();
+    let refused = sign_in_with(&world, &mut other, |claims| claims["aud"] = json!("x"));
+    assert_eq!(location(&refused), oops("invalid_token"));
+
+    let events = format!("{:?}", world.event_list());
+    let headers = format!("{:?} {:?}", response.headers(), refused.headers());
+    let (_, payload) = token.split_once('.').unwrap();
+    let secrets = [
+        token.as_str(),
+        payload,
+        nonce.as_str(),
+        "the-code",
+        ACCESS,
+        REFRESH,
+        sent.get("state"),
+    ];
+    for text in [&events, &headers] {
+        for secret in secrets {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    }
+    assert!(events.contains("SignIn"), "{events}");
+}

@@ -29,7 +29,7 @@ use pqauth_core::operation::OperationId;
 use pqauth_core::ports::{BoxFuture, Clock as _, Counted, KeyValue, KvError};
 use pqauth_core::route::Route;
 use pqauth_core::session::SessionStore as _;
-use pqauth_core::session::{AuthMethod, SessionConfig};
+use pqauth_core::session::{AuthMethod, SessionConfig, Strength};
 use pqauth_core::{AuthError, Caller, Cx, ErrorCode};
 use pqauth_credentials::{Credentials, CredentialsConfig};
 use pqauth_crypto::password::Argon2Params;
@@ -40,7 +40,7 @@ use pqauth_testkit::{MemoryKeyValue, TestPorts, fixtures};
 use pqauth_two_factor::{TwoFactor, TwoFactorConfig, base32, totp};
 use pqauth_types::{ChallengeId, IdentityId, UserId};
 use serde_json::{Value, json};
-use world::{Browser, Builder, WELCOME, World, json, location, oops, problem, provider, run};
+use world::{Browser, Builder, WELCOME, World, json, location, oidc, oops, problem, provider, run};
 
 const SESSION: &str = "__Host-pqauth.session";
 const DEVICE: &str = "__Host-pqauth.device";
@@ -1280,4 +1280,69 @@ fn ses_12_arc_5_the_unlink_contract_changes_only_an_identity_of_the_user() {
     assert_eq!(test.world.identities(owner).len(), 2);
     assert_eq!(test.unlink_notices(), [""; 0]);
     assert_eq!(test.unlink_events(owner), 0);
+}
+
+// OAC-12: the strength of an `OpenID` Connect sign-in goes through each challenge.
+
+/// Gives the methods and strengths of each session of `user`.
+fn strengths(test: &Test, user: UserId) -> Vec<Vec<(AuthMethod, Strength)>> {
+    let rows = run(test.world.ports.store.list_sessions(user, test.world.now())).unwrap();
+    let methods = rows.iter().map(|(_, methods)| methods.iter());
+    methods
+        .map(|methods| methods.map(|m| (m.method, m.strength)).collect())
+        .collect()
+}
+
+/// A test with the `OpenID` Connect provider, and the account of its person. The account
+/// signed up with an ML-DSA token in the returned browser.
+fn oidc_account(confirm: bool) -> (Test, Browser, UserId) {
+    let test = Test::with(confirm, oidc::add);
+    oidc::serve(&test.world);
+    let mut browser = Browser::default();
+    let response = oidc::sign_in_with(&test.world, &mut browser, |_| {});
+    assert_eq!(location(&response), WELCOME);
+    let user = test.world.signed_in(&browser).unwrap();
+    (test, browser, user)
+}
+
+/// Does a sign-in with an RS256 token, and gives the target of the redirect.
+fn rs256_sign_in(test: &Test, browser: &mut Browser) -> String {
+    let world = &test.world;
+    let response = oidc::round_trip(world, browser, |nonce| {
+        Some(oidc::rs_token(&oidc::claims(world, nonce)))
+    });
+    location(&response)
+}
+
+#[test]
+fn oac_12_ses_12_the_device_confirmation_keeps_the_strength_of_the_id_token() {
+    let (test, _, user) = oidc_account(true);
+    let mut browser = Browser::default();
+    let (_, methods) = challenge(&rs256_sign_in(&test, &mut browser));
+    assert_eq!(methods, "device_confirmation");
+    let response = test.confirm(&mut browser);
+    assert!(is_complete(&response), "{}", json(&response));
+    let all = strengths(&test, user);
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&vec![(AuthMethod::Provider, Strength::PostQuantum)]));
+    assert!(all.contains(&vec![(AuthMethod::Provider, Strength::Classical)]));
+}
+
+#[test]
+fn oac_12_tfa_1_the_second_factor_keeps_the_strength_of_the_id_token() {
+    let (test, mut browser, user) = oidc_account(false);
+    let secret = test.enroll(&mut browser);
+    let before = strengths(&test, user).len();
+    let (id, methods) = challenge(&rs256_sign_in(&test, &mut browser));
+    assert_eq!(methods, "totp,recovery_code");
+    let answer = json!({ "method": "totp", "code": test.code(&secret) });
+    let response = test.verify(&mut browser, id, &answer);
+    assert!(is_complete(&response), "{}", json(&response));
+    let all = strengths(&test, user);
+    assert_eq!(all.len(), before + 1);
+    let expected = vec![
+        (AuthMethod::Provider, Strength::Classical),
+        (AuthMethod::Totp, Strength::Symmetric),
+    ];
+    assert!(all.contains(&expected), "{all:?}");
 }
