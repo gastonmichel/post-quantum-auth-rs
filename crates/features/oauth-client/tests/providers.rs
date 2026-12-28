@@ -723,3 +723,839 @@ fn oac_13_a_sign_in_with_each_helper_uses_only_addresses_of_the_configuration() 
         );
     }
 }
+
+// Microsoft.
+
+const MS_CLIENT: &str = "6731de76-14a6-49ae-97bc-6eba6914391e";
+const TENANT_A: &str = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+const TENANT_B: &str = "e3b0c442-98fc-4c14-9afb-f4c8996fb924";
+/// The fixed tenant of the personal accounts of Microsoft.
+const CONSUMERS: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
+const TEMPLATE: &str = "https://login.microsoftonline.com/{tenantid}/v2.0";
+const MS_SUBJECT: &str = "AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ";
+const MS_KID: &str = "PoVKeirIOvmTyLQ9G9BenBwos7k";
+const GRAPH_USERINFO: &str = "https://graph.microsoft.com/oidc/userinfo";
+
+fn tenant_issuer(tenant: &str) -> String {
+    format!("https://login.microsoftonline.com/{tenant}/v2.0")
+}
+
+/// A key of Microsoft with the member `issuer` set to `issuer`, or with no `issuer` for
+/// `Value::Null`.
+fn ms_jwk(kid: &str, issuer: &Value) -> Value {
+    let mut extra = json!({
+        "x5t": kid,
+        "x5c": ["MIIC/TCCAeWgAwIBAgIIUd7j/OIahkYwDQYJKoZIhvcNAQELBQAw"],
+        "cloud_instance_name": "microsoftonline.com",
+    });
+    if !issuer.is_null() {
+        extra["issuer"] = issuer.clone();
+    }
+    rsa_jwk(kid, &extra)
+}
+
+/// The test data of Microsoft at the path `group` (`common`, `organizations` or a tenant).
+/// The document has the issuer `issuer`.
+fn microsoft_at(id: &'static str, group: &str, issuer: &str) -> Fake {
+    let base = format!("https://login.microsoftonline.com/{group}");
+    let url = |path: &str| format!("{base}{path}");
+    Fake {
+        id,
+        client_id: MS_CLIENT,
+        document_url: url("/v2.0/.well-known/openid-configuration"),
+        document: json!({
+            "token_endpoint": url("/oauth2/v2.0/token"),
+            "token_endpoint_auth_methods_supported": [
+                "client_secret_post", "private_key_jwt", "client_secret_basic"
+            ],
+            "jwks_uri": url("/discovery/v2.0/keys"),
+            "response_modes_supported": ["query", "fragment", "form_post"],
+            "subject_types_supported": ["pairwise"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+            "response_types_supported": ["code", "id_token", "code id_token", "id_token token"],
+            "scopes_supported": ["openid", "profile", "email", "offline_access"],
+            "issuer": issuer,
+            "request_uri_parameter_supported": false,
+            "userinfo_endpoint": GRAPH_USERINFO,
+            "authorization_endpoint": url("/oauth2/v2.0/authorize"),
+            "device_authorization_endpoint": url("/oauth2/v2.0/devicecode"),
+            "http_logout_supported": true,
+            "frontchannel_logout_supported": true,
+            "end_session_endpoint": url("/oauth2/v2.0/logout"),
+            "claims_supported": [
+                "sub", "iss", "cloud_instance_name", "cloud_instance_host_name",
+                "cloud_graph_host_name", "msgraph_host", "aud", "exp", "iat", "auth_time",
+                "acr", "nonce", "preferred_username", "name", "tid", "ver", "at_hash",
+                "c_hash", "email"
+            ],
+            "kerberos_endpoint": url("/kerberos"),
+            "tenant_region_scope": null,
+            "cloud_instance_name": "microsoftonline.com",
+            "cloud_graph_host_name": "graph.windows.net",
+            "msgraph_host": "graph.microsoft.com",
+            "rbac_url": "https://pas.windows.net"
+        }),
+        keys: json!({ "keys": [ms_jwk(MS_KID, &json!(TEMPLATE))] }),
+        kid: MS_KID,
+    }
+}
+
+fn common() -> Fake {
+    microsoft_at("microsoft", "common", TEMPLATE)
+}
+
+fn organizations() -> Fake {
+    microsoft_at("microsoft", "organizations", TEMPLATE)
+}
+
+/// The test data of the tenant `tenant`, with the provider identifier `id`.
+fn tenant(id: &'static str, tenant: &str) -> Fake {
+    let mut fake = microsoft_at(id, tenant, &tenant_issuer(tenant));
+    fake.document["tenant_region_scope"] = json!("EU");
+    fake.keys = json!({ "keys": [ms_jwk(MS_KID, &json!(tenant_issuer(tenant)))] });
+    fake
+}
+
+/// The claims of an ID token of Microsoft for the tenant `tenant`.
+fn ms_claims(world: &World, tenant: &str, nonce: &str) -> Value {
+    let now = seconds(world);
+    json!({
+        "aud": MS_CLIENT,
+        "iss": tenant_issuer(tenant),
+        "iat": now,
+        "nbf": now,
+        "exp": now + 3600,
+        "email": "ada@example.com",
+        "name": "Ada Lovelace",
+        "nonce": nonce,
+        "oid": "00000000-0000-0000-66f3-3332eca7ea81",
+        "preferred_username": "ada@example.com",
+        "rh": "0.AXEAv4j5cvGGr0GRqy180BHbR3bedmemFK5Jl7xuumkUOR5xAAA.",
+        "sid": "001ca8a5-9fe0-4f3a-a2a3-01e9d1a4b4f4",
+        "sub": MS_SUBJECT,
+        "tid": tenant,
+        "uti": "AbCdEfGhIjKlMnOpQrStUv",
+        "ver": "2.0",
+        "xms_edov": true,
+    })
+}
+
+fn microsoft(accounts: pqauth_oauth_client::MicrosoftAccounts) -> ProviderDefinition {
+    ProviderDefinition::microsoft(accounts)
+}
+
+use pqauth_oauth_client::MicrosoftAccounts::{Common, Consumers, Organizations};
+
+#[test]
+fn oac_13_the_microsoft_constructors_give_the_identifier_the_issuer_and_graph() {
+    use pqauth_oauth_client::id_token::IdTokenAlg;
+    let cases = [
+        (
+            microsoft(Common),
+            "microsoft",
+            "https://login.microsoftonline.com/common/v2.0",
+        ),
+        (
+            microsoft(Organizations),
+            "microsoft",
+            "https://login.microsoftonline.com/organizations/v2.0",
+        ),
+        (
+            microsoft(Consumers),
+            "microsoft",
+            tenant_issuer(CONSUMERS).leak(),
+        ),
+        (
+            ProviderDefinition::entra_id("contoso", TENANT_A),
+            "contoso",
+            tenant_issuer(TENANT_A).leak(),
+        ),
+    ];
+    for (definition, id, issuer) in cases {
+        assert_eq!(definition.id, id);
+        let oidc = definition.oidc.as_ref().unwrap();
+        assert_eq!(oidc.issuer, issuer);
+        assert_eq!(
+            oidc.additional_origins.as_ref(),
+            ["https://graph.microsoft.com"]
+        );
+        assert_eq!(oidc.algorithms.as_ref(), [IdTokenAlg::Rs256]);
+        assert_eq!(definition.default_scopes, ["openid", "email", "profile"]);
+        assert_eq!(refused(definition), [""; 0], "{issuer}");
+    }
+}
+
+#[test]
+fn oac_13_the_builder_refuses_a_tenant_that_is_not_a_guid_in_lowercase_letters() {
+    for tenant in [
+        "72F988BF-86F1-41AF-91AB-2D7CD011DB47",
+        "72f988bf-86f1-41af-91ab-2d7cd011db4",
+        "72f988bf86f141af91ab2d7cd011db47",
+        "72f988bf-86f1-41af-91ab-2d7cd011db47/",
+        "72f988bf-86f1-41af-91ab-2d7cd011dbxx",
+        "contoso.onmicrosoft.com",
+        "common",
+        "organizations",
+        "consumers",
+        "{tenantid}",
+        "72f988bf-86f1-41af-91ab-2d7cd011db47?x=1",
+        " 72f988bf-86f1-41af-91ab-2d7cd011db47",
+        "",
+    ] {
+        assert_eq!(
+            refused(ProviderDefinition::entra_id("contoso", tenant)),
+            ["issuer"],
+            "{tenant}"
+        );
+    }
+}
+
+#[test]
+fn oac_13_no_other_definition_can_use_a_template() {
+    // A generic definition with the text of the template is refused.
+    let generic = ProviderDefinition::oidc("ms", "MS", TEMPLATE);
+    assert_eq!(refused(generic), ["issuer"]);
+    let generic = ProviderDefinition::oidc("x", "X", "https://idp.example/{tenant}");
+    assert_eq!(refused(generic), ["issuer"]);
+    // A Microsoft group with a different address is refused. Thus the template rule never
+    // applies to a different provider.
+    for issuer in [
+        "https://login.example.com/common/v2.0",
+        "https://login.microsoftonline.com/organizations/v2.0",
+        "https://login.microsoftonline.com/common",
+        &tenant_issuer(TENANT_A),
+    ] {
+        let mut definition = microsoft(Common);
+        definition.oidc.as_mut().unwrap().issuer = issuer.to_owned().into();
+        assert_eq!(refused(definition), ["issuer"], "{issuer}");
+    }
+    let mut definition = ProviderDefinition::entra_id("contoso", TENANT_A);
+    definition.oidc.as_mut().unwrap().issuer = "https://login.example.com/x/v2.0".into();
+    assert_eq!(refused(definition), ["issuer"]);
+}
+
+#[test]
+fn oac_13_a_generic_provider_refuses_a_document_with_the_template() {
+    // The document of a generic definition must have exactly its issuer.
+    let fake = tenant("contoso", TENANT_A);
+    let mut document = fake.document.clone();
+    document["issuer"] = json!(TEMPLATE);
+    let definition = ProviderDefinition::oidc("contoso", "Contoso", tenant_issuer(TENANT_A));
+    let world = world_with(&fake, definition, |_| {});
+    world.idp.always(&fake.document_url, &document);
+    let mut browser = Browser::default();
+    let response = browser.call(
+        &world,
+        http::Method::POST,
+        "/v1/sign-in/oauth/contoso",
+        &json!({ "redirect_to": "/welcome", "error_redirect_to": "/oops" }).to_string(),
+    );
+    assert_eq!(
+        world::problem(&response),
+        (503, String::from("unavailable"))
+    );
+}
+
+/// A world with the Microsoft group `accounts` and its test data.
+fn ms_world(fake: &Fake, accounts: pqauth_oauth_client::MicrosoftAccounts) -> World {
+    world_with(fake, microsoft(accounts), |_| {})
+}
+
+#[test]
+fn oac_13_a_sign_in_with_microsoft_common_gives_the_subject_with_the_tenant() {
+    let fake = common();
+    let world = ms_world(&fake, Common);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "microsoft");
+    assert_eq!(
+        sent.endpoint,
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+    );
+    fake.answer(
+        &world,
+        &rs_token(MS_KID, &ms_claims(&world, TENANT_A, sent.get("nonce"))),
+    );
+    assert_eq!(
+        location(&fake.come_back(&world, &mut browser, &sent)),
+        WELCOME
+    );
+    let subject = format!("{TENANT_A}:{MS_SUBJECT}");
+    let row = world.identity("microsoft", &subject).unwrap();
+    assert!(row.email_verified);
+    assert!(world.identity("microsoft", MS_SUBJECT).is_none());
+    assert_eq!(world.signed_in(&browser), Some(row.user_id));
+    let configuration = UrlSource::Configuration;
+    assert_eq!(
+        requests(&world),
+        [
+            (fake.document_url.clone(), configuration),
+            (fake.text("token_endpoint"), configuration),
+            (fake.text("jwks_uri"), configuration),
+        ]
+    );
+    // The client secret goes in the form (OAC-7).
+}
+
+#[test]
+fn oac_13_the_userinfo_of_microsoft_compares_the_original_sub() {
+    for (userinfo_sub, accepted) in [
+        (MS_SUBJECT.to_owned(), true),
+        (format!("{TENANT_A}:{MS_SUBJECT}"), false),
+    ] {
+        let fake = common();
+        let world = ms_world(&fake, Common);
+        world.idp.always(
+            GRAPH_USERINFO,
+            &json!({ "sub": userinfo_sub, "name": "Ada", "email": "ada@example.com" }),
+        );
+        let mut browser = Browser::default();
+        let response = fake.sign_in(&world, &mut browser, |nonce| {
+            let mut claims = ms_claims(&world, TENANT_A, nonce);
+            claims.as_object_mut().unwrap().remove("email");
+            claims
+        });
+        let subject = format!("{TENANT_A}:{MS_SUBJECT}");
+        if accepted {
+            assert_eq!(location(&response), world::oops("email_not_verified"));
+            let urls: Vec<_> = requests(&world);
+            assert_eq!(
+                urls.last().unwrap(),
+                &(GRAPH_USERINFO.to_owned(), UrlSource::Configuration)
+            );
+        } else {
+            assert_eq!(location(&response), world::oops("invalid_token"));
+        }
+        assert!(world.identity("microsoft", &subject).is_none());
+    }
+}
+
+#[test]
+fn oac_13_a_sign_in_with_microsoft_organizations_refuses_personal_accounts() {
+    let fake = organizations();
+    let world = ms_world(&fake, Organizations);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "microsoft");
+    assert_eq!(
+        sent.endpoint,
+        "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize"
+    );
+    fake.answer(
+        &world,
+        &rs_token(MS_KID, &ms_claims(&world, TENANT_B, sent.get("nonce"))),
+    );
+    assert_eq!(
+        location(&fake.come_back(&world, &mut browser, &sent)),
+        WELCOME
+    );
+    assert!(
+        world
+            .identity("microsoft", &format!("{TENANT_B}:{MS_SUBJECT}"))
+            .is_some()
+    );
+    // A token of the tenant of the personal accounts.
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, CONSUMERS, nonce);
+        claims["sub"] = json!("personal");
+        claims["email"] = json!("bob@example.com");
+        claims
+    });
+    assert_eq!(location(&response), world::oops("invalid_token"));
+    assert!(
+        world
+            .identity("microsoft", &format!("{CONSUMERS}:personal"))
+            .is_none()
+    );
+}
+
+#[test]
+fn oac_13_a_sign_in_with_personal_accounts_of_microsoft() {
+    let fake = tenant("microsoft", CONSUMERS);
+    let world = ms_world(&fake, Consumers);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "microsoft");
+    assert_eq!(
+        sent.endpoint,
+        format!("https://login.microsoftonline.com/{CONSUMERS}/oauth2/v2.0/authorize")
+    );
+    fake.answer(
+        &world,
+        &rs_token(MS_KID, &ms_claims(&world, CONSUMERS, sent.get("nonce"))),
+    );
+    assert_eq!(
+        location(&fake.come_back(&world, &mut browser, &sent)),
+        WELCOME
+    );
+    assert!(
+        world
+            .identity("microsoft", &format!("{CONSUMERS}:{MS_SUBJECT}"))
+            .is_some()
+    );
+    // A token of an organization is refused.
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, TENANT_A, nonce);
+        claims["sub"] = json!("work");
+        claims
+    });
+    assert_eq!(location(&response), world::oops("invalid_token"));
+}
+
+#[test]
+fn oac_13_a_definition_for_one_tenant_refuses_a_different_tenant() {
+    let fake = tenant("contoso", TENANT_A);
+    let world = world_with(
+        &fake,
+        ProviderDefinition::entra_id("contoso", TENANT_A),
+        |_| {},
+    );
+    let mut browser = Browser::default();
+    let response = fake.sign_in(&world, &mut browser, |nonce| {
+        ms_claims(&world, TENANT_A, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert!(
+        world
+            .identity("contoso", &format!("{TENANT_A}:{MS_SUBJECT}"))
+            .is_some()
+    );
+    let configuration = UrlSource::Configuration;
+    assert_eq!(
+        requests(&world),
+        [
+            (fake.document_url.clone(), configuration),
+            (fake.text("token_endpoint"), configuration),
+            (fake.text("jwks_uri"), configuration),
+        ]
+    );
+    // A token of tenant B, also with the tid and the iss of tenant B.
+    let changes: [fn(&mut Value); 3] = [
+        |c| {
+            c["tid"] = json!(TENANT_B);
+            c["iss"] = json!(tenant_issuer(TENANT_B));
+        },
+        |c| c["tid"] = json!(TENANT_B),
+        |c| c["iss"] = json!(tenant_issuer(TENANT_B)),
+    ];
+    for change in changes {
+        let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            let mut claims = ms_claims(&world, TENANT_A, nonce);
+            claims["sub"] = json!("other");
+            change(&mut claims);
+            claims
+        });
+        assert_eq!(location(&response), world::oops("invalid_token"));
+    }
+    let user = world.find_user("ada@example.com").unwrap().id;
+    assert_eq!(world.identities(user).len(), 1);
+}
+
+/// A change of the claims of a token.
+type Change = Box<dyn Fn(&mut Value)>;
+
+#[test]
+fn oac_13_the_tid_is_necessary_and_the_iss_is_the_template_with_the_tid() {
+    let upper = TENANT_A.to_uppercase();
+    let refused: [(&str, Change); 9] = [
+        (
+            "iss of a different tenant",
+            Box::new(|c| c["iss"] = json!(tenant_issuer(TENANT_B))),
+        ),
+        (
+            "tid of a different tenant",
+            Box::new(|c| c["tid"] = json!(TENANT_B)),
+        ),
+        (
+            "no tid",
+            Box::new(|c| {
+                c.as_object_mut().unwrap().remove("tid");
+            }),
+        ),
+        (
+            "tid not a GUID",
+            Box::new(|c| {
+                c["tid"] = json!("contoso");
+                c["iss"] = json!(tenant_issuer("contoso"));
+            }),
+        ),
+        (
+            "tid in uppercase",
+            Box::new(move |c| {
+                c["tid"] = json!(upper);
+                c["iss"] = json!(tenant_issuer(&upper));
+            }),
+        ),
+        ("tid that is not a text", Box::new(|c| c["tid"] = json!(7))),
+        (
+            "the template",
+            Box::new(|c| {
+                c["tid"] = json!("{tenantid}");
+                c["iss"] = json!(TEMPLATE);
+            }),
+        ),
+        (
+            "the template with a real tid",
+            Box::new(|c| c["iss"] = json!(TEMPLATE)),
+        ),
+        (
+            "the address of the group",
+            Box::new(|c| {
+                c["iss"] = json!("https://login.microsoftonline.com/common/v2.0");
+            }),
+        ),
+    ];
+    for (name, change) in refused {
+        let fake = common();
+        let world = ms_world(&fake, Common);
+        let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            let mut claims = ms_claims(&world, TENANT_A, nonce);
+            change(&mut claims);
+            claims
+        });
+        assert_eq!(location(&response), world::oops("invalid_token"), "{name}");
+        assert!(world.find_user("ada@example.com").is_none(), "{name}");
+    }
+}
+
+#[test]
+fn oac_13_a_key_with_an_issuer_fits_only_the_template_or_the_exact_iss() {
+    let cases = [
+        ("the template", json!(TEMPLATE), true),
+        ("no issuer", Value::Null, true),
+        ("the exact iss", json!(tenant_issuer(TENANT_A)), true),
+        ("a different tenant", json!(tenant_issuer(TENANT_B)), false),
+        (
+            "the address of the group",
+            json!("https://login.microsoftonline.com/common/v2.0"),
+            false,
+        ),
+        ("not a text", json!(1), false),
+        ("an empty text", json!(""), false),
+    ];
+    for (name, issuer, accepted) in cases {
+        let mut fake = common();
+        fake.keys = json!({ "keys": [ms_jwk(MS_KID, &issuer)] });
+        let world = ms_world(&fake, Common);
+        let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            ms_claims(&world, TENANT_A, nonce)
+        });
+        let expected = if accepted {
+            String::from(WELCOME)
+        } else {
+            world::oops("invalid_token")
+        };
+        assert_eq!(location(&response), expected, "{name}");
+    }
+    // The issuer of a key selects the key: two keys with the same identifier, and only one
+    // fits the iss.
+    let mut fake = common();
+    fake.keys = json!({ "keys": [
+        ms_jwk(MS_KID, &json!(tenant_issuer(TENANT_B))),
+        ms_jwk(MS_KID, &json!(tenant_issuer(TENANT_A))),
+    ]});
+    let world = ms_world(&fake, Common);
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        ms_claims(&world, TENANT_A, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+}
+
+#[test]
+fn oac_13_a_key_of_a_different_provider_ignores_the_member_issuer() {
+    let mut fake = google();
+    fake.keys = json!({ "keys": [
+        rsa_jwk(fake.kid, &json!({ "alg": "RS256", "issuer": "https://other.example" })),
+    ]});
+    let world = world_with(&fake, pqauth_oauth_client::GOOGLE, |_| {});
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        google_claims(&world, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+    let mut fake = google();
+    fake.keys = json!({ "keys": [rsa_jwk(fake.kid, &json!({ "issuer": 1 }))] });
+    let world = world_with(&fake, pqauth_oauth_client::GOOGLE, |_| {});
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        google_claims(&world, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+}
+
+#[test]
+fn oac_13_the_same_sub_in_two_tenants_gives_two_users() {
+    let fake = common();
+    let world = ms_world(&fake, Common);
+    for (tenant, email) in [(TENANT_A, "ada@a.example"), (TENANT_B, "ada@b.example")] {
+        let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            let mut claims = ms_claims(&world, tenant, nonce);
+            claims["email"] = json!(email);
+            claims
+        });
+        assert_eq!(location(&response), WELCOME, "{tenant}");
+    }
+    let a = world
+        .identity("microsoft", &format!("{TENANT_A}:{MS_SUBJECT}"))
+        .unwrap();
+    let b = world
+        .identity("microsoft", &format!("{TENANT_B}:{MS_SUBJECT}"))
+        .unwrap();
+    assert_ne!(a.user_id, b.user_id);
+    assert_eq!(user_of(&world, "ada@a.example"), a.user_id);
+    assert_eq!(user_of(&world, "ada@b.example"), b.user_id);
+}
+
+#[test]
+fn oac_13_the_iss_of_the_answer_of_microsoft_is_the_iss_of_the_id_token() {
+    let cases = [
+        (tenant_issuer(TENANT_A), true),
+        (tenant_issuer(TENANT_B), false),
+        (
+            String::from("https://login.microsoftonline.com/common/v2.0"),
+            false,
+        ),
+        (String::from(TEMPLATE), false),
+        (tenant_issuer(&TENANT_A.to_uppercase()), false),
+    ];
+    for (iss, accepted) in cases {
+        let fake = common();
+        let world = ms_world(&fake, Common);
+        let mut browser = Browser::default();
+        let sent = browser.start(&world, "microsoft");
+        fake.answer(
+            &world,
+            &rs_token(MS_KID, &ms_claims(&world, TENANT_A, sent.get("nonce"))),
+        );
+        let state = sent.get("state");
+        let query = pqauth_codec::form::encode_form([("iss", iss.as_str())]);
+        let path = format!("/v1/oauth/callback/microsoft?code=the-code&state={state}&{query}");
+        let response = browser.navigate(&world, &path);
+        let expected = if accepted {
+            String::from(WELCOME)
+        } else {
+            world::oops("invalid_token")
+        };
+        assert_eq!(location(&response), expected, "{iss}");
+        assert_eq!(
+            world.find_user("ada@example.com").is_some(),
+            accepted,
+            "{iss}"
+        );
+    }
+}
+
+#[test]
+fn oac_13_the_groups_common_and_organizations_do_not_share_an_entry_of_the_cache() {
+    let common_fake = common();
+    let mut organizations_fake = organizations();
+    organizations_fake.id = "work";
+    organizations_fake.client_id = "work-client";
+    let mut work = microsoft(Organizations);
+    work.id = "work".into();
+    let work = ProviderConfig::new(work, "work-client", secret("work-secret"));
+    let world = world_with(&common_fake, microsoft(Common), |config| {
+        config.providers.push(work);
+    });
+    organizations_fake.serve(&world);
+    let mut browser = Browser::default();
+    let first = browser.start(&world, "microsoft");
+    let second = browser.start(&world, "work");
+    assert_eq!(first.endpoint, common_fake.text("authorization_endpoint"));
+    assert_eq!(
+        second.endpoint,
+        organizations_fake.text("authorization_endpoint")
+    );
+    let urls: Vec<_> = requests(&world).into_iter().map(|(url, _)| url).collect();
+    assert_eq!(
+        urls,
+        [
+            common_fake.document_url.clone(),
+            organizations_fake.document_url.clone()
+        ]
+    );
+    // Each provider uses its own token endpoint.
+    let response = organizations_fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, TENANT_A, nonce);
+        claims["aud"] = json!("work-client");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert!(
+        world
+            .identity("work", &format!("{TENANT_A}:{MS_SUBJECT}"))
+            .is_some()
+    );
+}
+
+#[test]
+fn oac_13_the_builder_refuses_two_microsoft_definitions_with_the_same_client_and_tenants() {
+    let two = |first: ProviderDefinition, mut second: ProviderDefinition, client: &str| {
+        second.id = "second".into();
+        let second = ProviderConfig::public(second, client);
+        refused_settings(ProviderConfig::public(first, "client-id"), |config| {
+            config.providers.push(second);
+        })
+    };
+    let entra = |tenant: &str| ProviderDefinition::entra_id("contoso", tenant);
+    let refused = ["providers"];
+    assert_eq!(
+        two(microsoft(Common), microsoft(Organizations), "client-id"),
+        refused
+    );
+    assert_eq!(
+        two(microsoft(Common), microsoft(Common), "client-id"),
+        refused
+    );
+    assert_eq!(
+        two(microsoft(Common), microsoft(Consumers), "client-id"),
+        refused
+    );
+    assert_eq!(
+        two(microsoft(Common), entra(TENANT_A), "client-id"),
+        refused
+    );
+    assert_eq!(
+        two(entra(TENANT_A), microsoft(Common), "client-id"),
+        refused
+    );
+    assert_eq!(
+        two(microsoft(Organizations), entra(TENANT_A), "client-id"),
+        refused
+    );
+    assert_eq!(
+        two(entra(TENANT_A), microsoft(Organizations), "client-id"),
+        refused
+    );
+    assert_eq!(two(entra(TENANT_A), entra(TENANT_A), "client-id"), refused);
+    let generic = ProviderDefinition::oidc("x", "X", tenant_issuer(TENANT_A));
+    assert_eq!(two(microsoft(Common), generic, "client-id"), refused);
+    // The tenants do not overlap, or the clients are different.
+    assert_eq!(
+        two(microsoft(Organizations), microsoft(Consumers), "client-id"),
+        [""; 0]
+    );
+    assert_eq!(two(entra(TENANT_A), entra(TENANT_B), "client-id"), [""; 0]);
+    assert_eq!(
+        two(microsoft(Common), microsoft(Organizations), "client-2"),
+        [""; 0]
+    );
+    assert_eq!(two(microsoft(Common), entra(TENANT_A), "client-2"), [""; 0]);
+    assert_eq!(
+        two(microsoft(Common), pqauth_oauth_client::GOOGLE, "client-id"),
+        [""; 0]
+    );
+}
+
+/// Does a sign-in at Microsoft with the claim `xms_edov` set to `value`, or with no such
+/// claim for `None`, after the change `change`.
+fn sign_in_with_edov(
+    world: &World,
+    fake: &Fake,
+    value: Option<Value>,
+    change: fn(&mut Value),
+) -> http::Response<pqauth_http::Buffered> {
+    fake.sign_in(world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(world, TENANT_A, nonce);
+        match value {
+            Some(value) => claims["xms_edov"] = value,
+            None => {
+                claims.as_object_mut().unwrap().remove("xms_edov");
+            }
+        }
+        change(&mut claims);
+        claims
+    })
+}
+
+#[test]
+fn oac_13_an_address_of_microsoft_is_verified_only_with_xms_edov_true() {
+    let cases = [
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (None, false),
+        (Some(json!("true")), false),
+        (Some(json!(1)), false),
+        (Some(json!("1")), false),
+    ];
+    let with_email_verified: fn(&mut Value) = |c| c["email_verified"] = json!(true);
+    for change in [(|_: &mut Value| {}) as fn(&mut Value), with_email_verified] {
+        for (value, verified) in cases.clone() {
+            let fake = common();
+            let world = ms_world(&fake, Common);
+            let response = sign_in_with_edov(&world, &fake, value.clone(), change);
+            let subject = format!("{TENANT_A}:{MS_SUBJECT}");
+            if verified {
+                assert_eq!(location(&response), WELCOME);
+                assert!(
+                    world
+                        .identity("microsoft", &subject)
+                        .unwrap()
+                        .email_verified
+                );
+            } else {
+                // require_email stops a new person with no verified address (OAC-8).
+                assert_eq!(
+                    location(&response),
+                    world::oops("email_not_verified"),
+                    "{value:?}"
+                );
+                assert!(world.identity("microsoft", &subject).is_none());
+            }
+        }
+    }
+    // Without require_email, the identity keeps the address that is not verified.
+    let fake = common();
+    let world = world_with(&fake, microsoft(Common), |config| {
+        world::provider(config, "microsoft").require_email = false;
+    });
+    let response = sign_in_with_edov(&world, &fake, Some(json!("true")), |_| {});
+    assert_eq!(location(&response), WELCOME);
+    let row = world
+        .identity("microsoft", &format!("{TENANT_A}:{MS_SUBJECT}"))
+        .unwrap();
+    assert_eq!(row.email, Some(Email::new("ada@example.com")));
+    assert!(!row.email_verified);
+}
+
+#[test]
+fn oac_13_an_implicit_link_at_microsoft_needs_xms_edov_true() {
+    let cases = [
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (None, false),
+        (Some(json!("true")), false),
+        (Some(json!(1)), false),
+        (Some(json!("1")), false),
+    ];
+    for (value, linked) in cases {
+        let fake = common();
+        let world = world_with(&fake, microsoft(Common), |config| {
+            world::provider(config, "microsoft").trusted = true;
+        });
+        let user = world.user(1, true);
+        let response = sign_in_with_edov(&world, &fake, value.clone(), |c| {
+            c["email"] = json!("user1@example.com");
+            c["email_verified"] = json!(true);
+        });
+        let subject = format!("{TENANT_A}:{MS_SUBJECT}");
+        if linked {
+            assert_eq!(location(&response), WELCOME);
+            assert_eq!(world.identity("microsoft", &subject).unwrap().user_id, user);
+        } else {
+            assert_ne!(location(&response), WELCOME, "{value:?}");
+            assert!(world.identity("microsoft", &subject).is_none(), "{value:?}");
+        }
+    }
+}
+
+#[test]
+fn oac_13_only_a_microsoft_group_has_the_address_of_a_group() {
+    for issuer in [
+        "https://login.microsoftonline.com/common/v2.0",
+        "https://login.microsoftonline.com/organizations/v2.0",
+    ] {
+        let generic = ProviderDefinition::oidc("ms", "MS", issuer);
+        assert_eq!(refused(generic), ["issuer"], "{issuer}");
+        let mut tenant = ProviderDefinition::entra_id("contoso", TENANT_A);
+        tenant.oidc.as_mut().unwrap().issuer = issuer.into();
+        assert_eq!(refused(tenant), ["issuer"], "{issuer}");
+    }
+    let generic = ProviderDefinition::oidc("ms", "MS", "https://login.microsoftonline.com/common");
+    assert_eq!(refused(generic), [""; 0]);
+}

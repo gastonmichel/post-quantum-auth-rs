@@ -7,7 +7,9 @@ use serde_json::Value;
 
 use crate::discovery::is_issuer;
 use crate::id_token::IdTokenAlg;
-use crate::profile::{Profile, discord_profile, github_profile, standard_profile};
+use crate::profile::{
+    Profile, discord_profile, github_profile, microsoft_profile, standard_profile,
+};
 
 /// How the server sends the client secret to the token endpoint (OAC-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +106,129 @@ pub struct OidcDefinition {
     /// A classical algorithm needs the verifier of `interop-classical-jose` in
     /// [`crate::OAuthClientConfig::classical_verifier`].
     pub algorithms: Cow<'static, [IdTokenAlg]>,
+    /// The rules of Microsoft (OAC-13). Only [`ProviderDefinition::microsoft`] and
+    /// [`ProviderDefinition::entra_id`] set them. Thus no other definition can use the template
+    /// of the issuer.
+    pub(crate) microsoft: Option<MicrosoftRule>,
+}
+
+/// The accounts that the definition of Microsoft accepts (OAC-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MicrosoftAccounts {
+    /// The accounts of each organization and the personal accounts (`common`).
+    Common,
+    /// The accounts of each organization (`organizations`).
+    Organizations,
+    /// The personal accounts (`consumers`). The issuer is the fixed tenant of Microsoft.
+    Consumers,
+}
+
+/// The rules of Microsoft for the issuer of a definition (OAC-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MicrosoftRule {
+    /// One tenant. The issuer is exact.
+    Tenant,
+    /// The group `common`. The issuer of the document is the template.
+    Common,
+    /// The group `organizations`. The issuer of the document is the template, and the tenant
+    /// of the personal accounts is refused.
+    Organizations,
+}
+
+/// The template of the issuer of the Microsoft groups. It is not an address (OAC-13).
+pub(crate) const MICROSOFT_TEMPLATE: &str = "https://login.microsoftonline.com/{tenantid}/v2.0";
+
+/// The address of the Microsoft group `common` (OAC-13).
+const MICROSOFT_COMMON: &str = "https://login.microsoftonline.com/common/v2.0";
+
+/// The address of the Microsoft group `organizations` (OAC-13).
+const MICROSOFT_ORGANIZATIONS: &str = "https://login.microsoftonline.com/organizations/v2.0";
+
+/// Gives the `issuer` that the discovery document of `issuer` must have (OAC-11, OAC-13). It
+/// is the template for the address of a Microsoft group, and `issuer` for each other text. The
+/// builder refuses the address of a group for each other definition.
+pub(crate) fn document_issuer(issuer: &str) -> &str {
+    if issuer == MICROSOFT_COMMON || issuer == MICROSOFT_ORGANIZATIONS {
+        MICROSOFT_TEMPLATE
+    } else {
+        issuer
+    }
+}
+
+/// The fixed tenant of the personal accounts of Microsoft (OAC-13).
+pub(crate) const MICROSOFT_CONSUMERS: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/// Gives the issuer of the Microsoft tenant `tenant`.
+pub(crate) fn microsoft_issuer(tenant: &str) -> String {
+    format!("https://login.microsoftonline.com/{tenant}/v2.0")
+}
+
+/// Gives the tenant of the issuer of a Microsoft tenant, or `None` for a different text.
+pub(crate) fn microsoft_tenant(issuer: &str) -> Option<&str> {
+    issuer
+        .strip_prefix("https://login.microsoftonline.com/")?
+        .strip_suffix("/v2.0")
+        .filter(|tenant| is_tenant_id(tenant))
+}
+
+/// Gives `true` for a GUID in lowercase letters, the form of the claim `tid` (OAC-13).
+pub(crate) fn is_tenant_id(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups.iter().all(|group| {
+            group
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        })
+}
+
+impl MicrosoftRule {
+    /// Gives `true` for the two groups, which have the template as the issuer of the document.
+    pub(crate) fn is_group(self) -> bool {
+        matches!(self, Self::Common | Self::Organizations)
+    }
 }
 
 impl OidcDefinition {
+    /// Gives `true` if the issuer has the form of the Microsoft rule of the definition
+    /// (OAC-13). No issuer has the braces of a template. Thus no other definition can use a
+    /// template.
+    pub(crate) fn has_valid_microsoft_issuer(&self) -> bool {
+        let issuer = self.issuer.as_ref();
+        if issuer.contains(['{', '}']) {
+            return false;
+        }
+        match self.microsoft {
+            // The address of a group gives the template in the cache. Thus only a group has it.
+            None => document_issuer(issuer) == issuer,
+            Some(MicrosoftRule::Tenant) => microsoft_tenant(issuer).is_some(),
+            Some(MicrosoftRule::Common) => issuer == MICROSOFT_COMMON,
+            Some(MicrosoftRule::Organizations) => issuer == MICROSOFT_ORGANIZATIONS,
+        }
+    }
+
+    /// Gives `true` if the two definitions can accept an ID token with the same issuer
+    /// (OAC-12, OAC-13).
+    pub(crate) fn shares_issuers(&self, other: &Self) -> bool {
+        self.issuer == other.issuer
+            || self.accepts_tenant_of(other)
+            || other.accepts_tenant_of(self)
+    }
+
+    /// Gives `true` if this definition is a Microsoft group that accepts a tenant of `other`.
+    fn accepts_tenant_of(&self, other: &Self) -> bool {
+        let other_group = other.microsoft.is_some_and(MicrosoftRule::is_group);
+        let tenant = microsoft_tenant(&other.issuer);
+        match self.microsoft {
+            Some(MicrosoftRule::Common) => other_group || tenant.is_some(),
+            Some(MicrosoftRule::Organizations) => {
+                other_group || tenant.is_some_and(|tenant| tenant != MICROSOFT_CONSUMERS)
+            }
+            _ => false,
+        }
+    }
+
     /// Gives the additional origins. Gives `None` if one of them is not correct.
     pub(crate) fn origins(&self) -> Option<Vec<Origin>> {
         self.additional_origins
@@ -174,6 +296,7 @@ pub const GOOGLE: ProviderDefinition = ProviderDefinition {
             Cow::Borrowed("https://openidconnect.googleapis.com"),
         ]),
         algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+        microsoft: None,
     }),
     ..OIDC
 };
@@ -197,6 +320,7 @@ pub const GITLAB: ProviderDefinition = ProviderDefinition {
         issuer: Cow::Borrowed("https://gitlab.com"),
         additional_origins: Cow::Borrowed(&[]),
         algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+        microsoft: None,
     }),
     ..OIDC
 };
@@ -265,6 +389,7 @@ impl ProviderDefinition {
                 issuer: issuer.into(),
                 additional_origins: Cow::Borrowed(&[]),
                 algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+                microsoft: None,
             }),
             ..Self::new(id, name, "", "", "")
         }
@@ -372,6 +497,82 @@ impl ProviderDefinition {
             String::new()
         };
         Self::oidc(id, "Keycloak", issuer)
+    }
+
+    /// Makes the definition of Microsoft for the accounts `accounts` (OAC-13). The identifier
+    /// is `microsoft`. For one tenant, use [`ProviderDefinition::entra_id`].
+    ///
+    /// For [`MicrosoftAccounts::Common`] and [`MicrosoftAccounts::Organizations`], the issuer
+    /// of the discovery document is the template
+    /// `https://login.microsoftonline.com/{tenantid}/v2.0`. The ID token must have the claim
+    /// `tid`, and its `iss` must be the template with this `tid`. The
+    /// [`OidcDefinition::issuer`] of the definition is then the address of the group.
+    ///
+    /// The subject of the identity is `tid`, a colon and `sub`. An address is verified only if
+    /// the claim `xms_edov` is `true`. The userinfo endpoint is on the origin of Microsoft
+    /// Graph.
+    ///
+    /// In the registration of the application at Microsoft, add the redirect URI of the
+    /// provider `microsoft` (the base URL, the mount point and
+    /// `/v1/oauth/callback/microsoft`) with the platform Web. Add the optional claims `email`
+    /// and `xms_edov` to the ID token. Without them, a new person gets `email_not_verified` or
+    /// `email_required`. Add the scope `offline_access` to get a refresh token.
+    ///
+    /// Microsoft verifies an address only when `xms_edov` is `true`. An administrator of a
+    /// tenant can set the address of a person. Thus `trusted` lets each tenant with such an
+    /// address link to the account with this address (OAC-5). Set it only if you accept this.
+    #[must_use]
+    pub fn microsoft(accounts: MicrosoftAccounts) -> Self {
+        let (issuer, rule) = match accounts {
+            MicrosoftAccounts::Common => (String::from(MICROSOFT_COMMON), MicrosoftRule::Common),
+            MicrosoftAccounts::Organizations => (
+                String::from(MICROSOFT_ORGANIZATIONS),
+                MicrosoftRule::Organizations,
+            ),
+            MicrosoftAccounts::Consumers => {
+                (microsoft_issuer(MICROSOFT_CONSUMERS), MicrosoftRule::Tenant)
+            }
+        };
+        Self::microsoft_with("microsoft", issuer, rule)
+    }
+
+    /// Makes the definition of the Microsoft Entra ID tenant `tenant` (OAC-13). The issuer is
+    /// `https://login.microsoftonline.com/{tenant}/v2.0`. `id` is the identifier of the
+    /// provider.
+    ///
+    /// `tenant` is the tenant identifier: a GUID in lowercase letters. For a different value,
+    /// for example a domain name, the builder refuses the definition.
+    ///
+    /// The other rules and the registration are as for [`ProviderDefinition::microsoft`]. The
+    /// redirect URI is for the provider `id`.
+    pub fn entra_id(id: impl Into<Cow<'static, str>>, tenant: &str) -> Self {
+        let issuer = if is_tenant_id(tenant) {
+            microsoft_issuer(tenant)
+        } else {
+            String::new()
+        };
+        Self::microsoft_with(id, issuer, MicrosoftRule::Tenant)
+    }
+
+    /// Makes a definition of Microsoft with the issuer `issuer` and the rule `rule`.
+    fn microsoft_with(
+        id: impl Into<Cow<'static, str>>,
+        issuer: String,
+        rule: MicrosoftRule,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: Cow::Borrowed("Microsoft"),
+            client_authentication: ClientAuthentication::SecretPost,
+            profile: microsoft_profile,
+            oidc: Some(OidcDefinition {
+                issuer: Cow::Owned(issuer),
+                additional_origins: Cow::Borrowed(&[Cow::Borrowed("https://graph.microsoft.com")]),
+                algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+                microsoft: Some(rule),
+            }),
+            ..OIDC
+        }
     }
 
     /// Gives `true` for an identifier that is correct in a path and in the database.

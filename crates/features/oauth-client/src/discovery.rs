@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::client::{headers, send, unavailable};
 use crate::id_token::{self, Expected, IdTokenError, ProviderKeys, VerifiedIdToken};
-use crate::provider::{is_endpoint, origin_of};
+use crate::provider::{document_issuer, is_endpoint, origin_of};
 use crate::support::{self, now};
 
 /// The maximum length of a discovery document, in bytes (OAC-11).
@@ -405,8 +405,9 @@ impl ProviderCache {
             UrlSource::Configuration,
         )
         .await?;
-        let document = ProviderMetadata::from_json(&body, provider.issuer, provider.origins)
-            .map_err(|_| unavailable())?;
+        let document =
+            ProviderMetadata::from_json(&body, document_issuer(provider.issuer), provider.origins)
+                .map_err(|_| unavailable())?;
         let value = Arc::new(document);
         let fetched = Fetched {
             value: Arc::clone(&value),
@@ -549,6 +550,9 @@ impl fmt::Debug for ProviderCache {
 /// definition names in addition to the origin of the issuer (OAC-11).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Discovery<'a> {
+    /// The issuer of the configuration. The address of the document and the key of the entry
+    /// come from it. For a Microsoft group, it is the address of the group, and the document
+    /// has the template (OAC-13).
     pub(crate) issuer: &'a str,
     pub(crate) origins: &'a [Origin],
 }

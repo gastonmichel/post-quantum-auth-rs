@@ -33,7 +33,7 @@ use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::discovery::Discovery;
 use crate::id_token::{CLOCK_SKEW, Expected, VerifiedIdToken};
 use crate::profile::Profile;
-use crate::provider::{OidcDefinition, ResponseMode};
+use crate::provider::{MicrosoftRule, OidcDefinition, ResponseMode, microsoft_tenant};
 use crate::start::{flow_cookie, nonce};
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
@@ -222,6 +222,11 @@ impl Flow<'_> {
         if let (Some(oidc), Some(document)) = (&provider.definition.oidc, &endpoints.document) {
             // OAC-12: the document says if an answer with no `iss` fails.
             let correct = match input.iss.as_deref() {
+                // OAC-13: for a Microsoft group, the `iss` of the answer is a tenant issuer. After
+                // the verification, it must be the `iss` of the ID token.
+                Some(iss) if oidc.microsoft.is_some_and(MicrosoftRule::is_group) => {
+                    microsoft_tenant(iss).is_some()
+                }
                 Some(iss) => iss == oidc.issuer,
                 None => !document.iss_parameter_supported(),
             };
@@ -247,7 +252,14 @@ impl Flow<'_> {
             .validate(&flow.redirect_to)
             .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
         let person = self
-            .person(provider, &challenge, &flow, &code.0, &endpoints)
+            .person(
+                provider,
+                &challenge,
+                &flow,
+                &code.0,
+                &endpoints,
+                input.iss.as_deref(),
+            )
             .await?;
         if let Some(link) = flow.link {
             self.link(provider, link, &person).await?;
@@ -320,6 +332,7 @@ impl Flow<'_> {
         flow: &OAuthFlow,
         code: &Secret<String>,
         endpoints: &Endpoints,
+        answer_iss: Option<&str>,
     ) -> Result<Person, AuthError> {
         let auth = self.cx.auth();
         let verifier = seal::open(
@@ -351,13 +364,26 @@ impl Flow<'_> {
                 let id_token = self
                     .id_token(provider, oidc, &tokens, &nonce(verifier))
                     .await?;
+                // OAC-13: the `iss` of the answer is the `iss` of the ID token.
+                if answer_iss.is_some()
+                    && id_token.claims().get("iss").and_then(Value::as_str) != answer_iss
+                {
+                    return Err(invalid_token());
+                }
                 // OAC-12, SES-5: the provider authenticated the person after the start.
                 if flow.step_up.is_some() {
                     check_auth_time(&id_token, challenge.created_at)?;
                 }
-                let profile = self
+                let mut profile = self
                     .oidc_profile(provider, endpoints, &tokens, &id_token)
                     .await?;
+                // OAC-13: at Microsoft, the same `sub` in two tenants is two persons. The
+                // verifier examined `tid`.
+                if oidc.microsoft.is_some() {
+                    let tenant = id_token.claims().get("tid").and_then(Value::as_str);
+                    let tenant = tenant.ok_or_else(invalid_token)?;
+                    profile.subject = format!("{tenant}:{}", profile.subject);
+                }
                 (profile, id_token.strength())
             }
         };
@@ -398,7 +424,8 @@ impl Flow<'_> {
             nonce,
             ID_TOKEN_MAX_AGE,
             now(auth)?,
-        );
+        )
+        .with_microsoft(oidc.microsoft);
         let classical = self.config.classical_verifier.as_deref();
         self.config
             .provider_cache

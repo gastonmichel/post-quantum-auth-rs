@@ -132,7 +132,7 @@ fn oidc_problem(
     let verified = |alg| {
         foreign_alg(alg).is_none_or(|alg| classical.is_some_and(|verifier| verifier.supports(alg)))
     };
-    if !is_issuer(&oidc.issuer) {
+    if !is_issuer(&oidc.issuer) || !oidc.has_valid_microsoft_issuer() {
         Some("issuer")
     } else if oidc.origins().is_none() {
         Some("provider_origins")
@@ -229,11 +229,12 @@ impl OAuthClientConfig {
             {
                 settings.push("providers");
             }
-            // OAC-12: one client of one issuer is one provider.
-            let issuer = |p: &ProviderConfig| p.definition.oidc.as_ref().map(|o| o.issuer.clone());
-            if issuer(provider).is_some()
+            // OAC-12: one client of one issuer is one provider. OAC-13: a Microsoft group
+            // shares the issuers of each tenant that it accepts.
+            if let Some(this) = &provider.definition.oidc
                 && earlier.clone().any(|other| {
-                    issuer(other) == issuer(provider) && other.client_id == provider.client_id
+                    (other.definition.oidc.as_ref()).is_some_and(|other| other.shares_issuers(this))
+                        && other.client_id == provider.client_id
                 })
             {
                 settings.push("providers");
