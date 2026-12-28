@@ -468,6 +468,9 @@ fn oac_14_an_unknown_or_a_used_nonce_gives_invalid_token() {
     browser.cookies = cookie;
     let response = send(&world, &mut browser, "oidc", &id_token, &nonce);
     assert_eq!(problem(&response), (401, String::from("invalid_token")));
+    // A used nonce gives invalid_token before the check of the cookie.
+    let response = send(&world, &mut Browser::default(), "oidc", &id_token, &nonce);
+    assert_eq!(problem(&response), (401, String::from("invalid_token")));
     let user = user_of(&world, EMAIL);
     assert_eq!(world.ports.store.session_count(user), 1);
 }
@@ -481,6 +484,15 @@ fn oac_14_a_nonce_expires_at_exactly_10_minutes() {
     let response = send(
         &world,
         &mut browser,
+        "oidc",
+        &token(&world, &nonce, |_| {}),
+        &nonce,
+    );
+    assert_eq!(problem(&response), (401, String::from("invalid_token")));
+    // An expired nonce gives invalid_token before the check of the cookie.
+    let response = send(
+        &world,
+        &mut Browser::default(),
         "oidc",
         &token(&world, &nonce, |_| {}),
         &nonce,
@@ -596,6 +608,36 @@ fn oac_14_two_requests_at_the_same_time_with_one_nonce_give_one_session() {
     let second = second.lock().unwrap().take().unwrap();
     let statuses = [first.status().as_u16(), second.status().as_u16()];
     assert_eq!(statuses, [401, 200]);
+    assert_eq!(problem(&first), (401, String::from("invalid_token")));
+    let user = user_of(&world, EMAIL);
+    assert_eq!(world.ports.store.session_count(user), 1);
+}
+
+#[test]
+fn oac_14_a_nonce_claimed_during_the_verification_gives_invalid_token() {
+    let world = Arc::new(id_world());
+    let mut browser = Browser::default();
+    let nonce = new_nonce(&world, &mut browser);
+    let id_token = token(&world, &nonce, |_| {});
+    // The second request comes after the checks of the first request, before its claim.
+    let second = Arc::new(Mutex::new(None));
+    {
+        let (world2, browser2, id_token2, nonce2, second2) = (
+            Arc::clone(&world),
+            browser.clone(),
+            id_token.clone(),
+            nonce.clone(),
+            Arc::clone(&second),
+        );
+        world.idp.during(JWKS, move || {
+            let mut browser = browser2;
+            let response = send(&world2, &mut browser, "oidc", &id_token2, &nonce2);
+            *second2.lock().unwrap() = Some(response);
+        });
+    }
+    let first = send(&world, &mut browser, "oidc", &id_token, &nonce);
+    let second = second.lock().unwrap().take().unwrap();
+    assert_eq!(second.status(), 200);
     assert_eq!(problem(&first), (401, String::from("invalid_token")));
     let user = user_of(&world, EMAIL);
     assert_eq!(world.ports.store.session_count(user), 1);
