@@ -47,6 +47,8 @@ const START_ERRORS: &[ErrorCode] = &[
     ErrorCode::NotFound,
     ErrorCode::ValidationFailed,
     ErrorCode::HandoffRequired,
+    // OAC-12: the discovery document of an `OpenID` Connect provider is not available.
+    ErrorCode::Unavailable,
 ];
 
 static ROUTES: [Route; 7] = [
@@ -129,6 +131,7 @@ static ROUTES: [Route; 7] = [
                     ErrorCode::NotFound,
                     ErrorCode::ValidationFailed,
                     ErrorCode::HandoffRequired,
+                    ErrorCode::Unavailable,
                 ],
             )
         },

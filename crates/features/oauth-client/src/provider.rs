@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use pqauth_codec::origin::Origin;
 use serde_json::Value;
 
+use crate::id_token::IdTokenAlg;
 use crate::profile::{Profile, discord_profile, github_profile, standard_profile};
 
 /// How the server sends the client secret to the token endpoint (OAC-7).
@@ -44,6 +45,11 @@ pub struct ProviderDefinition {
     ///
     /// Do not give the identifier of a provider to a different provider. The identities in
     /// the database belong to the identifier.
+    ///
+    /// Do not change the issuer of an `OpenID` Connect provider that has identities. A person
+    /// with the same subject at the new issuer can then sign in to the account of a different
+    /// user. Use a new identifier for a new issuer (OAC-12). pqauth does not store the issuer,
+    /// thus it cannot find this error.
     pub id: Cow<'static, str>,
     /// The name for a person.
     pub name: Cow<'static, str>,
@@ -67,8 +73,50 @@ pub struct ProviderDefinition {
     /// The name of the authorization parameter that gets the login hint. `None` for a
     /// provider with no such parameter.
     pub login_hint_parameter: Option<Cow<'static, str>>,
-    /// The mapping of the profile (OAC-4).
+    /// The mapping of the profile (OAC-4). For an `OpenID` Connect provider, it reads the
+    /// claims of the ID token and the userinfo answer.
     pub profile: ProfileMapping,
+    /// The data of an `OpenID` Connect provider (OAC-12). `None` for a provider of the generic
+    /// OAuth 2 engine.
+    ///
+    /// When it is set, the endpoints come from the discovery document. Then the URL fields and
+    /// [`ProviderDefinition::issuer`] stay empty, or the builder refuses the definition.
+    pub oidc: Option<OidcDefinition>,
+}
+
+/// The data of an `OpenID` Connect provider (OAC-11, OAC-12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OidcDefinition {
+    /// The issuer: an HTTPS URL with no query and no fragment. The address of the discovery
+    /// document comes from it (OAC-11).
+    ///
+    /// Do not change the issuer of a provider identifier that has identities. Use a new
+    /// [`ProviderDefinition::id`] for a new issuer (OAC-12).
+    pub issuer: Cow<'static, str>,
+    /// The origins of the endpoints in the document that are not the origin of the issuer,
+    /// for example `https://oauth2.googleapis.com`. Each one is an HTTPS origin in the
+    /// canonical form (OAC-11).
+    pub additional_origins: Cow<'static, [Cow<'static, str>]>,
+    /// The permitted algorithms of the ID token. The default list has only RS256 (OAC-12).
+    ///
+    /// A classical algorithm needs the verifier of `interop-classical-jose` in
+    /// [`crate::OAuthClientConfig::classical_verifier`].
+    pub algorithms: Cow<'static, [IdTokenAlg]>,
+}
+
+impl OidcDefinition {
+    /// Gives the additional origins. Gives `None` if one of them is not correct.
+    pub(crate) fn origins(&self) -> Option<Vec<Origin>> {
+        self.additional_origins
+            .iter()
+            .map(|text| {
+                Origin::parse(text)
+                    .ok()
+                    .filter(|origin| origin.as_str() == text && text.starts_with("https://"))
+            })
+            .collect()
+    }
 }
 
 /// GitHub (OAC-4). The verified primary address comes from the emails endpoint.
@@ -85,6 +133,7 @@ pub const GITHUB: ProviderDefinition = ProviderDefinition {
     issuer: None,
     login_hint_parameter: Some(Cow::Borrowed("login")),
     profile: github_profile,
+    oidc: None,
 };
 
 /// Discord (OAC-4).
@@ -101,6 +150,7 @@ pub const DISCORD: ProviderDefinition = ProviderDefinition {
     issuer: None,
     login_hint_parameter: None,
     profile: discord_profile,
+    oidc: None,
 };
 
 impl ProviderDefinition {
@@ -128,6 +178,29 @@ impl ProviderDefinition {
             issuer: None,
             login_hint_parameter: Some(Cow::Borrowed("login_hint")),
             profile: standard_profile,
+            oidc: None,
+        }
+    }
+
+    /// Makes the definition of an `OpenID` Connect provider with the issuer `issuer` (OAC-12).
+    ///
+    /// The endpoints come from the discovery document of the issuer. The defaults are: the
+    /// scopes `openid`, `email` and `profile`, only the algorithm RS256, no additional origin,
+    /// HTTP Basic for the client secret, an answer in the query, the parameter `login_hint`,
+    /// and the mapping [`standard_profile`].
+    pub fn oidc(
+        id: impl Into<Cow<'static, str>>,
+        name: impl Into<Cow<'static, str>>,
+        issuer: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            default_scopes: &["openid", "email", "profile"],
+            oidc: Some(OidcDefinition {
+                issuer: issuer.into(),
+                additional_origins: Cow::Borrowed(&[]),
+                algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+            }),
+            ..Self::new(id, name, "", "", "")
         }
     }
 
@@ -140,8 +213,16 @@ impl ProviderDefinition {
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     }
 
-    /// Gives `true` if each endpoint is an HTTPS URL with no fragment.
+    /// Gives `true` if each endpoint is an HTTPS URL with no fragment. An `OpenID` Connect
+    /// definition has no endpoint and no `issuer` of RFC 9207 (OAC-12).
     pub(crate) fn has_valid_endpoints(&self) -> bool {
+        if self.oidc.is_some() {
+            return [&self.authorization_url, &self.token_url, &self.profile_url]
+                .iter()
+                .all(|url| url.is_empty())
+                && self.emails_url.is_none()
+                && self.issuer.is_none();
+        }
         [
             Some(&self.authorization_url),
             Some(&self.token_url),

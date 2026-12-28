@@ -10,7 +10,7 @@ use pqauth_crypto::seal::{self, SealPurpose, Sealed};
 use pqauth_types::{IdentityId, Secret, Timestamp, UserId};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::client::{TokenAnswer, refresh, unavailable};
+use crate::client::{TokenAnswer, endpoints, refresh, unavailable};
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::store::{Identity, OAuthClientStore, SealedTokens};
 use crate::support::{SealedColumn, SecretText, after, internal, now};
@@ -222,7 +222,8 @@ pub(crate) async fn provider_token(
         };
         let until = after(now, CLAIM_FOR)?;
         if store.claim_refresh(row.id, sealed, now, until).await? {
-            if let Some(answer) = refresh_now(auth, provider, store, &row, sealed, until).await? {
+            let fresh = refresh_now(auth, config, provider, store, &row, sealed, until).await?;
+            if let Some(answer) = fresh {
                 return Ok(Reply::new(TokenOutput {
                     scopes: answer.scopes.unwrap_or(scopes),
                     ..answer.token
@@ -247,6 +248,7 @@ struct Refreshed {
 /// Gives `None` when a newer row replaced the tokens during the request.
 async fn refresh_now(
     auth: &Auth,
+    config: &OAuthClientConfig,
     provider: &ProviderConfig,
     store: &dyn OAuthClientStore,
     row: &Identity,
@@ -254,7 +256,13 @@ async fn refresh_now(
     until: Timestamp,
 ) -> Result<Option<Refreshed>, AuthError> {
     let earlier = open_one(auth, row.id, SealedColumn::RefreshToken, sealed)?;
-    let answer = match refresh(auth, provider, earlier.expose_secret()).await {
+    // OAC-12: the token endpoint of an `OpenID` Connect provider comes from the document.
+    let answer = match async {
+        let endpoints = endpoints(auth, config, provider).await?;
+        refresh(auth, provider, &endpoints, earlier.expose_secret()).await
+    }
+    .await
+    {
         Ok(answer) => answer,
         Err(error) => {
             store.release_refresh(row.id, sealed, until).await?;

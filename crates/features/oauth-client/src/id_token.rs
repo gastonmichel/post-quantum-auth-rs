@@ -701,7 +701,7 @@ fn time(claims: &Map<String, Value>, name: &str) -> Result<Option<u64>, IdTokenE
 }
 
 /// Gives the algorithm of the port for a classical algorithm, or `None` for ML-DSA.
-fn foreign_alg(alg: IdTokenAlg) -> Option<ForeignAlg> {
+pub(crate) fn foreign_alg(alg: IdTokenAlg) -> Option<ForeignAlg> {
     match alg {
         IdTokenAlg::MlDsa44 | IdTokenAlg::MlDsa65 | IdTokenAlg::MlDsa87 => None,
         IdTokenAlg::Rs256 => Some(ForeignAlg::Rs256),

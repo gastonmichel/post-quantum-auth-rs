@@ -2,9 +2,14 @@
 //!
 //! Add the feature to the builder with [`OAuthClient::new`]. The crate has the generic
 //! OAuth 2 engine and two built-in providers: [`GITHUB`] and [`DISCORD`]. A provider is a
-//! constant [`ProviderDefinition`] (OAC-4). The engine does not ask for the `openid` scope,
-//! and it ignores an ID token (OAC-2). The module [`id_token`] verifies an ID token and reads
-//! the key set of a provider (OAC-10).
+//! constant [`ProviderDefinition`] (OAC-4). The OAuth 2 engine does not ask for the `openid`
+//! scope, and it ignores an ID token (OAC-2). The module [`id_token`] verifies an ID token and
+//! reads the key set of a provider (OAC-10).
+//!
+//! [`ProviderDefinition::oidc`] makes a provider of the generic `OpenID` Connect engine
+//! (OAC-12). Its endpoints come from the discovery document of its issuer (OAC-11). The server
+//! verifies the ID token of each sign-in. For a classical algorithm, give the verifier of
+//! `interop-classical-jose` in [`OAuthClientConfig::classical_verifier`].
 #![cfg_attr(
     test,
     allow(
@@ -33,7 +38,8 @@ pub use config::{OAuthClientConfig, ProviderConfig};
 pub use feature::OAuthClient;
 pub use profile::{Profile, standard_profile, subject};
 pub use provider::{
-    ClientAuthentication, DISCORD, GITHUB, ProfileMapping, ProviderDefinition, ResponseMode,
+    ClientAuthentication, DISCORD, GITHUB, OidcDefinition, ProfileMapping, ProviderDefinition,
+    ResponseMode,
 };
 pub use tokens::{ProviderToken, ProviderTokens};
 
