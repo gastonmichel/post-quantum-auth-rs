@@ -1911,3 +1911,153 @@ fn oac_13_the_builder_refuses_a_parameter_that_pqauth_sets_itself() {
         [""; 0]
     );
 }
+
+// OAC-13: the rule of `xms_edov` with a different mapping of the profile.
+
+/// A mapping that takes the address from the claim `preferred_username`, and states that it
+/// is verified.
+fn username_profile(
+    value: &Value,
+    _emails: Option<&Value>,
+) -> Option<pqauth_oauth_client::Profile> {
+    Some(pqauth_oauth_client::Profile {
+        subject: value.get("sub")?.as_str()?.to_owned(),
+        email: value.get("preferred_username")?.as_str().map(str::to_owned),
+        email_verified: true,
+        name: None,
+        picture: None,
+    })
+}
+
+/// A Microsoft world with the mapping `mapping`. `trusted` sets the provider as trusted. The
+/// user 1 has a verified address.
+fn ms_mapping_world(
+    fake: &Fake,
+    mapping: pqauth_oauth_client::ProfileMapping,
+    trusted: bool,
+) -> (World, UserId) {
+    let mut definition = microsoft(Common);
+    definition.profile = mapping;
+    let world = world_with(fake, definition, |config| {
+        let provider = world::provider(config, "microsoft");
+        provider.trusted = trusted;
+    });
+    let user = world.user(1, true);
+    (world, user)
+}
+
+/// Does a Microsoft sign-in with the claims after `change`, and with the userinfo answer
+/// `userinfo`. Gives the redirect target and the identity of the person.
+fn ms_mapped_sign_in(
+    mapping: pqauth_oauth_client::ProfileMapping,
+    trusted: bool,
+    change: impl Fn(&mut Value),
+    userinfo: Option<Value>,
+) -> (String, Option<pqauth_oauth_client::store::Identity>, UserId) {
+    let fake = common();
+    let (world, user) = ms_mapping_world(&fake, mapping, trusted);
+    if let Some(userinfo) = userinfo {
+        world.idp.always(GRAPH_USERINFO, &userinfo);
+    }
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, TENANT_A, nonce);
+        claims["email"] = json!("user1@example.com");
+        change(&mut claims);
+        claims
+    });
+    let identity = world.identity("microsoft", &format!("{TENANT_A}:{MS_SUBJECT}"));
+    (location(&response), identity, user)
+}
+
+/// Asserts that the address of each case is not verified: no implicit link with `trusted`,
+/// and with no `require_email` the identity has an address that is not verified.
+fn assert_not_verified(
+    name: &str,
+    mapping: pqauth_oauth_client::ProfileMapping,
+    change: impl Fn(&mut Value) + Copy,
+    userinfo: Option<Value>,
+) {
+    let (target, identity, _) = ms_mapped_sign_in(mapping, true, change, userinfo.clone());
+    assert_eq!(target, world::oops("email_not_verified"), "{name}");
+    assert!(identity.is_none(), "{name}");
+    // With no `require_email`, the person signs up with an address that is not verified.
+    let fake = common();
+    let mut definition = microsoft(Common);
+    definition.profile = mapping;
+    let world = world_with(&fake, definition, |config| {
+        world::provider(config, "microsoft").require_email = false;
+    });
+    if let Some(userinfo) = userinfo {
+        world.idp.always(GRAPH_USERINFO, &userinfo);
+    }
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, TENANT_A, nonce);
+        claims["email"] = json!("user1@example.com");
+        change(&mut claims);
+        claims
+    });
+    assert_eq!(location(&response), WELCOME, "{name}");
+    let row = world
+        .identity("microsoft", &format!("{TENANT_A}:{MS_SUBJECT}"))
+        .unwrap();
+    assert!(!row.email_verified, "{name}");
+}
+
+#[test]
+fn oac_13_the_standard_mapping_does_not_verify_an_address_of_microsoft_with_no_xms_edov() {
+    assert_not_verified(
+        "id token",
+        pqauth_oauth_client::standard_profile,
+        |c| {
+            c.as_object_mut().unwrap().remove("xms_edov");
+            c["email_verified"] = json!(true);
+        },
+        None,
+    );
+}
+
+#[test]
+fn oac_13_the_standard_mapping_does_not_verify_an_address_of_the_microsoft_userinfo() {
+    let userinfo = json!({
+        "sub": MS_SUBJECT, "email": "user1@example.com", "email_verified": true,
+    });
+    assert_not_verified(
+        "userinfo",
+        pqauth_oauth_client::standard_profile,
+        |c| {
+            c.as_object_mut().unwrap().remove("email");
+        },
+        Some(userinfo),
+    );
+}
+
+#[test]
+fn oac_13_an_address_of_microsoft_from_a_different_claim_is_not_verified() {
+    assert_not_verified(
+        "a different claim",
+        username_profile,
+        |c| {
+            c["email"] = json!("ada@example.com");
+            c["preferred_username"] = json!("user1@example.com");
+            c["xms_edov"] = json!(true);
+        },
+        None,
+    );
+}
+
+#[test]
+fn oac_13_a_different_mapping_with_xms_edov_true_links_to_the_user() {
+    let (target, identity, user) = ms_mapped_sign_in(
+        pqauth_oauth_client::standard_profile,
+        true,
+        |c| {
+            c["email_verified"] = json!(true);
+            c["xms_edov"] = json!(true);
+        },
+        None,
+    );
+    assert_eq!(target, WELCOME);
+    let identity = identity.unwrap();
+    assert_eq!(identity.user_id, user);
+    assert!(identity.email_verified);
+}

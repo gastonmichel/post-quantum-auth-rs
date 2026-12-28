@@ -515,14 +515,16 @@ impl ProviderDefinition {
     /// [`OidcDefinition::issuer`] of the definition is then the address of the group.
     ///
     /// The subject of the identity is `tid`, a colon and `sub`. An address is verified only if
-    /// the claim `xms_edov` is `true`. The userinfo endpoint is on the origin of Microsoft
+    /// the claim `xms_edov` is `true` and the address is the claim `email` of the same source.
+    /// This rule applies also with a different mapping of the profile. The userinfo endpoint is on the origin of Microsoft
     /// Graph.
     ///
     /// In the registration of the application at Microsoft, add the redirect URI of the
     /// provider `microsoft` (the base URL, the mount point and
     /// `/v1/oauth/callback/microsoft`) with the platform Web. Add the optional claims `email`
     /// and `xms_edov` to the ID token. Without them, a new person gets `email_not_verified` or
-    /// `email_required`. Add the scope `offline_access` to get a refresh token.
+    /// `email_required` if `require_email` is on. Add the scope `offline_access` to get a
+    /// refresh token.
     ///
     /// Microsoft verifies an address only when `xms_edov` is `true`. An administrator of a
     /// tenant can set the address of a person. Thus `trusted` lets each tenant with such an

@@ -449,7 +449,13 @@ impl Flow<'_> {
     ) -> Result<Profile, AuthError> {
         let mapping = provider.definition.profile;
         let claims = Value::Object(verified.claims().clone());
+        let microsoft = provider
+            .definition
+            .oidc
+            .as_ref()
+            .is_some_and(|oidc| oidc.microsoft.is_some());
         let mut profile = mapping(&claims, None).ok_or_else(unavailable)?;
+        profile.email_verified &= !microsoft || microsoft_verified(&claims, &profile);
         profile.subject = verified.subject().to_owned();
         let Some(userinfo) = endpoints
             .profile
@@ -463,7 +469,8 @@ impl Flow<'_> {
         if value.get("sub").and_then(Value::as_str) != Some(verified.subject()) {
             return Err(invalid_token());
         }
-        let other = mapping(&value, None).ok_or_else(unavailable)?;
+        let mut other = mapping(&value, None).ok_or_else(unavailable)?;
+        other.email_verified &= !microsoft || microsoft_verified(&value, &other);
         // A field of the ID token comes first. The address and its verified state always come
         // from the same source.
         Ok(Profile {
@@ -857,6 +864,15 @@ fn check_auth_time(verified: &VerifiedIdToken, started: Timestamp) -> Result<(),
         return Err(invalid_token());
     }
     Ok(())
+}
+
+/// Gives `true` if `source` states that the address of `profile` is verified by the rule of
+/// Microsoft (OAC-13): `xms_edov` is the JSON value `true`, and the address is exactly the
+/// claim `email` of `source`. The rule applies after each mapping of the profile.
+fn microsoft_verified(source: &Value, profile: &Profile) -> bool {
+    source.get("xms_edov") == Some(&Value::Bool(true))
+        && profile.email.is_some()
+        && source.get("email").and_then(Value::as_str) == profile.email.as_deref()
 }
 
 /// Gives a user identifier for a row before the kernel makes the user. The batch replaces it.
