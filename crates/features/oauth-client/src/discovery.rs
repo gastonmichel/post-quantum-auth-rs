@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 use crate::client::{headers, send, unavailable};
 use crate::id_token::{self, Expected, IdTokenError, ProviderKeys, VerifiedIdToken};
 use crate::provider::{is_endpoint, origin_of};
-use crate::support::now;
+use crate::support::{self, now};
 
 /// The maximum length of a discovery document, in bytes (OAC-11).
 pub const MAX_DOCUMENT_LEN: usize = 256 * 1024;
@@ -280,6 +280,18 @@ struct Fetched<T> {
 }
 
 impl<T> Fetched<T> {
+    /// Puts `new` in `slot`, but not over a value with a later time that is valid at `now`
+    /// (OAC-11). A value with a time in the future is not valid. Thus it does not stop the
+    /// store.
+    fn store(slot: &mut Option<Self>, new: Self, now: Timestamp) {
+        let newer = slot
+            .as_ref()
+            .is_some_and(|old| old.at > new.at && old.valid_at(now).is_some());
+        if !newer {
+            *slot = Some(new);
+        }
+    }
+
     /// Gives the value if it is valid at `now`. At exactly one hour after the fetch, the value
     /// is not valid. A fetch in the future is not valid (OAC-11).
     fn valid_at(&self, now: Timestamp) -> Option<Arc<T>> {
@@ -291,13 +303,50 @@ impl<T> Fetched<T> {
     }
 }
 
+/// A key set with the `jwks_uri` that gave it (OAC-11).
+struct KeySet {
+    uri: String,
+    keys: Arc<ProviderKeys>,
+}
+
 /// The values of one issuer.
 #[derive(Default)]
 struct Entry {
     document: Option<Fetched<ProviderMetadata>>,
-    keys: Option<Fetched<ProviderKeys>>,
+    keys: Option<Fetched<KeySet>>,
     /// The start of the last second fetch of the key set.
     second_fetch: Option<Timestamp>,
+}
+
+impl Entry {
+    /// Gives `true` if the minute limit of the last second fetch is in effect at `now`. A
+    /// time in the future is not valid. Thus it does not stop a second fetch (OAC-11).
+    fn limited_at(&self, now: Timestamp) -> bool {
+        self.second_fetch.is_some_and(|at| {
+            let age = now.unix_micros().checked_sub(at.unix_micros());
+            let interval = i64::try_from(SECOND_FETCH_INTERVAL.as_micros()).ok();
+            age.zip(interval)
+                .is_some_and(|(age, interval)| (0..interval).contains(&age))
+        })
+    }
+
+    /// Gives `true` if the entry has a valid value or a minute limit in effect at `now`.
+    fn is_live(&self, now: Timestamp) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|value| value.valid_at(now).is_some())
+            || self
+                .keys
+                .as_ref()
+                .is_some_and(|value| value.valid_at(now).is_some())
+            || self.limited_at(now)
+    }
+}
+
+/// Deletes the entries with no valid value and with no minute limit in effect at `now`. Thus
+/// issuers that no configuration uses do not fill the memory (OAC-11).
+fn delete_old(entries: &mut HashMap<String, Entry>, now: Timestamp) {
+    entries.retain(|_, entry| entry.is_live(now));
 }
 
 /// The cache of the discovery documents and of the key sets (OAC-11).
@@ -366,11 +415,11 @@ impl ProviderCache {
             value: Arc::clone(&value),
             at: now,
         };
+        let present = support::now(auth)?;
         let mut entries = self.lock();
-        entries
-            .entry(provider.issuer.to_owned())
-            .or_default()
-            .document = Some(fetched);
+        let entry = entries.entry(provider.issuer.to_owned()).or_default();
+        Fetched::store(&mut entry.document, fetched, present);
+        delete_old(&mut entries, present);
         Ok(Arc::unwrap_or_clone(value))
     }
 
@@ -385,14 +434,17 @@ impl ProviderCache {
         auth: &Auth,
         provider: Discovery<'_>,
     ) -> Result<Arc<ProviderKeys>, AuthError> {
+        // A key set belongs to the `jwks_uri` of the valid document (OAC-11).
+        let document = self.document(auth, provider).await?;
         let now = now(auth)?;
         let cached = self
             .lock()
             .get(provider.issuer)
-            .and_then(|entry| entry.keys.as_ref()?.valid_at(now));
+            .and_then(|entry| entry.keys.as_ref()?.valid_at(now))
+            .filter(|set| set.uri == document.jwks_uri().url());
         match cached {
-            Some(keys) => Ok(keys),
-            None => self.fetch_keys(auth, provider, now).await,
+            Some(set) => Ok(Arc::clone(&set.keys)),
+            None => self.fetch_keys(auth, provider, &document, now).await,
         }
     }
 
@@ -426,18 +478,14 @@ impl ProviderCache {
             result => return result.map_err(AuthError::from),
         }
         // No key fits: fetch the key set again one time, at most one time in each minute for
-        // one issuer (OAC-3, OAC-11).
+        // one issuer (OAC-3, OAC-11). The minute starts immediately before the request for the
+        // key set, thus after the request for the document.
+        let document = self.document(auth, provider).await?;
         let now = now(auth)?;
         let permitted = {
             let mut entries = self.lock();
             let entry = entries.entry(provider.issuer.to_owned()).or_default();
-            let permitted = entry.second_fetch.is_none_or(|at| {
-                let age = now.unix_micros().checked_sub(at.unix_micros());
-                let interval = i64::try_from(SECOND_FETCH_INTERVAL.as_micros()).ok();
-                // A time in the future is not valid. Thus it does not stop the fetch.
-                age.zip(interval)
-                    .is_none_or(|(age, interval)| !(0..interval).contains(&age))
-            });
+            let permitted = !entry.limited_at(now);
             if permitted {
                 entry.second_fetch = Some(now);
             }
@@ -446,28 +494,35 @@ impl ProviderCache {
         if !permitted {
             return Err(IdTokenError::NoKeyFits.into());
         }
-        let keys = self.fetch_keys(auth, provider, now).await?;
+        let keys = self.fetch_keys(auth, provider, &document, now).await?;
         id_token::verify(token, &keys, classical, expected).map_err(AuthError::from)
     }
 
-    /// Fetches the key set of `provider` and keeps it with the time `now`. A failure does not
-    /// change the cache.
+    /// Fetches the key set at the `jwks_uri` of `document` and keeps it with the time `now`.
+    /// The caller takes `now` immediately before this call. A failure does not change the
+    /// cache.
     async fn fetch_keys(
         &self,
         auth: &Auth,
         provider: Discovery<'_>,
+        document: &ProviderMetadata,
         now: Timestamp,
     ) -> Result<Arc<ProviderKeys>, AuthError> {
-        let document = self.document(auth, provider).await?;
         let jwks = document.jwks_uri();
         let body = get(auth, jwks.url(), jwks.source()).await?;
         let value = Arc::new(ProviderKeys::from_json(&body).map_err(|_| unavailable())?);
         let fetched = Fetched {
-            value: Arc::clone(&value),
+            value: Arc::new(KeySet {
+                uri: jwks.url().to_owned(),
+                keys: Arc::clone(&value),
+            }),
             at: now,
         };
+        let present = support::now(auth)?;
         let mut entries = self.lock();
-        entries.entry(provider.issuer.to_owned()).or_default().keys = Some(fetched);
+        let entry = entries.entry(provider.issuer.to_owned()).or_default();
+        Fetched::store(&mut entry.keys, fetched, present);
+        delete_old(&mut entries, present);
         Ok(value)
     }
 }
