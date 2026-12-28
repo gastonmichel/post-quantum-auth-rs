@@ -205,6 +205,10 @@ static ROUTES: [Route; 9] = [
                     ErrorCode::AccountDisabled,
                     ErrorCode::RateLimited,
                     ErrorCode::Unavailable,
+                    // SES-12: a client with no cookies cannot confirm a social sign-in.
+                    ErrorCode::HandoffRequired,
+                    // The kernel sign-in: the user or the known device is gone.
+                    ErrorCode::InvalidCredentials,
                 ],
             )
             .runs_hooks()

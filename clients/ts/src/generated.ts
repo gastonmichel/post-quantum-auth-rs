@@ -2201,7 +2201,7 @@ export type OauthClientIdTokenSignInOutput = SignInOutput & {
   session_token?: string;
 };
 
-export type OauthClientIdTokenSignInCode = "account_disabled" | "account_link_required" | "email_not_verified" | "email_required" | "hook_unavailable" | "internal" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
+export type OauthClientIdTokenSignInCode = "account_disabled" | "account_link_required" | "email_not_verified" | "email_required" | "handoff_required" | "hook_unavailable" | "internal" | "invalid_credentials" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
 
 const oauthClientIdTokenSignIn: Operation<OauthClientIdTokenSignInCode> = {
   id: "oauth_client.id_token_sign_in",
@@ -2210,7 +2210,7 @@ const oauthClientIdTokenSignIn: Operation<OauthClientIdTokenSignInCode> = {
   query: [],
   body: ["id_token", "nonce"],
   answer: "json",
-  codes: ["account_disabled", "account_link_required", "email_not_verified", "email_required", "hook_unavailable", "internal", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  codes: ["account_disabled", "account_link_required", "email_not_verified", "email_required", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   selectsTransport: true,
   issuesSession: true,
   changesSession: true,

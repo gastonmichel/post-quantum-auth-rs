@@ -99,6 +99,10 @@ pub struct ProviderConfig {
     ///
     /// pqauth does not support the mode with `login_uri`, because Google then sends a form
     /// from a different site.
+    ///
+    /// If `confirm_provider_sign_in` is on, a client with no cookies gets `handoff_required` for
+    /// an account that exists (SES-12). Then the application uses the redirect flow in the
+    /// system browser.
     pub id_token_sign_in: bool,
     /// The other client identifiers of the application at the provider, for example the
     /// client of an iOS application (OAC-14). The default is none.

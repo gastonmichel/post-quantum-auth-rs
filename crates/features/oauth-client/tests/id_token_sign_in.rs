@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use http::header::{CONTENT_TYPE, SET_COOKIE};
 use http::{Method, Request, Response};
 use pqauth_codec::base64url;
+use pqauth_core::ErrorCode;
 use pqauth_core::challenge::ChallengePurpose;
 use pqauth_core::deployment::capabilities;
 use pqauth_core::hooks::{HookDecision, HookError, Hooks, Refusal, SignInCompleting};
@@ -1049,6 +1050,65 @@ fn oac_14_ses_12_the_confirmation_of_a_social_sign_in_gives_a_device_confirmatio
     assert_eq!(body["status"], "challenge_required", "{body:?}");
     assert_eq!(body["challenge"]["methods"], json!(["device_confirmation"]));
     assert_eq!(world.signed_in(&browser), None);
+}
+
+#[test]
+fn oac_14_ses_12_a_native_client_must_confirm_in_the_browser_except_for_a_new_account() {
+    let world = extended(
+        |_| {},
+        |builder| {
+            let mut sessions = SessionConfig::default();
+            sessions.confirm_provider_sign_in = true;
+            builder.sessions(sessions)
+        },
+    );
+    let native_sign_in = || {
+        let response = native(&world, &options_path("oidc"), json!({}));
+        let nonce = nonce_of(&response);
+        let body = json!({ "id_token": token(&world, &nonce, |_| {}), "nonce": nonce });
+        native(&world, &sign_in_path("oidc"), body)
+    };
+    // A sign-in that creates the account is exempt.
+    let response = native_sign_in();
+    assert_eq!(
+        json(&response)["status"],
+        "complete",
+        "{:?}",
+        json(&response)
+    );
+    let user = user_of(&world, EMAIL);
+    assert_eq!(world.ports.store.session_count(user), 1);
+    // A native client has no cookies. Thus it cannot confirm, and the application must use the
+    // redirect flow in the system browser.
+    let response = native_sign_in();
+    assert_eq!(problem(&response), (403, String::from("handoff_required")));
+    assert_eq!(world.ports.store.session_count(user), 1);
+    // The document of the route has the code.
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.operation.as_str() == "oauth_client.id_token_sign_in")
+        .unwrap();
+    assert!(
+        (route.describe)()
+            .errors
+            .contains(&ErrorCode::HandoffRequired)
+    );
+}
+
+#[test]
+fn oac_14_the_sign_in_route_declares_each_code_of_the_kernel_sign_in() {
+    let world = id_world();
+    let route = world
+        .auth
+        .routes()
+        .find(|route| route.operation.as_str() == "oauth_client.id_token_sign_in")
+        .unwrap();
+    let errors = (route.describe)().errors;
+    // `complete_sign_in` gives `invalid_credentials` if the user is gone before the session.
+    for code in [ErrorCode::HandoffRequired, ErrorCode::InvalidCredentials] {
+        assert!(errors.contains(&code), "{code:?}");
+    }
 }
 
 /// A hook that refuses each sign-in as an application that blocks the account.

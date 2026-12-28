@@ -24392,7 +24392,8 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "invalid_token"
+                            "invalid_token",
+                            "invalid_credentials"
                           ]
                         }
                       }
@@ -24401,7 +24402,7 @@
                 }
               }
             },
-            "description": "The token is not valid."
+            "description": "The token is not valid. The identifier or the password is not correct."
           },
           "403": {
             "content": {
@@ -24421,6 +24422,7 @@
                             "email_not_verified",
                             "sign_up_not_permitted",
                             "account_disabled",
+                            "handoff_required",
                             "origin_not_allowed"
                           ]
                         }
@@ -24430,7 +24432,7 @@
                 }
               }
             },
-            "description": "This browser did not start the sign-in. The caller does not have the permission. The provider gave no email address. The email address is not verified. The sign-up mode does not permit this account. The account is disabled. The origin of the request is not trusted."
+            "description": "This browser did not start the sign-in. The caller does not have the permission. The provider gave no email address. The email address is not verified. The sign-up mode does not permit this account. The account is disabled. Sign in through the system browser. The origin of the request is not trusted."
           },
           "404": {
             "content": {
