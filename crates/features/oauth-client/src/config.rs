@@ -63,6 +63,42 @@ pub struct ProviderConfig {
     /// `true` to accept an ID token that the client sends, for example from Google One Tap or
     /// from a native SDK (OAC-14). The default is `false`. Only an `OpenID` Connect provider
     /// can have this setting.
+    ///
+    /// The setting enables two routes for the provider:
+    ///
+    /// - `POST /v1/sign-in/oauth/{provider}/id-token/options` gives a nonce, the client
+    ///   identifier and the end time. A browser also gets the cookie `__Host-pqauth.id-token`.
+    /// - `POST /v1/sign-in/oauth/{provider}/id-token` gets the ID token and the nonce, and
+    ///   gives a sign-in result.
+    ///
+    /// Google One Tap has no route of its own. The page gives the nonce and the client
+    /// identifier to the script of Google. Then the page sends the token from the `callback`
+    /// of the script to the sign-in route. This example shows the page:
+    ///
+    /// ```js
+    /// const base = "/v1/sign-in/oauth/google/id-token";
+    /// const post = (path, body) =>
+    ///   fetch(path, {
+    ///     method: "POST",
+    ///     credentials: "include",
+    ///     headers: { "content-type": "application/json" },
+    ///     body: JSON.stringify(body),
+    ///   }).then((answer) => answer.json());
+    ///
+    /// const options = await post(`${base}/options`, {});
+    /// google.accounts.id.initialize({
+    ///   client_id: options.client_id,
+    ///   nonce: options.nonce,
+    ///   callback: async ({ credential }) => {
+    ///     const result = await post(base, { id_token: credential, nonce: options.nonce });
+    ///     // `result` is a sign-in result: a session or a challenge.
+    ///   },
+    /// });
+    /// google.accounts.id.prompt();
+    /// ```
+    ///
+    /// pqauth does not support the mode with `login_uri`, because Google then sends a form
+    /// from a different site.
     pub id_token_sign_in: bool,
     /// The other client identifiers of the application at the provider, for example the
     /// client of an iOS application (OAC-14). The default is none.
