@@ -31,3 +31,33 @@ fn cry_14_the_facade_exports_the_verifier() {
     assert!(verifier.supports(ForeignAlg::Rs256));
     assert!(!verifier.supports(ForeignAlg::Es256));
 }
+
+#[cfg(feature = "oauth-client")]
+#[test]
+fn oac_12_cry_14_the_application_gives_the_verifier_to_the_oauth_client_feature() {
+    use pqauth::OAuthClientExt as _;
+    use pqauth::oauth_client::{OAuthClientConfig, ProviderConfig, ProviderDefinition, Secret};
+
+    let ports = TestPorts::new();
+    let build = |verifier: bool| {
+        // The default list of an OpenID Connect provider has only RS256 (OAC-12).
+        let definition = ProviderDefinition::oidc("idp", "IdP", "https://idp.example");
+        let secret = Secret::new(String::from("client-secret"));
+        let mut config = OAuthClientConfig::new([ProviderConfig::new(definition, "id", secret)]);
+        if verifier {
+            config.classical_verifier = Some(std::sync::Arc::new(ClassicalJose::new()));
+        }
+        builder(&ports)
+            .unwrap()
+            .http_client(pqauth_testkit::FakeHttpClient::new())
+            .oauth_client(config)
+            .build()
+    };
+    let refused = pqauth::ConfigProblem::SettingOutOfRange {
+        feature: pqauth_core::feature::FeatureId::OAuthClient,
+        setting: "classical_verifier",
+    };
+    let error = build(false).err().unwrap();
+    assert_eq!(error.problems(), [refused]);
+    assert!(build(true).is_ok());
+}

@@ -74,6 +74,12 @@ fn requests(world: &World) -> Vec<String> {
     requests.into_iter().map(|r| r.url).collect()
 }
 
+#[test]
+fn oac_12_oac_11_the_builder_sends_no_request() {
+    let world = oidc_world();
+    assert!(world.idp.take_requests().is_empty());
+}
+
 // The start.
 
 #[test]

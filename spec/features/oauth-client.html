@@ -266,6 +266,7 @@
     <li>The default list has only RS256, because each provider must support it (OpenID Connect Core, section 15.1).</li>
     <li>The application gives the verifier of <code>interop-classical-jose</code> to the feature. The builder refuses a provider with a classical algorithm in its list if no verifier supports this algorithm.</li>
     <li>The builder also refuses an empty list and an issuer that is not correct. It refuses two providers with the same issuer and the same client identifier.</li>
+    <li>The builder refuses an OpenID Connect definition with an endpoint or an RFC 9207 issuer of the OAuth 2 engine. Each additional origin is an HTTPS origin in its exact text form.</li>
     <li>The default scopes are <code>openid</code>, <code>email</code> and <code>profile</code>. pqauth always asks for <code>openid</code>. The OAuth 2 engine still refuses this scope.</li>
   </ul>
   <p><strong>The start of the flow:</strong></p>
@@ -275,8 +276,8 @@
   </ul>
   <p><strong>The callback:</strong></p>
   <ul>
-    <li>If the answer has <code>iss</code>, it must be the issuer. If the discovery document says that the provider sends <code>iss</code>, an answer with no <code>iss</code> fails (RFC 9207).</li>
-    <li>pqauth exchanges the code at the token endpoint of the document. An answer with no ID token gives <code>unavailable</code>.</li>
+    <li>If the answer has <code>iss</code>, it must be the issuer. If the discovery document says that the provider sends <code>iss</code>, an answer with no <code>iss</code> fails (RFC 9207). pqauth gets the document from the cache before this check.</li>
+    <li>pqauth exchanges the code at the token endpoint of the document. An answer with no ID token gives <code>unavailable</code>. A member <code>id_token</code> that is not a text is the same as no ID token.</li>
     <li>pqauth verifies the ID token with the rules of OAC-10 and OAC-11. The maximum age is 10 minutes. No token of the provider is stored before this check passes.</li>
     <li>The subject always comes from the ID token. The mapping of the provider reads the other fields from the claims.</li>
     <li>If the ID token has no <code>email</code> and the document has a userinfo endpoint, pqauth fetches the profile with the access token. Its <code>sub</code> must be exactly the subject of the ID token (OpenID Connect Core, section 5.3.2). If not, the answer is <code>invalid_token</code>.</li>
@@ -286,7 +287,8 @@
   <p><strong>The session:</strong></p>
   <ul>
     <li>The strength of the session method is the strength of the signature: <code>post_quantum</code> for ML-DSA and <code>classical</code> for the other algorithms (<a href="sessions.html#SES-4">SES-4</a>). The same rule applies to a step-up.</li>
-    <li>For a step-up, pqauth sends <code>max_age=0</code> (<a href="sessions.html#SES-5">SES-5</a>). If the ID token has <code>auth_time</code>, this time must not be before the start of the flow, with a clock skew of 60 seconds. If it is before, the answer is <code>invalid_token</code>.</li>
+    <li>For a step-up, pqauth sends <code>max_age=0</code> (<a href="sessions.html#SES-5">SES-5</a>). If the ID token has <code>auth_time</code>, this time must not be before the start of the flow, with a clock skew of 60 seconds. If it is before, the answer is <code>invalid_token</code>. The start is the time when pqauth stored the flow.</li>
+    <li>An <code>auth_time</code> that is not an integer of zero or more also gives <code>invalid_token</code>.</li>
     <li>An ID token with no <code>auth_time</code> is accepted in a step-up. SES-5 records this limit: some providers have no parameter for a new authentication.</li>
   </ul>
   <p class="alt"><b>Rejected</b> A default list with all algorithms, because the application must know which ones it trusts. To always fetch the profile, because this adds a request to each sign-in. A column for the nonce, because it adds a migration for each database.</p>

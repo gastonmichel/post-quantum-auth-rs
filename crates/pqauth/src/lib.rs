@@ -149,7 +149,14 @@ pub use pqauth_interop_classical_webauthn as interop_classical_webauthn;
 /// `interop-classical-jose`, CRY-14).
 ///
 /// The cargo feature alone changes nothing. The application must also give the verifier to the
-/// feature that reads the ID tokens.
+/// feature that reads the ID tokens (OAC-12):
+///
+/// ```ignore
+/// let mut config = pqauth::oauth_client::OAuthClientConfig::new(providers);
+/// config.classical_verifier = Some(std::sync::Arc::new(
+///     pqauth::interop_classical_jose::ClassicalJose::new(),
+/// ));
+/// ```
 #[cfg(feature = "interop-classical-jose")]
 pub use pqauth_interop_classical_jose as interop_classical_jose;
 
