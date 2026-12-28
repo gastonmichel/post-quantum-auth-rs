@@ -584,3 +584,20 @@ fn oac_15_the_field_user_of_an_openid_connect_provider_with_form_post_has_no_eff
     assert_eq!(location(&response), WELCOME);
     assert_eq!(name_of(&world, oidc::EMAIL), None);
 }
+
+#[test]
+fn oac_15_a_cancel_at_apple_gives_permission_denied() {
+    let world = apple_world(|_| {});
+    for (error, code) in [
+        ("user_cancelled_authorize", "permission_denied"),
+        ("access_denied", "permission_denied"),
+        ("invalid_request", "unavailable"),
+    ] {
+        let mut browser = Browser::default();
+        let sent = browser.start(&world, "apple");
+        let form = format!("state={}&error={error}", sent.get("state"));
+        let response = browser.post_form(&world, CALLBACK, ISSUER, &form);
+        assert_eq!(location(&response), oops(code), "{error}");
+        assert_eq!(world.signed_in(&browser), None);
+    }
+}
