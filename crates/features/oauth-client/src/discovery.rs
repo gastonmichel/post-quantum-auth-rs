@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 use crate::client::{headers, send, unavailable};
 use crate::id_token::{self, Expected, IdTokenError, ProviderKeys, VerifiedIdToken};
 use crate::provider::{is_endpoint, origin_of};
-use crate::support::now;
+use crate::support::{self, now};
 
 /// The maximum length of a discovery document, in bytes (OAC-11).
 pub const MAX_DOCUMENT_LEN: usize = 256 * 1024;
@@ -280,6 +280,18 @@ struct Fetched<T> {
 }
 
 impl<T> Fetched<T> {
+    /// Puts `new` in `slot`, but not over a value with a later time that is valid at `now`
+    /// (OAC-11). A value with a time in the future is not valid. Thus it does not stop the
+    /// store.
+    fn store(slot: &mut Option<Self>, new: Self, now: Timestamp) {
+        let newer = slot
+            .as_ref()
+            .is_some_and(|old| old.at > new.at && old.valid_at(now).is_some());
+        if !newer {
+            *slot = Some(new);
+        }
+    }
+
     /// Gives the value if it is valid at `now`. At exactly one hour after the fetch, the value
     /// is not valid. A fetch in the future is not valid (OAC-11).
     fn valid_at(&self, now: Timestamp) -> Option<Arc<T>> {
@@ -366,11 +378,10 @@ impl ProviderCache {
             value: Arc::clone(&value),
             at: now,
         };
+        let present = support::now(auth)?;
         let mut entries = self.lock();
-        entries
-            .entry(provider.issuer.to_owned())
-            .or_default()
-            .document = Some(fetched);
+        let entry = entries.entry(provider.issuer.to_owned()).or_default();
+        Fetched::store(&mut entry.document, fetched, present);
         Ok(Arc::unwrap_or_clone(value))
     }
 
@@ -466,8 +477,10 @@ impl ProviderCache {
             value: Arc::clone(&value),
             at: now,
         };
+        let present = support::now(auth)?;
         let mut entries = self.lock();
-        entries.entry(provider.issuer.to_owned()).or_default().keys = Some(fetched);
+        let entry = entries.entry(provider.issuer.to_owned()).or_default();
+        Fetched::store(&mut entry.keys, fetched, present);
         Ok(value)
     }
 }

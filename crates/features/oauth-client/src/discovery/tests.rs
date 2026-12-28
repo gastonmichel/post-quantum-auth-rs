@@ -777,23 +777,78 @@ fn oac_11_the_cache_has_one_entry_for_each_issuer() {
 
 #[test]
 fn oac_11_two_requests_can_fetch_the_same_missing_entry_at_the_same_time() {
-    let idp = Idp::standard();
+    let idp = Idp::default();
+    idp.json(
+        DOCUMENT_URL,
+        &without("authorization_response_iss_parameter_supported"),
+    );
     let (ports, cache) = (TestPorts::new(), ProviderCache::new());
     let auth = auth(&ports, &idp);
     idp.hold(true);
     let mut first = pin!(cache.document(&auth, provider()));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(first.as_mut().poll(&mut cx).is_pending());
-    // The first request is in progress. The cache holds no lock, thus a second call runs.
+    // The first request is in progress. The cache holds no lock, thus a second call runs. The
+    // second request starts one second later, gets a different answer and ends first.
+    idp.json(DOCUMENT_URL, &document());
+    ports.clock.advance(SECOND);
     idp.hold(false);
-    assert!(get_document(&cache, &auth).is_ok());
+    assert!(
+        get_document(&cache, &auth)
+            .unwrap()
+            .iss_parameter_supported()
+    );
     let Poll::Ready(result) = first.as_mut().poll(&mut cx) else {
         panic!("the first request must end");
     };
-    assert!(result.is_ok());
+    // Each caller gets the answer of its own request.
+    assert!(!result.unwrap().iss_parameter_supported());
     assert_eq!(idp.count(DOCUMENT_URL), 2);
+    // The older answer does not replace the newer value.
+    assert!(
+        get_document(&cache, &auth)
+            .unwrap()
+            .iss_parameter_supported()
+    );
+    assert_eq!(idp.count(DOCUMENT_URL), 2);
+}
+
+#[test]
+fn oac_11_an_older_key_set_answer_does_not_replace_a_newer_key_set() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
     assert!(get_document(&cache, &auth).is_ok());
-    assert_eq!(idp.count(DOCUMENT_URL), 2);
+    idp.hold(true);
+    let mut first = pin!(cache.keys(&auth, provider()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(first.as_mut().poll(&mut cx).is_pending());
+    idp.json(JWKS_URL, &key_set(&["k2"]));
+    ports.clock.advance(SECOND);
+    idp.hold(false);
+    let k1 = ProviderKeys::from_json(key_set(&["k1"]).to_string().as_bytes()).unwrap();
+    let k2 = ProviderKeys::from_json(key_set(&["k2"]).to_string().as_bytes()).unwrap();
+    assert_eq!(*get_keys(&cache, &auth).unwrap(), k2);
+    let Poll::Ready(result) = first.as_mut().poll(&mut cx) else {
+        panic!("the first request must end");
+    };
+    assert_eq!(*result.unwrap(), k1);
+    assert_eq!(*get_keys(&cache, &auth).unwrap(), k2);
+    assert_eq!(idp.count(JWKS_URL), 2);
+}
+
+#[test]
+fn oac_11_a_value_with_a_time_in_the_future_does_not_stop_the_store() {
+    let idp = Idp::standard();
+    let cache = ProviderCache::new();
+    let (late, early) = (TestPorts::new(), TestPorts::new());
+    late.clock.advance(HOUR / 2);
+    assert!(get_keys(&cache, &auth(&late, &idp)).is_ok());
+    let early = auth(&early, &idp);
+    assert!(get_keys(&cache, &early).is_ok());
+    // The values of `early` replaced the values from the future. Thus `early` uses them.
+    assert!(get_keys(&cache, &early).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (2, 2));
 }
 
 // The verification of an ID token with the keys of the provider.
