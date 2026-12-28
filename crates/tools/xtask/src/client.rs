@@ -695,7 +695,6 @@ fn keys(schema: &Value, known: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Gives the media type and the schema of a body with exactly one media type.
 /// Gives `true` if a successful answer of `responses` has the field `session_token` (API-4). The
 /// document puts the field in the schema of the answer, or in a part of its `allOf`.
 fn has_session_token(responses: &Map<String, Value>) -> bool {
@@ -712,6 +711,7 @@ fn has_session_token(responses: &Map<String, Value>) -> bool {
         })
 }
 
+/// Gives the media type and the schema of a body with exactly one media type.
 fn content(body: &Value) -> Result<(&str, &Value), String> {
     body["content"]
         .as_object()
