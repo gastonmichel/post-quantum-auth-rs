@@ -516,3 +516,210 @@ fn oac_13_the_builder_refuses_a_gitlab_server_that_is_not_correct() {
         [""; 0]
     );
 }
+
+// The helpers for Auth0, Okta and Keycloak.
+
+/// The test data of a provider with the issuer `issuer` and the identifier `id`, with the
+/// endpoints under `endpoints`.
+fn helper_at(id: &'static str, issuer: &str, endpoints: &str) -> Fake {
+    let base = issuer.strip_suffix('/').unwrap_or(issuer);
+    let url = |path: &str| format!("{endpoints}{path}");
+    Fake {
+        id,
+        client_id: "0oa1b2c3d4e5f6g7h8i9",
+        document_url: format!("{base}/.well-known/openid-configuration"),
+        document: json!({
+            "issuer": issuer,
+            "authorization_endpoint": url("/authorize"),
+            "token_endpoint": url("/token"),
+            "userinfo_endpoint": url("/userinfo"),
+            "jwks_uri": url("/keys"),
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+            "code_challenge_methods_supported": ["S256"]
+        }),
+        keys: json!({ "keys": [rsa_jwk("helper-key-1", &json!({ "alg": "RS256" }))] }),
+        kid: "helper-key-1",
+    }
+}
+
+/// The claims of an ID token of the provider of `fake`.
+fn helper_claims(world: &World, fake: &Fake, nonce: &str) -> Value {
+    let now = seconds(world);
+    json!({
+        "iss": fake.document["issuer"],
+        "sub": "auth0|5f7c8ec7c33c6c004bbafe82",
+        "aud": fake.client_id,
+        "iat": now,
+        "exp": now + 3600,
+        "nonce": nonce,
+        "email": "ada@example.com",
+        "email_verified": true,
+        "name": "Ada",
+    })
+}
+
+#[test]
+fn oac_13_the_helpers_give_the_exact_issuer_and_the_identifier_of_the_application() {
+    let cases = [
+        (
+            ProviderDefinition::auth0("auth0", "example.eu.auth0.com"),
+            "auth0",
+            "Auth0",
+            "https://example.eu.auth0.com/",
+        ),
+        (
+            ProviderDefinition::auth0("login", "login.example.com"),
+            "login",
+            "Auth0",
+            "https://login.example.com/",
+        ),
+        (
+            ProviderDefinition::okta("okta", "example.okta.com", None),
+            "okta",
+            "Okta",
+            "https://example.okta.com",
+        ),
+        (
+            ProviderDefinition::okta("okta-2", "example.okta.com", Some("default")),
+            "okta-2",
+            "Okta",
+            "https://example.okta.com/oauth2/default",
+        ),
+        (
+            ProviderDefinition::okta("staff", "example.okta.com", Some("aus1a2b3c4D5e6F7g8h9")),
+            "staff",
+            "Okta",
+            "https://example.okta.com/oauth2/aus1a2b3c4D5e6F7g8h9",
+        ),
+        (
+            ProviderDefinition::keycloak("sso", "https://sso.example.com", "staff"),
+            "sso",
+            "Keycloak",
+            "https://sso.example.com/realms/staff",
+        ),
+        (
+            ProviderDefinition::keycloak("old", "https://example.com/auth", "My-Realm_2.x"),
+            "old",
+            "Keycloak",
+            "https://example.com/auth/realms/My-Realm_2.x",
+        ),
+        (
+            ProviderDefinition::keycloak("port", "https://sso.example.com:8443", "a"),
+            "port",
+            "Keycloak",
+            "https://sso.example.com:8443/realms/a",
+        ),
+    ];
+    for (definition, id, name, issuer) in cases {
+        assert_eq!(definition.id, id);
+        assert_eq!(definition.name, name);
+        let oidc = definition.oidc.as_ref().unwrap();
+        assert_eq!(oidc.issuer, issuer);
+        assert!(oidc.additional_origins.is_empty());
+        assert_eq!(definition.default_scopes, ["openid", "email", "profile"]);
+        assert_eq!(refused(definition), [""; 0], "{issuer}");
+    }
+}
+
+/// Domains that are not correct: a slash, a scheme, a space, a query, an uppercase host, a
+/// user, the default port and an empty text.
+const BAD_DOMAINS: [&str; 10] = [
+    "example.okta.com/",
+    "example.okta.com/x",
+    "https://example.okta.com",
+    "example .okta.com",
+    "example.okta.com?x=1",
+    "Example.okta.com",
+    "user@example.okta.com",
+    "example.okta.com:443",
+    "example.okta.com#x",
+    "",
+];
+
+#[test]
+fn oac_13_the_builder_refuses_a_helper_with_a_value_that_is_not_correct() {
+    for domain in BAD_DOMAINS {
+        let definitions = [
+            ProviderDefinition::auth0("auth0", domain),
+            ProviderDefinition::okta("okta", domain, None),
+            ProviderDefinition::okta("okta", domain, Some("default")),
+        ];
+        for definition in definitions {
+            assert_eq!(refused(definition), ["issuer"], "{domain}");
+        }
+    }
+    for server in ["", "a/b", "a b", "a?b", "..", "default/", "a.b", "a%2Fb"] {
+        let definition = ProviderDefinition::okta("okta", "example.okta.com", Some(server));
+        assert_eq!(refused(definition), ["issuer"], "{server}");
+    }
+    for base in [
+        "https://sso.example.com/",
+        "http://sso.example.com",
+        "sso.example.com",
+        "https://sso example.com",
+        "https://sso.example.com?x=1",
+        "https://SSO.example.com",
+        "https://sso.example.com#x",
+        "",
+    ] {
+        let definition = ProviderDefinition::keycloak("sso", base, "staff");
+        assert_eq!(refused(definition), ["issuer"], "{base}");
+    }
+    for realm in ["", "a/b", "a b", "a?b", "a#b", ".", "..", "a%2Fb", "ü"] {
+        let definition = ProviderDefinition::keycloak("sso", "https://sso.example.com", realm);
+        assert_eq!(refused(definition), ["issuer"], "{realm}");
+    }
+}
+
+#[test]
+fn oac_13_a_sign_in_with_each_helper_uses_only_addresses_of_the_configuration() {
+    let cases = [
+        (
+            ProviderDefinition::auth0("auth0", "example.eu.auth0.com"),
+            helper_at(
+                "auth0",
+                "https://example.eu.auth0.com/",
+                "https://example.eu.auth0.com/oauth",
+            ),
+        ),
+        (
+            ProviderDefinition::okta("okta", "example.okta.com", Some("default")),
+            helper_at(
+                "okta",
+                "https://example.okta.com/oauth2/default",
+                "https://example.okta.com/oauth2/default/v1",
+            ),
+        ),
+        (
+            ProviderDefinition::keycloak("sso", "https://sso.example.com", "staff"),
+            helper_at(
+                "sso",
+                "https://sso.example.com/realms/staff",
+                "https://sso.example.com/realms/staff/protocol/openid-connect",
+            ),
+        ),
+    ];
+    for (definition, fake) in cases {
+        let world = world_with(&fake, definition, |_| {});
+        let mut browser = Browser::default();
+        let response = fake.sign_in(&world, &mut browser, |nonce| {
+            helper_claims(&world, &fake, nonce)
+        });
+        assert_eq!(location(&response), WELCOME, "{}", fake.id);
+        assert_eq!(
+            world.signed_in(&browser),
+            Some(user_of(&world, "ada@example.com"))
+        );
+        let configuration = UrlSource::Configuration;
+        assert_eq!(
+            requests(&world),
+            [
+                (fake.document_url.clone(), configuration),
+                (fake.text("token_endpoint"), configuration),
+                (fake.text("jwks_uri"), configuration),
+            ]
+        );
+    }
+}

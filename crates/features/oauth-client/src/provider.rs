@@ -291,6 +291,89 @@ impl ProviderDefinition {
         definition
     }
 
+    /// Makes the definition of the Auth0 tenant at `domain`, for example
+    /// `example.eu.auth0.com` or a custom domain (OAC-13). The issuer is `https://{domain}/`,
+    /// with the slash. `id` is the identifier of the provider.
+    ///
+    /// `domain` is a host in lowercase letters, with a port if it is not 443. For a different
+    /// value, the builder refuses the definition.
+    ///
+    /// In the Auth0 application, add the redirect URI of the provider `id` to the allowed
+    /// callback URLs. Auth0 gives a refresh token only for the scope `offline_access`.
+    ///
+    /// Auth0 sets `email_verified` for a database user only after the user opened the link of
+    /// the message. For a social connection, it copies the value of the upstream provider, and
+    /// a rule or an action can change it. Set `trusted` only if you control these values.
+    pub fn auth0(id: impl Into<Cow<'static, str>>, domain: &str) -> Self {
+        let issuer = host_url(domain).map(|url| format!("{url}/"));
+        Self::oidc(id, "Auth0", issuer.unwrap_or_default())
+    }
+
+    /// Makes the definition of the Okta organization at `domain`, for example
+    /// `example.okta.com` (OAC-13). `id` is the identifier of the provider.
+    ///
+    /// With no `authorization_server`, the issuer is `https://{domain}`: the authorization
+    /// server of the organization. With a server, for example `default`, the issuer is
+    /// `https://{domain}/oauth2/{server}`.
+    ///
+    /// `domain` is a host in lowercase letters, with a port if it is not 443. The identifier
+    /// of the server has only ASCII letters and digits. For a different value, the builder
+    /// refuses the definition.
+    ///
+    /// In the Okta application, add the redirect URI of the provider `id` to the sign-in
+    /// redirect URIs. Okta gives a refresh token only for the scope `offline_access`, and only
+    /// if the application permits the grant type Refresh Token.
+    ///
+    /// An administrator of the organization can set the address of a person. Set `trusted`
+    /// only if you trust the administrators of the organization.
+    pub fn okta(
+        id: impl Into<Cow<'static, str>>,
+        domain: &str,
+        authorization_server: Option<&str>,
+    ) -> Self {
+        let server_is_correct = |server: &str| {
+            !server.is_empty() && server.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        };
+        let issuer = match (host_url(domain), authorization_server) {
+            (Some(url), None) => url,
+            (Some(url), Some(server)) if server_is_correct(server) => {
+                format!("{url}/oauth2/{server}")
+            }
+            _ => String::new(),
+        };
+        Self::oidc(id, "Okta", issuer)
+    }
+
+    /// Makes the definition of the Keycloak realm `realm` on the server at `base`, for example
+    /// `https://sso.example.com` (OAC-13). The issuer is `{base}/realms/{realm}`. `id` is the
+    /// identifier of the provider.
+    ///
+    /// `base` is an HTTPS URL with no slash at its end, no query and no fragment, with a host
+    /// in lowercase letters. A server before Keycloak 17 has the path `/auth` in `base`. The
+    /// realm has only ASCII letters, digits, `-`, `_`, `.` and `~`, and it is not `.` or `..`.
+    /// For a different value, the builder refuses the definition.
+    ///
+    /// In the client of the realm, add the redirect URI of the provider `id` to the valid
+    /// redirect URIs. Keycloak gives a refresh token only for the scope `offline_access`.
+    ///
+    /// An administrator of the realm can set the address of a person and its verified state.
+    /// Set `trusted` only if you trust the administrators of the realm.
+    pub fn keycloak(id: impl Into<Cow<'static, str>>, base: &str, realm: &str) -> Self {
+        let realm_is_correct = !realm.is_empty()
+            && realm != "."
+            && realm != ".."
+            && realm.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~')
+            });
+        let base_is_correct = is_issuer(base) && !base.ends_with('/');
+        let issuer = if realm_is_correct && base_is_correct {
+            format!("{base}/realms/{realm}")
+        } else {
+            String::new()
+        };
+        Self::oidc(id, "Keycloak", issuer)
+    }
+
     /// Gives `true` for an identifier that is correct in a path and in the database.
     pub(crate) fn has_valid_id(&self) -> bool {
         (1..=32).contains(&self.id.len())
@@ -336,6 +419,15 @@ pub(crate) fn is_endpoint(url: &str) -> bool {
         && url.bytes().all(|byte| byte.is_ascii_graphic())
         && !url.contains('#')
         && origin_of(url).is_some()
+}
+
+/// Gives `https://{domain}` if `domain` is a host in the canonical form, with a port that is
+/// not 443. Gives `None` for a different text (OAC-13).
+fn host_url(domain: &str) -> Option<String> {
+    let url = format!("https://{domain}");
+    origin_of(&url)
+        .filter(|origin| origin.as_str() == url)
+        .map(|_| url)
 }
 
 /// Gives the origin of an HTTPS URL, if its authority is in the canonical form.
