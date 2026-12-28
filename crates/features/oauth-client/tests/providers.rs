@@ -2149,3 +2149,35 @@ fn oac_11_the_builder_refuses_an_issuer_with_a_dot_segment() {
         );
     }
 }
+
+#[test]
+fn oac_13_gitlab_sends_no_login_hint() {
+    let cases = [
+        (gitlab_at("https://gitlab.com"), pqauth_oauth_client::GITLAB),
+        (
+            gitlab_at("https://example.org/gitlab"),
+            ProviderDefinition::gitlab_server("https://example.org/gitlab"),
+        ),
+    ];
+    for (fake, definition) in cases {
+        let world = world_with(&fake, definition, |_| {});
+        let mut browser = Browser::default();
+        let body = json!({
+            "redirect_to": "/welcome",
+            "error_redirect_to": "/oops",
+            "login_hint": "hintada",
+        });
+        let response = browser.call(
+            &world,
+            http::Method::POST,
+            "/v1/sign-in/oauth/gitlab",
+            &body.to_string(),
+        );
+        assert_eq!(response.status().as_u16(), 200);
+        let sent = world::sent(&response);
+        assert_eq!(sent.endpoint, fake.text("authorization_endpoint"));
+        // The hint is in no parameter, under no name.
+        assert!(!sent.url.contains("hintada"), "{}", sent.url);
+        assert!(!sent.has("login_hint"), "{}", sent.url);
+    }
+}
