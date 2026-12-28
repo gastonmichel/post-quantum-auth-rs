@@ -10,7 +10,7 @@ use pqauth_types::Secret;
 
 use crate::discovery::{ProviderCache, is_issuer};
 use crate::id_token::foreign_alg;
-use crate::provider::{OidcDefinition, ProviderDefinition};
+use crate::provider::{OidcDefinition, ProviderDefinition, ResponseMode};
 
 /// One provider with the data of the client registration (OAC-4, OAC-7).
 #[derive(Debug)]
@@ -113,6 +113,11 @@ impl ProviderConfig {
             Some("scopes")
         } else {
             oidc.and_then(|oidc| oidc_problem(oidc, classical))
+                // OAC-12: the support of `form_post` comes with Apple (OAC-7).
+                .or_else(|| {
+                    (oidc.is_some() && self.definition.response_mode == ResponseMode::FormPost)
+                        .then_some("response_mode")
+                })
         }
     }
 }
@@ -661,5 +666,24 @@ mod tests {
         assert_eq!(accepted, [""; 0]);
         // The OAuth 2 engine still refuses the scope (OAC-2).
         assert_eq!(with(|p| p.scopes = vec!["openid".into()]), ["scopes"]);
+    }
+
+    #[test]
+    fn oac_12_the_builder_refuses_an_openid_connect_provider_with_form_post() {
+        let refused = oidc_config(|config| {
+            config.providers[0].definition.response_mode = ResponseMode::FormPost;
+        });
+        assert_eq!(refused, ["response_mode"]);
+        assert_eq!(
+            oidc_config(|config| {
+                config.providers[0].definition.response_mode = ResponseMode::Query;
+            }),
+            [""; 0]
+        );
+        // An OAuth 2 provider with `form_post` stays correct.
+        assert_eq!(
+            with(|p| p.definition.response_mode = ResponseMode::FormPost),
+            [""; 0]
+        );
     }
 }
