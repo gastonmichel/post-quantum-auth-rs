@@ -1157,13 +1157,35 @@ fn oac_14_the_capabilities_document_lists_the_providers_with_the_setting() {
 
 #[test]
 fn oac_14_the_routes_have_the_limit_of_a_sign_in_for_each_client_address() {
+    // Many options requests do not use the limit of the sign-ins. Each page load can ask for a
+    // nonce.
     let world = limited(|_| {}, |builder| builder);
     let mut browser = Browser::default();
+    for _ in 0..20 {
+        assert_eq!(options(&world, &mut browser, "oidc").status(), 200);
+    }
+    // The sign-in route stops after 5 requests from one client address.
     let mut codes = Vec::new();
     for _ in 0..6 {
+        let response = send(&world, &mut browser, "oidc", "a.b.c", "nonce");
+        codes.push(response.status().as_u16());
+    }
+    assert_eq!(codes, [401, 401, 401, 401, 401, 429]);
+
+    // The options route has the default limit.
+    let world = limited(
+        |_| {},
+        |builder| {
+            builder.rate_limits(RateLimits {
+                default: Limit::new(3, Duration::from_mins(1)),
+                ..RateLimits::default()
+            })
+        },
+    );
+    let mut browser = Browser::default();
+    let mut codes = Vec::new();
+    for _ in 0..4 {
         codes.push(options(&world, &mut browser, "oidc").status().as_u16());
     }
-    assert_eq!(codes, [200, 200, 200, 200, 200, 429]);
-    let response = send(&world, &mut browser, "oidc", "a.b.c", "nonce");
-    assert_eq!(problem(&response), (429, String::from("rate_limited")));
+    assert_eq!(codes, [200, 200, 200, 429]);
 }

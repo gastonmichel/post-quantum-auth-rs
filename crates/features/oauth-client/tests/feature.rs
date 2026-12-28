@@ -114,7 +114,7 @@ fn api_10_each_route_has_its_operation_its_limit_and_its_errors() {
             (
                 "id_token_options",
                 Requirement::Anonymous,
-                RateClass::Credential
+                RateClass::Default
             ),
             (
                 "id_token_sign_in",

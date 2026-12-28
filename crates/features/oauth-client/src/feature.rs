@@ -168,7 +168,9 @@ static ROUTES: [Route; 9] = [
         operation: IdTokenOptions::ID,
         input: InputSource::Json,
         requires: Requirement::Anonymous,
-        rate_class: RateClass::Credential,
+        // OAC-14: a page can ask for a nonce each time it loads. Thus the route does not use the
+        // limit of the sign-ins.
+        rate_class: RateClass::Default,
         browser_only: false,
         describe: || {
             OperationDoc::of::<IdTokenOptions>(
