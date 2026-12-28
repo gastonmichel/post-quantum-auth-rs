@@ -1778,3 +1778,136 @@ fn oac_13_the_builder_refuses_required_claims_for_an_oauth_2_provider() {
         assert_eq!(refused_settings(google, |_| {}), ["required_claims"]);
     }
 }
+
+// The setting `authorization_parameters`.
+
+fn parameters(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+#[test]
+fn oac_13_the_authorization_parameters_are_in_the_url_with_a_correct_encoding() {
+    let fake = google();
+    let world = world_with(&fake, pqauth_oauth_client::GOOGLE, |config| {
+        world::provider(config, "google").authorization_parameters = parameters(&[
+            ("access_type", "offline"),
+            ("prompt", "consent select_account"),
+            ("x-odd", "a&b=c#d?é+%"),
+        ]);
+    });
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "google");
+    assert_eq!(sent.get("access_type"), "offline");
+    assert_eq!(sent.get("prompt"), "consent select_account");
+    assert_eq!(sent.get("x-odd"), "a&b=c#d?é+%");
+    assert!(
+        sent.url.contains("&x-odd=a%26b%3Dc%23d%3F%C3%A9%2B%25"),
+        "{}",
+        sent.url
+    );
+    assert!(!sent.url.contains('#'), "{}", sent.url);
+    // The other values of the start do not change.
+    assert_eq!(sent.get("client_id"), GOOGLE_CLIENT);
+    assert_eq!(sent.get("scope"), "openid email profile");
+    // A step-up and a link also send the parameters.
+    let user = world.user(1, true);
+    let mut session = world.session_browser(user, 1);
+    let sent = session.start_link(&world, "google");
+    assert_eq!(sent.get("access_type"), "offline");
+    // The flow completes.
+    fake.answer(
+        &world,
+        &rs_token(fake.kid, &google_claims(&world, sent.get("nonce"))),
+    );
+    assert_eq!(
+        location(&fake.come_back(&world, &mut session, &sent)),
+        WELCOME
+    );
+}
+
+#[test]
+fn oac_13_an_oauth_2_provider_also_sends_the_authorization_parameters() {
+    let world = World::configured(|config| {
+        world::provider(config, "github").authorization_parameters =
+            parameters(&[("allow_signup", "false")]);
+    });
+    let sent = Browser::default().start(&world, "github");
+    assert_eq!(sent.get("allow_signup"), "false");
+    assert_eq!(sent.get("client_id"), "github-client");
+}
+
+/// The names of the parameters that the start can send, and the names of RFC 9101 and of
+/// the claims request.
+const REFUSED_NAMES: [&str; 13] = [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "nonce",
+    "scope",
+    "response_mode",
+    "max_age",
+    "request",
+    "request_uri",
+    "claims",
+];
+
+#[test]
+fn oac_13_the_builder_refuses_a_parameter_that_pqauth_sets_itself() {
+    let with = |definition: ProviderDefinition, pairs: &[(&str, &str)]| {
+        let mut provider = ProviderConfig::public(definition, "client-id");
+        provider.authorization_parameters = parameters(pairs);
+        refused_settings(provider, |_| {})
+    };
+    let refused = ["authorization_parameters"];
+    for name in REFUSED_NAMES {
+        assert_eq!(
+            with(pqauth_oauth_client::GOOGLE, &[(name, "x")]),
+            refused,
+            "{name}"
+        );
+        assert_eq!(
+            with(pqauth_oauth_client::GITHUB, &[(name, "x")]),
+            refused,
+            "{name}"
+        );
+    }
+    // The parameter of the login hint of each definition.
+    assert_eq!(
+        with(pqauth_oauth_client::GOOGLE, &[("login_hint", "x")]),
+        refused
+    );
+    assert_eq!(
+        with(pqauth_oauth_client::GITHUB, &[("login", "x")]),
+        refused
+    );
+    assert_eq!(
+        with(pqauth_oauth_client::GITHUB, &[("login_hint", "x")]),
+        [""; 0]
+    );
+    assert_eq!(
+        with(pqauth_oauth_client::GOOGLE, &[("login", "x")]),
+        [""; 0]
+    );
+    // A duplicate name and an empty name.
+    let duplicate = [("prompt", "consent"), ("prompt", "none")];
+    assert_eq!(with(pqauth_oauth_client::GOOGLE, &duplicate), refused);
+    assert_eq!(with(pqauth_oauth_client::GOOGLE, &[("", "x")]), refused);
+    // The comparison is exact.
+    for name in ["State", "NONCE", "scope ", "access_type"] {
+        assert_eq!(
+            with(pqauth_oauth_client::GOOGLE, &[(name, "x")]),
+            [""; 0],
+            "{name}"
+        );
+    }
+    assert_eq!(
+        with(pqauth_oauth_client::GOOGLE, &[("prompt", "")]),
+        [""; 0]
+    );
+}

@@ -364,6 +364,10 @@ fn authorization_url(
         // SES-5: the provider must ask the person again. Some providers ignore the parameter.
         fields.push(("max_age", "0"));
     }
+    // OAC-13: the builder refuses each name that the lines above can send.
+    for (name, value) in &provider.authorization_parameters {
+        fields.push((name, value));
+    }
     let separator = if endpoint.contains('?') { '&' } else { '?' };
     format!("{endpoint}{separator}{}", encode_form(fields))
 }

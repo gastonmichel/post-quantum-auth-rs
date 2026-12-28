@@ -46,6 +46,15 @@ pub struct ProviderConfig {
     /// `OpenID` Connect provider has an ID token. Thus the builder refuses this setting for an
     /// OAuth 2 provider, and also a claim with no name or with no text.
     pub required_claims: Vec<(String, Vec<String>)>,
+    /// More parameters for the authorization request, for example `access_type=offline` for
+    /// a refresh token from Google (OAC-13). The default is none.
+    ///
+    /// The builder refuses a parameter that pqauth sets itself: `response_type`, `client_id`,
+    /// `redirect_uri`, `state`, `code_challenge`, `code_challenge_method`, `nonce`, `scope`,
+    /// `response_mode`, `max_age` and the parameter of the login hint of the definition. It
+    /// also refuses `request`, `request_uri` and `claims`, an empty name and a name two times.
+    /// The comparison of the names is exact.
+    pub authorization_parameters: Vec<(String, String)>,
 }
 
 impl ProviderConfig {
@@ -75,6 +84,7 @@ impl ProviderConfig {
             scopes: Vec::new(),
             optional_scopes: Vec::new(),
             required_claims: Vec::new(),
+            authorization_parameters: Vec::new(),
         }
     }
 
@@ -112,6 +122,25 @@ impl ProviderConfig {
         })
     }
 
+    /// Gives `true` if no authorization parameter has a name that pqauth sets itself, an empty
+    /// name, or the name of a different parameter of the list (OAC-13).
+    fn has_valid_authorization_parameters(&self) -> bool {
+        let hint = self.definition.login_hint_parameter.as_deref();
+        self.authorization_parameters
+            .iter()
+            .enumerate()
+            .all(|(index, (name, _))| {
+                !name.is_empty()
+                    && !RESERVED_PARAMETERS.contains(&name.as_str())
+                    && hint != Some(name.as_str())
+                    && !self
+                        .authorization_parameters
+                        .iter()
+                        .take(index)
+                        .any(|(other, _)| other == name)
+            })
+    }
+
     /// Gives the name of the first setting that is not correct.
     fn problem(&self, classical: Option<&dyn ForeignVerifier>) -> Option<&'static str> {
         let oidc = self.definition.oidc.as_ref();
@@ -144,6 +173,8 @@ impl ProviderConfig {
         {
             // OAC-13: an OAuth 2 provider has no ID token.
             Some("required_claims")
+        } else if !self.has_valid_authorization_parameters() {
+            Some("authorization_parameters")
         } else {
             oidc.and_then(|oidc| oidc_problem(oidc, classical))
                 // OAC-12: the support of `form_post` comes with Apple (OAC-7).
@@ -154,6 +185,25 @@ impl ProviderConfig {
         }
     }
 }
+
+/// The parameters of the authorization request that pqauth sets itself, and `request`,
+/// `request_uri` and `claims` (OAC-13). The parameter of the login hint of a definition is
+/// also refused.
+const RESERVED_PARAMETERS: [&str; 13] = [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "nonce",
+    "scope",
+    "response_mode",
+    "max_age",
+    "request",
+    "request_uri",
+    "claims",
+];
 
 /// Gives the name of the first setting of an `OpenID` Connect provider that is not correct
 /// (OAC-11, OAC-12).

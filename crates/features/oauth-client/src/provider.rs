@@ -284,6 +284,9 @@ pub const DISCORD: ProviderDefinition = ProviderDefinition {
 /// that it verified. Each address of a Google account, also an address of a different domain,
 /// has `email_verified` only after Google verified the mailbox. Thus `trusted` lets a person
 /// with a verified address at Google link to the account with this address (OAC-5).
+///
+/// Google gives a refresh token only with `access_type=offline` in
+/// [`crate::ProviderConfig::authorization_parameters`].
 pub const GOOGLE: ProviderDefinition = ProviderDefinition {
     id: Cow::Borrowed("google"),
     name: Cow::Borrowed("Google"),
