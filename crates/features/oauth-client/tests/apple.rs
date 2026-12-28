@@ -721,3 +721,54 @@ fn oac_15_the_client_secret_reader_gives_the_subject_and_the_end_time() {
     let text = format!("{secret:?} {:?}", AppleClientSecret::parse("a.b.c"));
     assert!(!text.contains(&client_secret()), "{text}");
 }
+
+// The ID token from a native application (OAC-14).
+
+/// The bundle identifier of the test application for iOS.
+const BUNDLE_ID: &str = "com.example.ios";
+
+/// Sends a request of a native client: the body transport, no `Origin` and no cookie.
+fn native(world: &World, path: &str, mut body: Value) -> Response<Buffered> {
+    use http::header::CONTENT_TYPE;
+    body["token_transport"] = json!("body");
+    let request = http::Request::builder()
+        .method(http::Method::POST)
+        .uri(path)
+        .header(CONTENT_TYPE, "application/json")
+        .body(Buffered::from(body.to_string().into_bytes()))
+        .unwrap();
+    world.send(request)
+}
+
+#[test]
+fn oac_15_oac_14_a_native_application_signs_in_with_an_id_token_of_apple() {
+    let world = apple_world(|config| {
+        let apple = provider(config, "apple");
+        apple.id_token_sign_in = true;
+        apple.native_client_ids = vec![BUNDLE_ID.into()];
+    });
+    let response = native(
+        &world,
+        "/v1/sign-in/oauth/apple/id-token/options",
+        json!({}),
+    );
+    assert_eq!(response.status(), 200, "{:?}", world::json(&response));
+    let nonce = world::json(&response)["nonce"].as_str().unwrap().to_owned();
+    let mut value = claims(&world, &nonce);
+    value["aud"] = json!(BUNDLE_ID);
+    value["email_verified"] = json!("true");
+    let body = json!({ "id_token": rs_token(&value), "nonce": nonce });
+    let response = native(&world, "/v1/sign-in/oauth/apple/id-token", body);
+    assert_eq!(response.status(), 200, "{:?}", world::json(&response));
+    assert_eq!(world::json(&response)["status"], "complete");
+    let user = world.find_user(EMAIL).unwrap();
+    assert!(user.email_verified_at.is_some());
+    assert_eq!(user.name, None);
+    assert!(world.identity("apple", SUBJECT).unwrap().email_verified);
+    // The redirect flow does not accept the bundle identifier.
+    let mut browser = Browser::default();
+    let response = sign_in(&world, &mut browser, "", |claims| {
+        claims["aud"] = json!(BUNDLE_ID);
+    });
+    assert_eq!(location(&response), oops("invalid_token"));
+}
