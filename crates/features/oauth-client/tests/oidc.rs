@@ -25,8 +25,8 @@ use pqauth_oauth_client::id_token::IdTokenAlg;
 use pqauth_types::{Email, UserId};
 use serde_json::{Value, json};
 use world::oidc::{
-    self, ACCESS, AUTHORIZE, CLIENT_ID, DOCUMENT, EMAIL, ISSUER, JWKS, SUBJECT, TOKEN, USERINFO,
-    claims, ml_token, round_trip, rs_token, sign_in_with,
+    self, ACCESS, AUTHORIZE, CLIENT_ID, DOCUMENT, EMAIL, ISSUER, JWKS, REFRESH, SUBJECT, TOKEN,
+    USERINFO, claims, ml_token, round_trip, rs_token, sign_in_with,
 };
 use world::{Browser, Sent, WELCOME, World, location, oops, problem, provider, run};
 
@@ -786,4 +786,66 @@ fn oac_12_ses_5_a_step_up_accepts_only_the_linked_identity() {
     assert_eq!(target, oops("invalid_credentials"));
     assert_eq!(sessions(&world, user)[0].0.authenticated_at, before);
     assert!(world.identity("oidc", "a-different-person").is_none());
+}
+
+// The refresh of the provider tokens (OAC-6).
+
+fn provider_token(world: &World, user: UserId) -> Result<String, pqauth_core::ErrorCode> {
+    use pqauth_oauth_client::ProviderTokens as _;
+    run(world.auth.provider_token(user, "oidc"))
+        .map(|token| token.access_token.expose_secret().clone())
+        .map_err(|error| error.code())
+}
+
+#[test]
+fn oac_12_oac_6_a_refresh_uses_the_token_endpoint_of_the_document_and_ignores_an_id_token() {
+    let world = oidc_world();
+    assert_eq!(
+        location(&sign_in_with(&world, &mut Browser::default(), |_| {})),
+        WELCOME
+    );
+    let user = user_of(&world);
+    assert_eq!(provider_token(&world, user).unwrap(), ACCESS);
+    world.ports.clock.advance(2 * 60 * MINUTE);
+    // The answer has an ID token that is not correct. The server ignores it.
+    let body = json!({
+        "access_token": "refreshed-access", "token_type": "Bearer", "id_token": "not.a.token",
+    });
+    world.idp.always(TOKEN, &body);
+    world.idp.take_requests();
+    assert_eq!(provider_token(&world, user).unwrap(), "refreshed-access");
+    let requests = world.idp.take_requests();
+    let urls: Vec<_> = requests.iter().map(|r| r.url.as_str()).collect();
+    assert_eq!(urls, [DOCUMENT, TOKEN]);
+    assert_eq!(requests[1].url_source, UrlSource::Configuration);
+    let form = Form::parse(&requests[1].body).unwrap();
+    assert_eq!(form.get("grant_type"), Some("refresh_token"));
+    assert_eq!(form.get("refresh_token"), Some(REFRESH));
+    // The server kept the earlier refresh token, and it stored no ID token.
+    let row = world.identity("oidc", SUBJECT).unwrap();
+    assert!(row.tokens.unwrap().refresh.is_some());
+}
+
+#[test]
+fn oac_12_oac_6_a_refresh_with_no_document_gives_unavailable_and_releases_the_claim() {
+    let world = oidc_world();
+    assert_eq!(
+        location(&sign_in_with(&world, &mut Browser::default(), |_| {})),
+        WELCOME
+    );
+    let user = user_of(&world);
+    world.ports.clock.advance(2 * 60 * MINUTE);
+    world
+        .idp
+        .always_raw(DOCUMENT, Err(HttpClientError::Transport));
+    assert_eq!(
+        provider_token(&world, user),
+        Err(pqauth_core::ErrorCode::Unavailable)
+    );
+    oidc::serve(&world);
+    world.idp.always(
+        TOKEN,
+        &json!({ "access_token": "refreshed-access", "token_type": "Bearer" }),
+    );
+    assert_eq!(provider_token(&world, user).unwrap(), "refreshed-access");
 }
