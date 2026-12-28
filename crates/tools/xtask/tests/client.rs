@@ -773,7 +773,7 @@ fn api_11_an_operation_that_can_end_or_change_the_session_tells_the_session_stor
 /// Before you add an operation here, examine the code of the server. The operation must not end
 /// the session of the caller. It must not change the user, the session or the preferred
 /// organization in that answer. If it can do this, add it to `xtask::client::CHANGES_SESSION`.
-const KEEPS_SESSION: [&str; 106] = [
+const KEEPS_SESSION: [&str; 107] = [
     "admin.ban_user",
     "admin.count_users",
     "admin.create_user",
@@ -817,6 +817,7 @@ const KEEPS_SESSION: [&str; 106] = [
     "kernel.list_devices",
     "kernel.list_sessions",
     "kernel.revoke_device",
+    "oauth_client.id_token_options",
     "oauth_client.link_identity",
     "oauth_client.list_identities",
     "oauth_client.start_sign_in",

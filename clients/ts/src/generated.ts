@@ -88,6 +88,7 @@ export type Capabilities = {
   crypto_suite: string;
   features: Array<string>;
   global_roles: Array<RoleView>;
+  id_token_sign_in?: Array<string> | null;
   organization_roles: Array<RoleView>;
   password_policy?: PasswordPolicyView | null;
   providers: Array<ProviderView>;
@@ -316,6 +317,19 @@ export type Extensions = {
 
 export type Health = {
   status: string;
+};
+
+export type IdTokenOptionsInput = Record<string, unknown>;
+
+export type IdTokenOptionsOutput = {
+  client_id: string;
+  expires_at: string;
+  nonce: string;
+};
+
+export type IdTokenSignInInput = {
+  id_token: string;
+  nonce: string;
 };
 
 export type IdentityList = {
@@ -2094,6 +2108,50 @@ const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
   body: ["code", "credential", "method", "token", "trust_device"],
   answer: "json",
   codes: ["account_disabled", "challenge_consumed", "challenge_expired", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  issuesSession: true,
+  changesSession: true,
+};
+
+export type OauthClientIdTokenOptionsInput = {
+  provider: string;
+};
+
+export type OauthClientIdTokenOptionsOutput = IdTokenOptionsOutput;
+
+export type OauthClientIdTokenOptionsCode = "internal" | "malformed_request" | "not_found" | "origin_not_allowed" | "rate_limited" | "unavailable" | "validation_failed";
+
+const oauthClientIdTokenOptions: Operation<OauthClientIdTokenOptionsCode> = {
+  id: "oauth_client.id_token_options",
+  method: "POST",
+  path: "/v1/sign-in/oauth/{provider}/id-token/options",
+  query: [],
+  body: [],
+  answer: "json",
+  codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  issuesSession: false,
+  changesSession: false,
+};
+
+export type OauthClientIdTokenSignInInput = {
+  provider: string;
+  id_token: string;
+  nonce: string;
+};
+
+export type OauthClientIdTokenSignInOutput = SignInOutput & {
+  session_token?: string;
+};
+
+export type OauthClientIdTokenSignInCode = "account_disabled" | "account_link_required" | "email_not_verified" | "email_required" | "hook_unavailable" | "internal" | "invalid_token" | "malformed_request" | "not_found" | "origin_not_allowed" | "permission_denied" | "rate_limited" | "sign_up_not_permitted" | "unavailable" | "validation_failed" | "wrong_browser";
+
+const oauthClientIdTokenSignIn: Operation<OauthClientIdTokenSignInCode> = {
+  id: "oauth_client.id_token_sign_in",
+  method: "POST",
+  path: "/v1/sign-in/oauth/{provider}/id-token",
+  query: [],
+  body: ["id_token", "nonce"],
+  answer: "json",
+  codes: ["account_disabled", "account_link_required", "email_not_verified", "email_required", "hook_unavailable", "internal", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
   issuesSession: true,
   changesSession: true,
 };
@@ -4005,6 +4063,18 @@ export interface Operations {
   };
   oauthClient: {
     /**
+     * Gives a nonce for a sign-in with an ID token from the client. A browser also gets the nonce in a cookie.
+     *
+     * `POST /v1/sign-in/oauth/{provider}/id-token/options`
+     */
+    idTokenOptions(input: OauthClientIdTokenOptionsInput, options?: CallOptions): Promise<Result<OauthClientIdTokenOptionsOutput, OauthClientIdTokenOptionsCode>>;
+    /**
+     * Verifies an ID token from the client, for example from Google One Tap, and signs the user in.
+     *
+     * `POST /v1/sign-in/oauth/{provider}/id-token`
+     */
+    idTokenSignIn(input: OauthClientIdTokenSignInInput, options?: CallOptions): Promise<Result<OauthClientIdTokenSignInOutput, OauthClientIdTokenSignInCode>>;
+    /**
      * Starts a link of a provider to the user and gives the URL of the provider.
      *
      * `POST /v1/user/identities/{provider}/link`
@@ -4545,6 +4615,8 @@ export function operations(send: Send): Operations {
       verifyChallenge: (input, options) => send<KernelVerifyChallengeOutput, KernelVerifyChallengeCode>(kernelVerifyChallenge, input, options),
     },
     oauthClient: {
+      idTokenOptions: (input, options) => send<OauthClientIdTokenOptionsOutput, OauthClientIdTokenOptionsCode>(oauthClientIdTokenOptions, input, options),
+      idTokenSignIn: (input, options) => send<OauthClientIdTokenSignInOutput, OauthClientIdTokenSignInCode>(oauthClientIdTokenSignIn, input, options),
       linkIdentity: (input, options) => send<OauthClientLinkIdentityOutput, OauthClientLinkIdentityCode>(oauthClientLinkIdentity, input, options),
       listIdentities: (options) => send<OauthClientListIdentitiesOutput, OauthClientListIdentitiesCode>(oauthClientListIdentities, undefined, options),
       startSignIn: (input, options) => send<OauthClientStartSignInOutput, OauthClientStartSignInCode>(oauthClientStartSignIn, input, options),
