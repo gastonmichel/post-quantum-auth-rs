@@ -342,6 +342,8 @@ struct IdpState {
     answers: HashMap<String, (u16, Vec<u8>)>,
     requests: Vec<OutboundRequest>,
     held: bool,
+    /// A clock that the next request to the address moves forward, as a slow answer does.
+    slow: Option<(String, pqauth_testkit::FakeClock, Duration)>,
 }
 
 /// A provider for the tests. Its answers can change, and it can hold its answers.
@@ -364,6 +366,10 @@ impl Idp {
 
     fn hold(&self, held: bool) {
         self.0.lock().unwrap().held = held;
+    }
+
+    fn slow(&self, url: &str, clock: &pqauth_testkit::FakeClock, by: Duration) {
+        self.0.lock().unwrap().slow = Some((url.to_owned(), clock.clone(), by));
     }
 
     fn requests(&self) -> Vec<(String, UrlSource)> {
@@ -393,6 +399,14 @@ impl HttpClient for Idp {
         assert_eq!(req.method, OutboundMethod::Get);
         let mut state = self.0.lock().unwrap();
         let answer = state.answers.get(&req.url).cloned();
+        if state
+            .slow
+            .as_ref()
+            .is_some_and(|(url, _, _)| *url == req.url)
+        {
+            let (_, clock, by) = state.slow.take().unwrap();
+            clock.advance(by);
+        }
         state.requests.push(req);
         drop(state);
         let mut result = Some(
@@ -701,9 +715,10 @@ fn oac_11_the_key_set_has_its_own_time() {
     ports.clock.advance(HOUR / 2);
     assert!(get_keys(&cache, &auth).is_ok());
     ports.clock.advance(HOUR / 2);
-    // The document is one hour old, and the key set is 30 minutes old.
+    // The document is one hour old, and the key set is 30 minutes old. pqauth gets a valid
+    // document before it uses the key set. The key set stays, because its address is the same.
     assert!(get_keys(&cache, &auth).is_ok());
-    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 1));
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (2, 1));
     assert!(get_document(&cache, &auth).is_ok());
     assert_eq!(idp.count(DOCUMENT_URL), 2);
 }
@@ -1213,4 +1228,103 @@ fn oac_11_the_source_of_an_address_comes_from_the_configuration_that_uses_the_do
     let requests = shared_sources(false);
     assert_eq!(requests.len(), 2, "{requests:?}");
     assert_eq!(requests[1], (jwks, UrlSource::Configuration));
+}
+
+const NEW_JWKS_URL: &str = "https://issuer.example/jwks2";
+
+#[test]
+fn oac_11_a_new_jwks_uri_gives_a_new_fetch_of_the_key_set() {
+    let idp = Idp::standard();
+    idp.json(NEW_JWKS_URL, &key_set(&["k2"]));
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(get_document(&cache, &auth).is_ok());
+    ports.clock.advance(HOUR / 2);
+    assert!(get_keys(&cache, &auth).is_ok());
+    // At minute 60, the new document has a different jwks_uri. The key set is 30 minutes old,
+    // but it belongs to the earlier address.
+    ports.clock.advance(HOUR / 2);
+    idp.json(DOCUMENT_URL, &with("jwks_uri", json!(NEW_JWKS_URL)));
+    let k2 = ProviderKeys::from_json(key_set(&["k2"]).to_string().as_bytes()).unwrap();
+    assert_eq!(*get_keys(&cache, &auth).unwrap(), k2);
+    let counts = (
+        idp.count(DOCUMENT_URL),
+        idp.count(JWKS_URL),
+        idp.count(NEW_JWKS_URL),
+    );
+    assert_eq!(counts, (2, 1, 1));
+}
+
+#[test]
+fn oac_11_a_key_set_from_the_earlier_address_that_comes_after_the_change_is_not_used() {
+    let idp = Idp::standard();
+    idp.json(NEW_JWKS_URL, &key_set(&["k2"]));
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(get_document(&cache, &auth).is_ok());
+    // At minute 59, a request for the key set of the earlier address starts and waits.
+    ports.clock.advance(HOUR.checked_sub(MINUTE).unwrap());
+    idp.hold(true);
+    let mut old = pin!(cache.keys(&auth, provider()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(old.as_mut().poll(&mut cx).is_pending());
+    // At minute 60, the new document has a different jwks_uri.
+    ports.clock.advance(MINUTE);
+    idp.hold(false);
+    idp.json(DOCUMENT_URL, &with("jwks_uri", json!(NEW_JWKS_URL)));
+    assert_eq!(
+        get_document(&cache, &auth).unwrap().jwks_uri().url(),
+        NEW_JWKS_URL
+    );
+    // Then the answer of the earlier address comes.
+    let Poll::Ready(result) = old.as_mut().poll(&mut cx) else {
+        panic!("the request must end");
+    };
+    assert!(result.is_ok());
+    let k2 = ProviderKeys::from_json(key_set(&["k2"]).to_string().as_bytes()).unwrap();
+    assert_eq!(*get_keys(&cache, &auth).unwrap(), k2);
+    assert_eq!((idp.count(JWKS_URL), idp.count(NEW_JWKS_URL)), (1, 1));
+}
+
+#[test]
+fn oac_11_the_time_of_the_key_set_is_the_time_immediately_before_its_own_request() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    // The request for the document takes 10 minutes.
+    idp.slow(DOCUMENT_URL, &ports.clock, MINUTE * 10);
+    assert!(get_keys(&cache, &auth).is_ok());
+    // 69:59 after the start, the key set is 59:59 old. The document is fetched again.
+    ports.clock.advance(HOUR.checked_sub(SECOND).unwrap());
+    assert!(get_keys(&cache, &auth).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (2, 1));
+    ports.clock.advance(SECOND);
+    assert!(get_keys(&cache, &auth).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (2, 2));
+}
+
+#[test]
+fn oac_11_the_minute_starts_immediately_before_the_request_for_the_key_set() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    idp.slow(DOCUMENT_URL, &ports.clock, MINUTE * 10);
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+    // The second fetch started at minute 10, after the request for the document.
+    ports.clock.advance(MINUTE.checked_sub(SECOND).unwrap());
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+    ports.clock.advance(SECOND);
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 3);
 }

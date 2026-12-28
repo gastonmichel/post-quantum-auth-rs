@@ -303,11 +303,17 @@ impl<T> Fetched<T> {
     }
 }
 
+/// A key set with the `jwks_uri` that gave it (OAC-11).
+struct KeySet {
+    uri: String,
+    keys: Arc<ProviderKeys>,
+}
+
 /// The values of one issuer.
 #[derive(Default)]
 struct Entry {
     document: Option<Fetched<ProviderMetadata>>,
-    keys: Option<Fetched<ProviderKeys>>,
+    keys: Option<Fetched<KeySet>>,
     /// The start of the last second fetch of the key set.
     second_fetch: Option<Timestamp>,
 }
@@ -396,14 +402,17 @@ impl ProviderCache {
         auth: &Auth,
         provider: Discovery<'_>,
     ) -> Result<Arc<ProviderKeys>, AuthError> {
+        // A key set belongs to the `jwks_uri` of the valid document (OAC-11).
+        let document = self.document(auth, provider).await?;
         let now = now(auth)?;
         let cached = self
             .lock()
             .get(provider.issuer)
-            .and_then(|entry| entry.keys.as_ref()?.valid_at(now));
+            .and_then(|entry| entry.keys.as_ref()?.valid_at(now))
+            .filter(|set| set.uri == document.jwks_uri().url());
         match cached {
-            Some(keys) => Ok(keys),
-            None => self.fetch_keys(auth, provider, now).await,
+            Some(set) => Ok(Arc::clone(&set.keys)),
+            None => self.fetch_keys(auth, provider, &document, now).await,
         }
     }
 
@@ -437,7 +446,9 @@ impl ProviderCache {
             result => return result.map_err(AuthError::from),
         }
         // No key fits: fetch the key set again one time, at most one time in each minute for
-        // one issuer (OAC-3, OAC-11).
+        // one issuer (OAC-3, OAC-11). The minute starts immediately before the request for the
+        // key set, thus after the request for the document.
+        let document = self.document(auth, provider).await?;
         let now = now(auth)?;
         let permitted = {
             let mut entries = self.lock();
@@ -457,24 +468,28 @@ impl ProviderCache {
         if !permitted {
             return Err(IdTokenError::NoKeyFits.into());
         }
-        let keys = self.fetch_keys(auth, provider, now).await?;
+        let keys = self.fetch_keys(auth, provider, &document, now).await?;
         id_token::verify(token, &keys, classical, expected).map_err(AuthError::from)
     }
 
-    /// Fetches the key set of `provider` and keeps it with the time `now`. A failure does not
-    /// change the cache.
+    /// Fetches the key set at the `jwks_uri` of `document` and keeps it with the time `now`.
+    /// The caller takes `now` immediately before this call. A failure does not change the
+    /// cache.
     async fn fetch_keys(
         &self,
         auth: &Auth,
         provider: Discovery<'_>,
+        document: &ProviderMetadata,
         now: Timestamp,
     ) -> Result<Arc<ProviderKeys>, AuthError> {
-        let document = self.document(auth, provider).await?;
         let jwks = document.jwks_uri();
         let body = get(auth, jwks.url(), jwks.source()).await?;
         let value = Arc::new(ProviderKeys::from_json(&body).map_err(|_| unavailable())?);
         let fetched = Fetched {
-            value: Arc::clone(&value),
+            value: Arc::new(KeySet {
+                uri: jwks.url().to_owned(),
+                keys: Arc::clone(&value),
+            }),
             at: now,
         };
         let present = support::now(auth)?;
