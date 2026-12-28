@@ -1328,3 +1328,68 @@ fn oac_11_the_minute_starts_immediately_before_the_request_for_the_key_set() {
     );
     assert_eq!(idp.count(JWKS_URL), 3);
 }
+
+const OTHER: &str = "https://other.example";
+const OTHER_DOCUMENT_URL: &str = "https://other.example/.well-known/openid-configuration";
+const OTHER_JWKS_URL: &str = "https://other.example/jwks";
+
+fn entries(cache: &ProviderCache) -> usize {
+    cache.lock().len()
+}
+
+/// Adds the issuer [`OTHER`] with its own document and key set to `idp`.
+fn add_other(idp: &Idp) -> Discovery<'static> {
+    let mut value = with("issuer", json!(OTHER));
+    value["jwks_uri"] = json!(OTHER_JWKS_URL);
+    idp.json(OTHER_DOCUMENT_URL, &value);
+    idp.json(OTHER_JWKS_URL, &key_set(&["k1"]));
+    Discovery {
+        issuer: OTHER,
+        origins: &[],
+    }
+}
+
+#[test]
+fn oac_11_a_store_deletes_the_entries_with_no_valid_value() {
+    let idp = Idp::standard();
+    let other = add_other(&idp);
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(get_keys(&cache, &auth).is_ok());
+    assert!(run(cache.document(&auth, other)).is_ok());
+    assert_eq!(entries(&cache), 2);
+    // One hour later, the values of the first issuer are not valid. The next store deletes them.
+    ports.clock.advance(HOUR / 2);
+    assert!(run(cache.keys(&auth, other)).is_ok());
+    assert_eq!(entries(&cache), 2);
+    ports.clock.advance(HOUR / 2);
+    assert!(run(cache.document(&auth, other)).is_ok());
+    assert_eq!(entries(&cache), 1);
+    // The entry of the second issuer stays, and the first issuer can come again.
+    assert!(get_document(&cache, &auth).is_ok());
+    assert_eq!(entries(&cache), 2);
+}
+
+#[test]
+fn oac_11_a_store_does_not_delete_a_minute_limit_that_is_in_effect() {
+    let idp = Idp::standard();
+    let other = add_other(&idp);
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(verify(&cache, &auth, &token(&ports, "k1")).is_ok());
+    // At 59:30, a second fetch starts and fails. The old values stay until minute 60.
+    ports.clock.advance(HOUR.checked_sub(SECOND * 30).unwrap());
+    idp.raw(JWKS_URL, 500, "");
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k9")),
+        Err(ErrorCode::Unavailable)
+    );
+    // At 60:10, only the minute limit of the first issuer is in effect. A store keeps it.
+    ports.clock.advance(SECOND * 40);
+    assert!(run(cache.document(&auth, other)).is_ok());
+    assert_eq!(entries(&cache), 2);
+    // At 60:30, the minute ended. The next store deletes the entry.
+    ports.clock.advance(SECOND * 20);
+    assert!(run(cache.keys(&auth, other)).is_ok());
+    assert_eq!(entries(&cache), 1);
+}

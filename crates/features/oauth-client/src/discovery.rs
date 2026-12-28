@@ -318,6 +318,37 @@ struct Entry {
     second_fetch: Option<Timestamp>,
 }
 
+impl Entry {
+    /// Gives `true` if the minute limit of the last second fetch is in effect at `now`. A
+    /// time in the future is not valid. Thus it does not stop a second fetch (OAC-11).
+    fn limited_at(&self, now: Timestamp) -> bool {
+        self.second_fetch.is_some_and(|at| {
+            let age = now.unix_micros().checked_sub(at.unix_micros());
+            let interval = i64::try_from(SECOND_FETCH_INTERVAL.as_micros()).ok();
+            age.zip(interval)
+                .is_some_and(|(age, interval)| (0..interval).contains(&age))
+        })
+    }
+
+    /// Gives `true` if the entry has a valid value or a minute limit in effect at `now`.
+    fn is_live(&self, now: Timestamp) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|value| value.valid_at(now).is_some())
+            || self
+                .keys
+                .as_ref()
+                .is_some_and(|value| value.valid_at(now).is_some())
+            || self.limited_at(now)
+    }
+}
+
+/// Deletes the entries with no valid value and with no minute limit in effect at `now`. Thus
+/// issuers that no configuration uses do not fill the memory (OAC-11).
+fn delete_old(entries: &mut HashMap<String, Entry>, now: Timestamp) {
+    entries.retain(|_, entry| entry.is_live(now));
+}
+
 /// The cache of the discovery documents and of the key sets (OAC-11).
 ///
 /// The cache is in memory and holds only public data. It has one entry for each issuer. A
@@ -388,6 +419,7 @@ impl ProviderCache {
         let mut entries = self.lock();
         let entry = entries.entry(provider.issuer.to_owned()).or_default();
         Fetched::store(&mut entry.document, fetched, present);
+        delete_old(&mut entries, present);
         Ok(Arc::unwrap_or_clone(value))
     }
 
@@ -453,13 +485,7 @@ impl ProviderCache {
         let permitted = {
             let mut entries = self.lock();
             let entry = entries.entry(provider.issuer.to_owned()).or_default();
-            let permitted = entry.second_fetch.is_none_or(|at| {
-                let age = now.unix_micros().checked_sub(at.unix_micros());
-                let interval = i64::try_from(SECOND_FETCH_INTERVAL.as_micros()).ok();
-                // A time in the future is not valid. Thus it does not stop the fetch.
-                age.zip(interval)
-                    .is_none_or(|(age, interval)| !(0..interval).contains(&age))
-            });
+            let permitted = !entry.limited_at(now);
             if permitted {
                 entry.second_fetch = Some(now);
             }
@@ -496,6 +522,7 @@ impl ProviderCache {
         let mut entries = self.lock();
         let entry = entries.entry(provider.issuer.to_owned()).or_default();
         Fetched::store(&mut entry.keys, fetched, present);
+        delete_old(&mut entries, present);
         Ok(value)
     }
 }
