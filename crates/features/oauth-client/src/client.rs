@@ -110,12 +110,16 @@ pub(crate) struct TokenAnswer {
     /// The granted scopes. `None` when the provider gave no list: RFC 6749 then says that
     /// the list is the list of the request.
     pub(crate) scopes: Option<Vec<String>>,
+    /// The ID token. Only the `OpenID` Connect engine reads it, and only from the answer to
+    /// the code (OAC-2, OAC-12). pqauth never stores it (OAC-6).
+    pub(crate) id_token: Option<Secret<String>>,
 }
 
-/// The JSON of the token endpoint. An ID token is not a field: the engine ignores it (OAC-2).
+/// The JSON of the token endpoint.
 #[derive(Deserialize)]
 struct TokenBody {
     access_token: Option<SecretText>,
+    id_token: Option<SecretText>,
     token_type: Option<String>,
     refresh_token: Option<SecretText>,
     #[serde(default)]
@@ -253,6 +257,7 @@ fn token_answer(response: &OutboundResponse) -> Result<TokenAnswer, AuthError> {
             .or_else(|| body.expires_in.as_str()?.parse().ok())
             .map(|seconds| Duration::from_secs(seconds.min(MAX_EXPIRES_IN))),
         scopes: body.scope.as_str().map(scope_list),
+        id_token: body.id_token.map(|token| token.0),
     })
 }
 

@@ -450,13 +450,6 @@ impl ProviderCache {
     ///
     /// `invalid_token` for a token that is not correct, also when no key fits during the
     /// minute. `unavailable` for each failure of a fetch.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the routes of an OpenID Connect provider use it (OAC-11)"
-        )
-    )]
     pub(crate) async fn verify(
         &self,
         auth: &Auth,

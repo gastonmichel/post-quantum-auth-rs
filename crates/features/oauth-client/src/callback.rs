@@ -8,7 +8,7 @@
 use core::time::Duration;
 
 use pqauth_codec::origin::{RedirectPolicy, RedirectTarget};
-use pqauth_core::challenge::ChallengePurpose;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::contracts::{Authenticated, KernelEvent, sign_up_source};
 use pqauth_core::events::{Actor, Event, EventKind, Outcome, record};
 use pqauth_core::mail::LinkedProviderChange;
@@ -22,14 +22,19 @@ use pqauth_core::users::{NewUser, SignUpMode, SignUpSource, create_user_with, pa
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token::{self, SecretToken, TokenKind};
-use pqauth_types::{ChallengeId, Email, IdentityId, Secret, SessionId, Timestamp, UserId};
+use pqauth_types::{Email, IdentityId, Secret, SessionId, Timestamp, UserId};
 use serde::Deserialize;
+use serde_json::Value;
 
-use crate::client::{TokenAnswer, endpoints, exchange_code, fetch_profile, unavailable};
+use crate::client::{
+    Endpoints, TokenAnswer, endpoints, exchange_code, fetch_profile, get_json, unavailable,
+};
 use crate::config::{OAuthClientConfig, ProviderConfig};
+use crate::discovery::Discovery;
+use crate::id_token::{CLOCK_SKEW, Expected, VerifiedIdToken};
 use crate::profile::Profile;
-use crate::provider::ResponseMode;
-use crate::start::flow_cookie;
+use crate::provider::{OidcDefinition, ResponseMode};
+use crate::start::{flow_cookie, nonce};
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
     SealedColumn, SecretText, digest_matches, internal, new_id, notify_change, now,
@@ -38,6 +43,9 @@ use crate::tokens::seal_tokens;
 
 /// The longest code in bytes.
 const MAX_CODE: usize = 4096;
+
+/// The maximum age of an ID token in the redirect flow (OAC-10, OAC-12).
+const ID_TOKEN_MAX_AGE: Duration = Duration::from_mins(10);
 
 /// The callback of a provider that answers with a redirect (OAC-1).
 #[derive(Debug)]
@@ -165,6 +173,9 @@ struct Person {
     verified: bool,
     name: Option<String>,
     tokens: TokenAnswer,
+    /// The strength of the method: `post_quantum` only for an ID token with an ML-DSA
+    /// signature (SES-4, OAC-12).
+    strength: Strength,
     /// The scopes that the provider granted. With no list in the answer, the provider granted
     /// the scopes of the request (OAC-6, RFC 6749, section 5.1).
     scopes: Vec<String>,
@@ -200,11 +211,23 @@ impl Flow<'_> {
         if flow.provider != provider.definition.id {
             return Err(invalid_token());
         }
+        // OAC-12: the endpoints of an `OpenID` Connect provider come from the document.
+        let endpoints = endpoints(self.cx.auth(), self.config, provider).await?;
         // RFC 9207: the issuer check comes before each other value of the answer.
         if let Some(issuer) = &provider.definition.issuer
             && input.iss.as_deref() != Some(issuer)
         {
             return Err(invalid_token());
+        }
+        if let (Some(oidc), Some(document)) = (&provider.definition.oidc, &endpoints.document) {
+            // OAC-12: the document says if an answer with no `iss` fails.
+            let correct = match input.iss.as_deref() {
+                Some(iss) => iss == oidc.issuer,
+                None => !document.iss_parameter_supported(),
+            };
+            if !correct {
+                return Err(invalid_token());
+            }
         }
         if let Some(error) = &input.error {
             // The user can cancel at the provider. The text itself is never shown.
@@ -223,7 +246,9 @@ impl Flow<'_> {
             .policy
             .validate(&flow.redirect_to)
             .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
-        let person = self.person(provider, challenge, &flow, &code.0).await?;
+        let person = self
+            .person(provider, &challenge, &flow, &code.0, &endpoints)
+            .await?;
         if let Some(link) = flow.link {
             self.link(provider, link, &person).await?;
             return Ok(redirect(target));
@@ -232,7 +257,9 @@ impl Flow<'_> {
             return self.step_up(provider, session, &person, target).await;
         }
         let account = self.user(provider, &person, progress).await?;
-        self.sign_in(account, target, mode, progress.created).await
+        let created = progress.created;
+        self.sign_in(account, person.strength, target, mode, created)
+            .await
     }
 
     /// Finds the flow of `state`, examines the flow cookie, and claims the flow (OAC-1).
@@ -241,7 +268,7 @@ impl Flow<'_> {
         mode: ResponseMode,
         state: Option<&SecretText>,
         progress: &mut Progress,
-    ) -> Result<(ChallengeId, OAuthFlow), AuthError> {
+    ) -> Result<(Challenge, OAuthFlow), AuthError> {
         let state = state
             .and_then(|state| SecretToken::parse(TokenKind::OneTime, state.0.expose_secret()).ok())
             .ok_or_else(invalid_token)?;
@@ -275,7 +302,7 @@ impl Flow<'_> {
                 .await?
         {
             progress.claimed = true;
-            return Ok((challenge.id, flow));
+            return Ok((challenge, flow));
         }
         Err(AuthError::new(if !consumed && challenge.expires_at <= at {
             ErrorCode::ChallengeExpired
@@ -284,19 +311,21 @@ impl Flow<'_> {
         }))
     }
 
-    /// Exchanges the code and gets the profile (OAC-1, OAC-4).
+    /// Exchanges the code and gets the profile (OAC-1, OAC-4). For an `OpenID` Connect
+    /// provider, the profile comes from the verified ID token (OAC-12).
     async fn person(
         &self,
         provider: &ProviderConfig,
-        challenge: ChallengeId,
+        challenge: &Challenge,
         flow: &OAuthFlow,
         code: &Secret<String>,
+        endpoints: &Endpoints,
     ) -> Result<Person, AuthError> {
         let auth = self.cx.auth();
         let verifier = seal::open(
             auth.keyring(),
             SealPurpose::OAuthTokens,
-            &SealedColumn::Verifier.of(challenge),
+            &SealedColumn::Verifier.of(challenge.id),
             &flow.verifier,
         )
         .map_err(|_| internal())?;
@@ -304,17 +333,34 @@ impl Flow<'_> {
         let redirect_uri = self
             .config
             .redirect_uri(auth.base_url(), &provider.definition.id);
-        let endpoints = endpoints(auth, self.config, provider).await?;
         let tokens = exchange_code(
             auth,
             provider,
-            &endpoints,
+            endpoints,
             code.expose_secret(),
             verifier,
             &redirect_uri,
         )
         .await?;
-        let profile: Profile = fetch_profile(auth, provider, &endpoints, &tokens.access).await?;
+        let (profile, strength) = match &provider.definition.oidc {
+            None => {
+                let profile = fetch_profile(auth, provider, endpoints, &tokens.access).await?;
+                (profile, Strength::Classical)
+            }
+            Some(oidc) => {
+                let id_token = self
+                    .id_token(provider, oidc, &tokens, &nonce(verifier))
+                    .await?;
+                // OAC-12, SES-5: the provider authenticated the person after the start.
+                if flow.step_up.is_some() {
+                    check_auth_time(&id_token, challenge.created_at)?;
+                }
+                let profile = self
+                    .oidc_profile(provider, endpoints, &tokens, &id_token)
+                    .await?;
+                (profile, id_token.strength())
+            }
+        };
         // OAC-8, CRD-1: a text that is not an address is the same as no address.
         let email = profile.email.as_deref();
         let email = email.and_then(|text| parse_email(text).ok());
@@ -325,6 +371,76 @@ impl Flow<'_> {
             name: profile.name,
             scopes: tokens.scopes.clone().unwrap_or_else(|| flow.scopes.clone()),
             tokens,
+            strength,
+        })
+    }
+
+    /// Verifies the ID token of the answer with the rules of OAC-10 and OAC-11 (OAC-12).
+    async fn id_token(
+        &self,
+        provider: &ProviderConfig,
+        oidc: &OidcDefinition,
+        tokens: &TokenAnswer,
+        nonce: &str,
+    ) -> Result<VerifiedIdToken, AuthError> {
+        let auth = self.cx.auth();
+        let token = tokens.id_token.as_ref().ok_or_else(unavailable)?;
+        // The builder refuses an origin that is not correct.
+        let origins = oidc.origins().ok_or_else(internal)?;
+        let discovery = Discovery {
+            issuer: &oidc.issuer,
+            origins: &origins,
+        };
+        let expected = Expected::new(
+            &oidc.algorithms,
+            &oidc.issuer,
+            &provider.client_id,
+            nonce,
+            ID_TOKEN_MAX_AGE,
+            now(auth)?,
+        );
+        let classical = self.config.classical_verifier.as_deref();
+        self.config
+            .provider_cache
+            .verify(auth, discovery, token.expose_secret(), classical, &expected)
+            .await
+    }
+
+    /// Gives the profile of a verified ID token (OAC-12). The subject always comes from the
+    /// token. If the token has no address, the profile of the userinfo endpoint gives the
+    /// address, its verified state, the name and the picture.
+    async fn oidc_profile(
+        &self,
+        provider: &ProviderConfig,
+        endpoints: &Endpoints,
+        tokens: &TokenAnswer,
+        verified: &VerifiedIdToken,
+    ) -> Result<Profile, AuthError> {
+        let mapping = provider.definition.profile;
+        let claims = Value::Object(verified.claims().clone());
+        let mut profile = mapping(&claims, None).ok_or_else(unavailable)?;
+        profile.subject = verified.subject().to_owned();
+        let Some(userinfo) = endpoints
+            .profile
+            .as_ref()
+            .filter(|_| profile.email.is_none())
+        else {
+            return Ok(profile);
+        };
+        let value = get_json(self.cx.auth(), userinfo, &tokens.access).await?;
+        // OpenID Connect Core, section 5.3.2: the `sub` of the profile is exactly the subject.
+        if value.get("sub").and_then(Value::as_str) != Some(verified.subject()) {
+            return Err(invalid_token());
+        }
+        let other = mapping(&value, None).ok_or_else(unavailable)?;
+        // A field of the ID token comes first. The address and its verified state always come
+        // from the same source.
+        Ok(Profile {
+            email: other.email,
+            email_verified: other.email_verified,
+            name: profile.name.or(other.name),
+            picture: profile.picture.or(other.picture),
+            ..profile
         })
     }
 
@@ -619,7 +735,8 @@ impl Flow<'_> {
         if found.is_none_or(|found| found.user_id != resolved.user.id) {
             return Err(AuthError::new(ErrorCode::InvalidCredentials));
         }
-        let (method, strength) = (AuthMethod::Provider, Strength::Classical);
+        // OAC-12: the strength of the signature of the ID token, as for a sign-in.
+        let (method, strength) = (AuthMethod::Provider, person.strength);
         let issued = step_up_session(self.cx, &resolved, method, strength).await?;
         let mut effects = step_up_reply(issued).effects;
         effects.redirect = Some(target);
@@ -651,18 +768,19 @@ impl Flow<'_> {
         AuthError::new(code)
     }
 
-    /// Ends the sign-in through the kernel, with the strength `classical` (SES-4). A challenge
-    /// gives a redirect to the challenge page with the challenge identifier and the methods of
-    /// the challenge (API-7, OAC-1).
+    /// Ends the sign-in through the kernel, with the strength `strength` (SES-4, OAC-12). A
+    /// challenge gives a redirect to the challenge page with the challenge identifier and the
+    /// methods of the challenge (API-7, OAC-1).
     async fn sign_in(
         &self,
         (user, identity): (UserId, IdentityId),
+        strength: Strength,
         target: RedirectTarget,
         mode: ResponseMode,
         created: bool,
     ) -> Result<Reply<()>, AuthError> {
         let attempt = Authenticated::new(user)
-            .method(AuthMethod::Provider, Strength::Classical)
+            .method(AuthMethod::Provider, strength)
             .new_account(created)
             // SES-12: a deny of this sign-in unlinks the identity.
             .identity(identity)
@@ -690,6 +808,24 @@ impl Flow<'_> {
 
 fn invalid_token() -> AuthError {
     AuthError::new(ErrorCode::InvalidToken)
+}
+
+/// Examines the `auth_time` of the ID token of a step-up (OAC-12, SES-5). The time must not be
+/// before `started`, the start of the flow, with the clock skew. A token with no `auth_time`
+/// is accepted.
+fn check_auth_time(verified: &VerifiedIdToken, started: Timestamp) -> Result<(), AuthError> {
+    let Some(value) = verified.claims().get("auth_time") else {
+        return Ok(());
+    };
+    let seconds = value.as_u64().ok_or_else(invalid_token)?;
+    let micros = i64::try_from(seconds)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000_000);
+    let skew = i64::try_from(CLOCK_SKEW.as_micros()).map_err(|_| internal())?;
+    if micros.saturating_add(skew) < started.unix_micros() {
+        return Err(invalid_token());
+    }
+    Ok(())
 }
 
 /// Gives a user identifier for a row before the kernel makes the user. The batch replaces it.

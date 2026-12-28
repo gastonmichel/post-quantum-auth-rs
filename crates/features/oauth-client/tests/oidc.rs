@@ -1,9 +1,7 @@
 //! The `OpenID` Connect engine in the redirect flow (OAC-12).
 //!
 //! The provider of these tests has a discovery document, a key set, a token endpoint and a
-//! userinfo endpoint. The ML-DSA tokens have real signatures from the signer of the workspace.
-//! pqauth has no classical signing code (POL-5). Thus the RS256 tokens use the fake foreign
-//! verifier of the testkit.
+//! userinfo endpoint (`world::oidc`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -13,55 +11,37 @@
 
 mod world;
 
-use std::sync::Arc;
+use core::time::Duration;
 
-use http::header::SET_COOKIE;
+use http::Method;
+use http::header::{AUTHORIZATION, SET_COOKIE};
 use pqauth_codec::base64url;
-use pqauth_core::ports::UrlSource;
+use pqauth_codec::form::{Form, encode_form};
+use pqauth_core::ports::{HttpClientError, UrlSource};
+use pqauth_core::session::{AuthMethod, Session, SessionStore as _, Strength};
 use pqauth_crypto::digest::{pkce_s256, sha256};
+use pqauth_oauth_client::OAuthClientConfig;
 use pqauth_oauth_client::id_token::IdTokenAlg;
-use pqauth_oauth_client::{OAuthClientConfig, ProviderConfig, ProviderDefinition};
-use pqauth_testkit::FakeForeignVerifier;
+use pqauth_types::{Email, UserId};
 use serde_json::{Value, json};
-use world::{Browser, Sent, World, problem, secret};
+use world::oidc::{
+    self, ACCESS, AUTHORIZE, CLIENT_ID, DOCUMENT, EMAIL, ISSUER, JWKS, SUBJECT, TOKEN, USERINFO,
+    claims, ml_token, round_trip, rs_token, sign_in_with,
+};
+use world::{Browser, Sent, WELCOME, World, location, oops, problem, provider, run};
 
-const ISSUER: &str = "https://oidc.example";
-const DOCUMENT: &str = "https://oidc.example/.well-known/openid-configuration";
-const AUTHORIZE: &str = "https://oidc.example/oauth/authorize";
-const TOKEN: &str = "https://oidc.example/oauth/token";
-const JWKS: &str = "https://oidc.example/jwks";
-const USERINFO: &str = "https://oidc.example/userinfo";
-const CLIENT_ID: &str = "oidc-client";
+const MINUTE: Duration = Duration::from_mins(1);
 
-/// The discovery document of the provider of the tests.
-fn document() -> Value {
-    json!({
-        "issuer": ISSUER,
-        "authorization_endpoint": AUTHORIZE,
-        "token_endpoint": TOKEN,
-        "jwks_uri": JWKS,
-        "userinfo_endpoint": USERINFO,
-    })
-}
+/// A change of the claims of an ID token.
+type Change = fn(&mut Value);
 
-/// The `OpenID` Connect provider `oidc` with the algorithms `algorithms`.
-fn oidc_provider(algorithms: &[IdTokenAlg]) -> ProviderConfig {
-    let mut definition = ProviderDefinition::oidc("oidc", "Example OIDC", ISSUER);
-    definition.oidc.as_mut().unwrap().algorithms = algorithms.to_vec().into();
-    ProviderConfig::new(definition, CLIENT_ID, secret("oidc-secret"))
-}
-
-/// A world with the provider `oidc` for ML-DSA-65 and RS256, and the fake classical verifier.
-/// The provider answers with its document. `configure` changes the configuration after that.
+/// A world with the provider `oidc`. `configure` changes the configuration after that.
 fn world_with(configure: impl FnOnce(&mut OAuthClientConfig)) -> World {
     let world = World::configured(|config| {
-        config
-            .providers
-            .push(oidc_provider(&[IdTokenAlg::MlDsa65, IdTokenAlg::Rs256]));
-        config.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+        oidc::add(config);
         configure(config);
     });
-    world.idp.always(DOCUMENT, &document());
+    oidc::serve(&world);
     world
 }
 
@@ -72,6 +52,29 @@ fn oidc_world() -> World {
 fn start_body() -> String {
     json!({ "redirect_to": "/welcome", "error_redirect_to": "/oops?tab=1#top" }).to_string()
 }
+
+/// Gives the sessions of `user` with their methods and strengths.
+fn sessions(world: &World, user: UserId) -> Vec<(Session, Vec<(AuthMethod, Strength)>)> {
+    let rows = run(world.ports.store.list_sessions(user, world.now())).unwrap();
+    rows.into_iter()
+        .map(|(session, methods)| {
+            let methods = methods.iter().map(|m| (m.method, m.strength)).collect();
+            (session, methods)
+        })
+        .collect()
+}
+
+fn user_of(world: &World) -> UserId {
+    world.find_user(EMAIL).unwrap().id
+}
+
+/// Gives the URLs of the requests to the provider, and removes them from the list.
+fn requests(world: &World) -> Vec<String> {
+    let requests = world.idp.take_requests();
+    requests.into_iter().map(|r| r.url).collect()
+}
+
+// The start.
 
 #[test]
 fn oac_12_the_start_sends_the_browser_to_the_authorization_endpoint_of_the_document() {
@@ -103,22 +106,35 @@ fn oac_12_a_failure_of_the_document_at_the_start_gives_unavailable_and_no_flow()
         let world = oidc_world();
         match &answer {
             Some(body) => world.idp.always(DOCUMENT, body),
-            None => world.idp.always_raw(
-                DOCUMENT,
-                Err(pqauth_core::ports::HttpClientError::Transport),
-            ),
+            None => world
+                .idp
+                .always_raw(DOCUMENT, Err(HttpClientError::Transport)),
         }
-        let mut browser = Browser::default();
-        let response = browser.call(
-            &world,
-            http::Method::POST,
-            "/v1/sign-in/oauth/oidc",
-            &start_body(),
-        );
-        assert_eq!(problem(&response), (503, String::from("unavailable")));
-        assert!(world.ports.store.challenges().is_empty());
-        assert!(response.headers().get(SET_COOKIE).is_none());
-        assert!(browser.cookies.is_empty());
+        let user = world.user(1, true);
+        for (path, session) in [
+            ("/v1/sign-in/oauth/oidc", 0),
+            ("/v1/user/identities/oidc/link", 1),
+            ("/v1/reauthenticate/oauth/oidc", 2),
+        ] {
+            let mut browser = if session == 0 {
+                Browser::default()
+            } else {
+                world.session_browser(user, session)
+            };
+            let before = browser.cookies.clone();
+            let response = browser.call(&world, Method::POST, path, &start_body());
+            assert_eq!(
+                problem(&response),
+                (503, String::from("unavailable")),
+                "{path}"
+            );
+            assert!(world.ports.store.challenges().is_empty());
+            assert!(response.headers().get(SET_COOKIE).is_none());
+            assert_eq!(
+                browser.cookies.keys().collect::<Vec<_>>(),
+                before.keys().collect::<Vec<_>>()
+            );
+        }
     }
 }
 
@@ -157,10 +173,10 @@ fn oac_12_the_nonce_is_not_a_digest_of_the_verifier_alone() {
         .always(TOKEN, &json!({ "error": "invalid_grant" }));
     let mut browser = Browser::default();
     let sent = browser.start(&world, "oidc");
-    browser.come_back(&world, "oidc", sent.get("state"));
+    oidc::come_back(&world, &mut browser, &sent, "");
     let requests = world.idp.take_requests();
     let exchange = requests.iter().find(|r| r.url == TOKEN).unwrap();
-    let form = pqauth_codec::form::Form::parse(&exchange.body).unwrap();
+    let form = Form::parse(&exchange.body).unwrap();
     let verifier = form.get("code_verifier").unwrap();
     let nonce = sent.get("nonce");
     assert_ne!(nonce, base64url::encode(&pkce_s256(verifier)));
@@ -171,7 +187,7 @@ fn oac_12_the_nonce_is_not_a_digest_of_the_verifier_alone() {
 #[test]
 fn oac_12_a_document_that_does_not_announce_pkce_does_not_change_the_start() {
     let world = oidc_world();
-    let mut value = document();
+    let mut value = oidc::document();
     value["code_challenge_methods_supported"] = json!(["plain"]);
     value["claims_parameter_supported"] = json!(false);
     world.idp.always(DOCUMENT, &value);
@@ -188,11 +204,444 @@ fn oac_12_a_document_that_does_not_announce_pkce_does_not_change_the_start() {
 #[test]
 fn oac_12_an_authorization_endpoint_with_a_query_keeps_its_query() {
     let world = oidc_world();
-    let mut value = document();
+    let mut value = oidc::document();
     value["authorization_endpoint"] = json!("https://oidc.example/authorize?tenant=a");
     world.idp.always(DOCUMENT, &value);
     let sent = Browser::default().start(&world, "oidc");
     assert_eq!(sent.endpoint, "https://oidc.example/authorize");
     assert_eq!(sent.get("tenant"), "a");
     assert!(sent.has("nonce"));
+}
+
+// The callback.
+
+#[test]
+fn oac_12_a_sign_up_with_an_ml_dsa_token_gives_a_post_quantum_session() {
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    world.idp.take_requests();
+    let response = sign_in_with(&world, &mut browser, |_| {});
+    assert_eq!(location(&response), WELCOME);
+    let user = world.find_user(EMAIL).unwrap();
+    assert_eq!(user.email, Some(Email::new(EMAIL)));
+    assert!(user.email_verified_at.is_some());
+    assert_eq!(user.name.as_deref(), Some("Ada"));
+    assert_eq!(world.signed_in(&browser), Some(user.id));
+    let row = world.identity("oidc", SUBJECT).unwrap();
+    assert_eq!(row.user_id, user.id);
+    assert!(row.email_verified);
+    assert!(row.tokens.is_some());
+    let sessions = sessions(&world, user.id);
+    assert!(!sessions[0].0.classical);
+    assert_eq!(
+        sessions[0].1,
+        [(AuthMethod::Provider, Strength::PostQuantum)]
+    );
+    // The address is in the ID token. Thus the server does not fetch the profile.
+    assert_eq!(requests(&world), [DOCUMENT, TOKEN, JWKS]);
+}
+
+#[test]
+fn oac_12_the_code_exchange_goes_to_the_token_endpoint_of_the_document() {
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "oidc");
+    oidc::answer(&world, Some(&ml_token(&claims(&world, sent.get("nonce")))));
+    world.idp.take_requests();
+    assert_eq!(
+        location(&oidc::come_back(&world, &mut browser, &sent, "")),
+        WELCOME
+    );
+    let requests = world.idp.take_requests();
+    let exchange = &requests[0];
+    assert_eq!(exchange.url, TOKEN);
+    assert_eq!(exchange.url_source, UrlSource::Configuration);
+    let form = Form::parse(&exchange.body).unwrap();
+    assert_eq!(form.get("grant_type"), Some("authorization_code"));
+    assert_eq!(form.get("code"), Some("the-code"));
+    let verifier = form.get("code_verifier").unwrap();
+    assert_eq!(
+        base64url::encode(&pkce_s256(verifier)),
+        sent.get("code_challenge")
+    );
+    let basic = exchange
+        .headers
+        .iter()
+        .find(|(name, _)| name == AUTHORIZATION.as_str());
+    assert!(basic.unwrap().1.starts_with("Basic "));
+    assert_eq!(requests[1].url, JWKS);
+    assert_eq!(requests[1].url_source, UrlSource::Configuration);
+}
+
+#[test]
+fn oac_12_a_sign_in_with_an_rs256_token_gives_a_classical_session() {
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    let response = round_trip(&world, &mut browser, |nonce| {
+        Some(rs_token(&claims(&world, nonce)))
+    });
+    assert_eq!(location(&response), WELCOME);
+    let user = user_of(&world);
+    let sessions = sessions(&world, user);
+    assert!(sessions[0].0.classical);
+    assert_eq!(sessions[0].1, [(AuthMethod::Provider, Strength::Classical)]);
+}
+
+#[test]
+fn oac_12_a_second_sign_in_finds_the_user_by_the_subject_of_the_id_token() {
+    let world = oidc_world();
+    assert_eq!(
+        location(&sign_in_with(&world, &mut Browser::default(), |_| {})),
+        WELCOME
+    );
+    let user = user_of(&world);
+    // The second sign-in has a different address. The subject finds the identity.
+    let mut browser = Browser::default();
+    let response = sign_in_with(&world, &mut browser, |claims| {
+        claims["email"] = json!("other@example.com");
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(world.signed_in(&browser), Some(user));
+    let row = world.identity("oidc", SUBJECT).unwrap();
+    assert_eq!(row.email, Some(Email::new("other@example.com")));
+    assert_eq!(world.identities(user).len(), 1);
+}
+
+#[test]
+fn oac_12_a_signed_in_user_links_the_provider() {
+    let world = oidc_world();
+    let user = world.user(1, true);
+    let mut browser = world.session_browser(user, 1);
+    let response = oidc::round_trip_at(
+        &world,
+        &mut browser,
+        "/v1/user/identities/oidc/link",
+        |nonce| Some(ml_token(&claims(&world, nonce))),
+        "",
+    );
+    assert_eq!(location(&response), WELCOME);
+    let row = world.identity("oidc", SUBJECT).unwrap();
+    assert_eq!(row.user_id, user);
+    assert_eq!(row.email, Some(Email::new(EMAIL)));
+}
+
+/// Asserts that the callback went to the error target with `code`, and that no user and no
+/// identity exist.
+fn refused_with(world: &World, response: &http::Response<pqauth_http::Buffered>, code: &str) {
+    assert_eq!(location(response), oops(code));
+    assert!(world.find_user(EMAIL).is_none());
+    assert!(world.identity("oidc", SUBJECT).is_none());
+}
+
+#[test]
+fn oac_12_an_answer_with_no_id_token_gives_unavailable() {
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    let response = round_trip(&world, &mut browser, |_| None);
+    refused_with(&world, &response, "unavailable");
+    assert_eq!(world.signed_in(&browser), None);
+}
+
+#[test]
+fn oac_12_a_token_that_is_not_correct_gives_no_user_no_identity_and_no_session() {
+    let changes: [(&str, Change); 6] = [
+        ("audience", |c| c["aud"] = json!("other-client")),
+        ("issuer", |c| c["iss"] = json!("https://other.example")),
+        ("nonce", |c| c["nonce"] = json!("a-different-nonce")),
+        ("age", |c| {
+            let iat = c["iat"].as_u64().unwrap() - 11 * 60 - 1;
+            c["iat"] = json!(iat);
+        }),
+        ("expiry", |c| {
+            let now = c["iat"].as_u64().unwrap();
+            c["exp"] = json!(now - 61);
+        }),
+        ("subject", |c| c["sub"] = json!("")),
+    ];
+    for (name, change) in changes {
+        let world = oidc_world();
+        let mut browser = Browser::default();
+        let response = sign_in_with(&world, &mut browser, change);
+        refused_with(&world, &response, "invalid_token");
+        assert_eq!(world.signed_in(&browser), None, "{name}");
+    }
+    // A wrong signature.
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    let response = round_trip(&world, &mut browser, |nonce| {
+        let token = ml_token(&claims(&world, nonce));
+        let (input, _) = token.rsplit_once('.').unwrap();
+        let other = ml_token(&json!({ "x": 1 }));
+        Some(format!("{input}.{}", other.rsplit_once('.').unwrap().1))
+    });
+    refused_with(&world, &response, "invalid_token");
+    // An RS256 token of a provider that permits only ML-DSA.
+    let world = world_with(|config| {
+        let oidc = provider(config, "oidc").definition.oidc.as_mut().unwrap();
+        oidc.algorithms = vec![IdTokenAlg::MlDsa65].into();
+    });
+    let response = round_trip(&world, &mut Browser::default(), |nonce| {
+        Some(rs_token(&claims(&world, nonce)))
+    });
+    refused_with(&world, &response, "invalid_token");
+}
+
+#[test]
+fn oac_12_a_token_that_is_not_correct_does_not_change_the_identity_or_its_tokens() {
+    let world = oidc_world();
+    assert_eq!(
+        location(&sign_in_with(&world, &mut Browser::default(), |_| {})),
+        WELCOME
+    );
+    let before = world.identity("oidc", SUBJECT).unwrap();
+    world.ports.clock.advance(MINUTE);
+    // The answer has new provider tokens, and an ID token for a different client.
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "oidc");
+    let mut value = claims(&world, sent.get("nonce"));
+    value["aud"] = json!("other-client");
+    let body = json!({
+        "access_token": "new-access", "token_type": "Bearer", "id_token": ml_token(&value),
+    });
+    world.idp.always(TOKEN, &body);
+    let response = oidc::come_back(&world, &mut browser, &sent, "");
+    assert_eq!(location(&response), oops("invalid_token"));
+    let after = world.identity("oidc", SUBJECT).unwrap();
+    assert_eq!(after.updated_at, before.updated_at);
+    assert_eq!(after.tokens, before.tokens);
+    assert_eq!(world.signed_in(&browser), None);
+}
+
+#[test]
+fn oac_12_a_token_with_the_nonce_of_a_different_flow_is_refused() {
+    let world = oidc_world();
+    let mut first = Browser::default();
+    let earlier = first.start(&world, "oidc");
+    let mut second = Browser::default();
+    let sent = second.start(&world, "oidc");
+    oidc::answer(
+        &world,
+        Some(&ml_token(&claims(&world, earlier.get("nonce")))),
+    );
+    let response = oidc::come_back(&world, &mut second, &sent, "");
+    refused_with(&world, &response, "invalid_token");
+    // The token of the first flow completes the first flow.
+    let response = oidc::come_back(&world, &mut first, &earlier, "");
+    assert_eq!(location(&response), WELCOME);
+}
+
+/// The query part `iss` of a callback.
+fn iss(value: &str) -> String {
+    format!("&{}", encode_form([("iss", value)]))
+}
+
+#[test]
+fn oac_12_the_iss_of_the_callback_must_be_the_issuer() {
+    for (announced, extra, accepted) in [
+        (false, String::new(), true),
+        (false, iss(ISSUER), true),
+        (false, iss("https://other.example"), false),
+        (false, iss("https://oidc.example/"), false),
+        (true, String::new(), false),
+        (true, iss(ISSUER), true),
+        (true, iss("https://other.example"), false),
+    ] {
+        let world = oidc_world();
+        let mut document = oidc::document();
+        document["authorization_response_iss_parameter_supported"] = json!(announced);
+        world.idp.always(DOCUMENT, &document);
+        let mut browser = Browser::default();
+        let response = oidc::round_trip_at(
+            &world,
+            &mut browser,
+            "/v1/sign-in/oauth/oidc",
+            |nonce| Some(ml_token(&claims(&world, nonce))),
+            &extra,
+        );
+        if accepted {
+            assert_eq!(location(&response), WELCOME, "{announced} {extra}");
+        } else {
+            refused_with(&world, &response, "invalid_token");
+            // The server did not exchange the code.
+            assert!(!requests(&world).contains(&String::from(TOKEN)));
+        }
+    }
+}
+
+// The userinfo endpoint.
+
+fn userinfo(world: &World, value: &Value) {
+    world.idp.always(USERINFO, value);
+}
+
+#[test]
+fn oac_12_the_server_fetches_the_profile_only_when_the_id_token_has_no_address() {
+    let world = oidc_world();
+    userinfo(&world, &json!({ "sub": SUBJECT, "email": "x@example.com" }));
+    world.idp.take_requests();
+    assert_eq!(
+        location(&sign_in_with(&world, &mut Browser::default(), |_| {})),
+        WELCOME
+    );
+    assert!(!requests(&world).contains(&String::from(USERINFO)));
+    assert!(world.find_user("x@example.com").is_none());
+
+    let world = oidc_world();
+    userinfo(
+        &world,
+        &json!({ "sub": SUBJECT, "email": EMAIL, "email_verified": true, "name": "Profile name", "picture": "https://oidc.example/a.png" }),
+    );
+    world.idp.take_requests();
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims.as_object_mut().unwrap().remove("email");
+        claims.as_object_mut().unwrap().remove("email_verified");
+    });
+    assert_eq!(location(&response), WELCOME);
+    let requests = world.idp.take_requests();
+    let fetched = requests.iter().find(|r| r.url == USERINFO).unwrap();
+    assert_eq!(fetched.url_source, UrlSource::Configuration);
+    let bearer = fetched
+        .headers
+        .iter()
+        .find(|(name, _)| name == AUTHORIZATION.as_str());
+    assert_eq!(bearer.unwrap().1, format!("Bearer {ACCESS}"));
+    let user = world.find_user(EMAIL).unwrap();
+    assert!(user.email_verified_at.is_some());
+    // A field of the ID token comes first.
+    assert_eq!(user.name.as_deref(), Some("Ada"));
+}
+
+#[test]
+fn oac_12_the_profile_gives_the_name_when_the_id_token_has_none() {
+    let world = oidc_world();
+    userinfo(
+        &world,
+        &json!({ "sub": SUBJECT, "email": EMAIL, "email_verified": true, "name": "Profile name" }),
+    );
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        let claims = claims.as_object_mut().unwrap();
+        claims.remove("email");
+        claims.remove("name");
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(
+        world.find_user(EMAIL).unwrap().name.as_deref(),
+        Some("Profile name")
+    );
+}
+
+#[test]
+fn oac_12_a_profile_with_a_different_subject_or_no_subject_is_refused() {
+    for profile in [
+        json!({ "sub": "a-different-subject", "email": EMAIL, "email_verified": true }),
+        json!({ "sub": "OIDC-SUBJECT-1", "email": EMAIL, "email_verified": true }),
+        json!({ "email": EMAIL, "email_verified": true }),
+        json!({ "sub": null, "email": EMAIL, "email_verified": true }),
+        json!({ "sub": 1, "email": EMAIL, "email_verified": true }),
+    ] {
+        let world = oidc_world();
+        userinfo(&world, &profile);
+        let mut browser = Browser::default();
+        let response = sign_in_with(&world, &mut browser, |claims| {
+            claims.as_object_mut().unwrap().remove("email");
+        });
+        refused_with(&world, &response, "invalid_token");
+        assert_eq!(world.signed_in(&browser), None, "{profile}");
+    }
+}
+
+#[test]
+fn oac_12_the_address_and_its_verified_state_come_from_the_same_source() {
+    // The ID token states "verified" but has no address. The profile has the address with no
+    // verified state. Thus the address is not verified.
+    let world = oidc_world();
+    userinfo(&world, &json!({ "sub": SUBJECT, "email": EMAIL }));
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims.as_object_mut().unwrap().remove("email");
+    });
+    assert_eq!(location(&response), oops("email_not_verified"));
+    assert!(world.find_user(EMAIL).is_none());
+
+    let world = world_with(|config| provider(config, "oidc").require_email = false);
+    userinfo(&world, &json!({ "sub": SUBJECT, "email": EMAIL }));
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims.as_object_mut().unwrap().remove("email");
+    });
+    assert_eq!(location(&response), WELCOME);
+    let row = world.identity("oidc", SUBJECT).unwrap();
+    assert_eq!(row.email, Some(Email::new(EMAIL)));
+    assert!(!row.email_verified);
+}
+
+#[test]
+fn oac_12_with_no_address_and_no_userinfo_endpoint_the_identity_has_no_address() {
+    let world = oidc_world();
+    let mut document = oidc::document();
+    document
+        .as_object_mut()
+        .unwrap()
+        .remove("userinfo_endpoint");
+    world.idp.always(DOCUMENT, &document);
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims.as_object_mut().unwrap().remove("email");
+    });
+    // OAC-8: require_email is on by default.
+    assert_eq!(location(&response), oops("email_required"));
+    assert!(!requests(&world).contains(&String::from(USERINFO)));
+}
+
+// OAC-5 and OAC-8 with an `OpenID` Connect provider.
+
+#[test]
+fn oac_12_oac_5_a_trusted_provider_links_by_a_verified_address() {
+    let world = world_with(|config| provider(config, "oidc").trusted = true);
+    let user = world.user(1, true);
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims["email"] = json!("user1@example.com");
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(world.identity("oidc", SUBJECT).unwrap().user_id, user);
+}
+
+#[test]
+fn oac_12_oac_5_a_provider_that_is_not_trusted_or_an_address_that_is_not_verified_does_not_link() {
+    let world = oidc_world();
+    let user = world.user(1, true);
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims["email"] = json!("user1@example.com");
+    });
+    assert_eq!(location(&response), oops("account_link_required"));
+    assert!(world.identity("oidc", SUBJECT).is_none());
+
+    let world = world_with(|config| provider(config, "oidc").trusted = true);
+    world.user(1, true);
+    let response = sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims["email"] = json!("user1@example.com");
+        claims["email_verified"] = json!(false);
+    });
+    assert_eq!(location(&response), oops("email_not_verified"));
+    assert!(world.identity("oidc", SUBJECT).is_none());
+    assert_eq!(world.identities(user).len(), 0);
+}
+
+#[test]
+fn oac_12_oac_8_require_email_applies_to_an_openid_connect_provider() {
+    let no_address = |claims: &mut Value| {
+        let claims = claims.as_object_mut().unwrap();
+        claims.remove("email");
+        claims.remove("email_verified");
+    };
+    let world = oidc_world();
+    userinfo(&world, &json!({ "sub": SUBJECT }));
+    let response = sign_in_with(&world, &mut Browser::default(), no_address);
+    assert_eq!(location(&response), oops("email_required"));
+
+    let world = world_with(|config| provider(config, "oidc").require_email = false);
+    userinfo(&world, &json!({ "sub": SUBJECT }));
+    let mut browser = Browser::default();
+    let response = sign_in_with(&world, &mut browser, no_address);
+    assert_eq!(location(&response), WELCOME);
+    let row = world.identity("oidc", SUBJECT).unwrap();
+    assert_eq!(row.email, None);
+    assert_eq!(world.signed_in(&browser), Some(row.user_id));
 }

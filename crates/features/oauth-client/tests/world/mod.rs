@@ -4,6 +4,7 @@
 
 pub mod double;
 pub mod idp;
+pub mod oidc;
 
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -392,6 +393,11 @@ impl Browser {
     /// Starts a link of `provider` from the session of the browser.
     pub fn start_link(&mut self, world: &World, provider: &str) -> Sent {
         self.start_at(world, &format!("/v1/user/identities/{provider}/link"))
+    }
+
+    /// Starts a flow at the start route `path`.
+    pub fn start_path(&mut self, world: &World, path: &str) -> Sent {
+        self.start_at(world, path)
     }
 
     fn start_at(&mut self, world: &World, path: &str) -> Sent {
