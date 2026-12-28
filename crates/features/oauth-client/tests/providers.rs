@@ -993,7 +993,33 @@ fn oac_13_a_sign_in_with_microsoft_common_gives_the_subject_with_the_tenant() {
             (fake.text("jwks_uri"), configuration),
         ]
     );
-    // The client secret goes in the form (OAC-7).
+}
+
+#[test]
+fn oac_13_microsoft_gets_the_client_secret_in_the_form() {
+    let fake = common();
+    let world = ms_world(&fake, Common);
+    world.idp.take_requests();
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        ms_claims(&world, TENANT_A, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+    let requests = world.idp.take_requests();
+    let token = requests
+        .iter()
+        .find(|r| r.url == fake.text("token_endpoint"))
+        .unwrap();
+    let form = pqauth_codec::form::Form::parse(&token.body).unwrap();
+    assert_eq!(form.get("client_id"), Some(MS_CLIENT));
+    assert_eq!(form.get("client_secret"), Some("provider-secret"));
+    assert!(
+        !token
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization")),
+        "{:?}",
+        token.headers
+    );
 }
 
 #[test]
