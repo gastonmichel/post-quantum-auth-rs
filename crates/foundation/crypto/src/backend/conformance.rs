@@ -237,7 +237,7 @@ pub(crate) fn ml_dsa_65_wycheproof_verify<B: Backend>() {
 }
 
 /// NIST ACVP, ML-DSA sigVer (FIPS 204), ML-DSA-44 and ML-DSA-87, the external interface with
-/// pure ML-DSA (PKY-2). The backend verifies these sets only for a passkey.
+/// pure ML-DSA (PKY-2). The backend verifies these sets only for a passkey or an ID token (OAC-10).
 pub(crate) fn ml_dsa_44_and_87_acvp_sig_ver<B: Backend>() {
     for (verify, set, file) in [
         (
