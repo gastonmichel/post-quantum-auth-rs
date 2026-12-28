@@ -45,6 +45,11 @@ pub struct ProviderDefinition {
     ///
     /// Do not give the identifier of a provider to a different provider. The identities in
     /// the database belong to the identifier.
+    ///
+    /// Do not change the issuer of an `OpenID` Connect provider that has identities. A person
+    /// with the same subject at the new issuer can then sign in to the account of a different
+    /// user. Use a new identifier for a new issuer (OAC-12). pqauth does not store the issuer,
+    /// thus it cannot find this error.
     pub id: Cow<'static, str>,
     /// The name for a person.
     pub name: Cow<'static, str>,
@@ -85,6 +90,9 @@ pub struct ProviderDefinition {
 pub struct OidcDefinition {
     /// The issuer: an HTTPS URL with no query and no fragment. The address of the discovery
     /// document comes from it (OAC-11).
+    ///
+    /// Do not change the issuer of a provider identifier that has identities. Use a new
+    /// [`ProviderDefinition::id`] for a new issuer (OAC-12).
     pub issuer: Cow<'static, str>,
     /// The origins of the endpoints in the document that are not the origin of the issuer,
     /// for example `https://oauth2.googleapis.com`. Each one is an HTTPS origin in the
