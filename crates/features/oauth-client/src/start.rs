@@ -16,9 +16,9 @@ use pqauth_crypto::token;
 use pqauth_types::{ChallengeId, SessionId};
 use serde::{Deserialize, Serialize};
 
-use crate::client::endpoints;
+use crate::client::{endpoints, unavailable};
 use crate::config::{OAuthClientConfig, ProviderConfig};
-use crate::provider::ResponseMode;
+use crate::provider::{ResponseMode, origin_of};
 use crate::store::{LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{SealedColumn, after, internal, invalid, new_id, new_token, now};
 
@@ -138,7 +138,9 @@ pub(crate) fn flow_cookie(mode: ResponseMode) -> &'static str {
 /// Returns `not_found` for an unknown provider, `handoff_required` for a client that is not
 /// a browser, `validation_failed` for a target that the rules do not permit, for a scope
 /// that is not on the list and for a long login hint, `unavailable` when the server cannot
-/// get the discovery document of an `OpenID` Connect provider (OAC-12), or an internal error.
+/// get the discovery document of an `OpenID` Connect provider (OAC-12) and when the form of the
+/// provider cannot come from the origin of the authorization endpoint (OAC-15), or an internal
+/// error.
 pub async fn start(
     cx: &Cx<'_>,
     config: &OAuthClientConfig,
@@ -220,6 +222,13 @@ async fn start_flow(
 
     // OAC-12: the server gets the discovery document before it stores the flow.
     let endpoints = endpoints(auth, config, provider).await?;
+    // OAC-15: the form comes only from the origin that the callback accepts.
+    let mode = provider.definition.response_mode;
+    if mode == ResponseMode::FormPost
+        && origin_of(&endpoints.authorization) != provider.definition.form_origin()
+    {
+        return Err(unavailable());
+    }
     let now = now(auth)?;
     let (state, verifier, binding) = (new_token(auth)?, new_token(auth)?, new_token(auth)?);
     let id = new_id(auth, now, ChallengeId::new)?;
@@ -276,7 +285,6 @@ async fn start_flow(
     let mut reply = Reply::new(StartOutput {
         authorization_url: url,
     });
-    let mode = provider.definition.response_mode;
     reply.effects.client_state.push(ClientState {
         name: flow_cookie(mode),
         value: Some(binding.expose_secret().to_owned()),

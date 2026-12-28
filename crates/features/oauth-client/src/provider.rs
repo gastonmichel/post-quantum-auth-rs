@@ -619,10 +619,16 @@ impl ProviderDefinition {
         .all(|url| is_endpoint(url))
     }
 
-    /// Gives the origin that sends the form of a `form_post` provider (OAC-1, API-5).
+    /// Gives the origin that sends the form of a `form_post` provider (OAC-1, API-5). For an
+    /// `OpenID` Connect provider, it is the origin of the issuer, with no request to the
+    /// provider (OAC-15).
     pub(crate) fn form_origin(&self) -> Option<Origin> {
+        let url = match &self.oidc {
+            Some(oidc) => &oidc.issuer,
+            None => &self.authorization_url,
+        };
         (self.response_mode == ResponseMode::FormPost)
-            .then(|| origin_of(&self.authorization_url))
+            .then(|| origin_of(url))
             .flatten()
     }
 }
