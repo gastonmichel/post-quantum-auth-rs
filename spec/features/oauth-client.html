@@ -330,6 +330,14 @@
     <li>An address is verified only if the claim <code>xms_edov</code> is the JSON value <code>true</code>. Microsoft says that the claim <code>email</code> can be wrong, and that an administrator of a tenant can change it.</li>
     <li>Thus the application must add the optional claims <code>email</code> and <code>xms_edov</code> to the ID token in its registration at Microsoft. Without them, a new person gets <code>email_not_verified</code> or <code>email_required</code>, if <code>require_email</code> is on (<a href="#OAC-8">OAC-8</a>).</li>
   </ul>
+  <p><strong>An address at Google:</strong></p>
+  <ul>
+    <li>Google controls an address only in two cases: the address ends with <code>@gmail.com</code>, or the claim <code>hd</code> is a text that is not empty. In the two cases, <code>email_verified</code> must also be <code>true</code>.</li>
+    <li>For each other address, Google verified the mailbox when the person made the Google account. The mailbox can have a different owner now. Google recommends a different check before a link.</li>
+    <li>Thus implicit linking (<a href="#OAC-5">OAC-5</a>) with such an address gives <code>account_link_required</code>, also if the provider is on the trusted list.</li>
+    <li>A new person can sign up with such an address, and the address is verified. If not, a person with a Google account and no Gmail address cannot sign up.</li>
+    <li>The rule applies to each definition with the issuer of Google, with each mapping of the profile. The claim <code>hd</code> comes from the source of the address.</li>
+  </ul>
   <p><strong>Two new settings for each OpenID Connect provider:</strong></p>
   <ul>
     <li><code>required_claims</code>: the ID token must have each named claim, with one of the given texts as its value. If not, the answer is <code>permission_denied</code>. This applies to a sign-in, a link and a step-up. Examples are <code>hd</code> for a domain of Google Workspace and <code>tid</code> for permitted tenants.</li>
