@@ -170,6 +170,29 @@ fn oac_12_the_nonce_is_in_the_url_different_for_each_flow_and_not_the_pkce_chall
 }
 
 #[test]
+fn oac_12_the_nonce_is_the_digest_of_the_fixed_label_and_the_verifier_of_the_flow() {
+    // The test calculates the nonce itself, from the PKCE verifier that the server sends in
+    // the code exchange of the same flow.
+    let world = oidc_world();
+    world
+        .idp
+        .always(TOKEN, &json!({ "error": "invalid_grant" }));
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "oidc");
+    oidc::come_back(&world, &mut browser, &sent, "");
+    let requests = world.idp.take_requests();
+    let exchange = requests.iter().find(|r| r.url == TOKEN).unwrap();
+    let form = Form::parse(&exchange.body).unwrap();
+    let verifier = form.get("code_verifier").unwrap();
+    let input = [
+        b"pqauth oauth-client nonce\0".as_slice(),
+        verifier.as_bytes(),
+    ]
+    .concat();
+    assert_eq!(sent.get("nonce"), base64url::encode(&sha256(&input)));
+}
+
+#[test]
 fn oac_12_the_nonce_is_not_a_digest_of_the_verifier_alone() {
     // The verifier is in the code exchange of the callback. The nonce of the flow is not its
     // PKCE challenge and not its plain digest.
