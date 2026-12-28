@@ -334,7 +334,7 @@
     <li><code>required_claims</code>: the ID token must have each named claim, with one of the given texts as its value. If not, the answer is <code>permission_denied</code>. This applies to a sign-in, a link and a step-up. Examples are <code>hd</code> for a domain of Google Workspace and <code>tid</code> for permitted tenants.</li>
     <li><code>authorization_parameters</code>: more parameters for the authorization request, for example <code>access_type=offline</code> for a refresh token from Google. The builder refuses a parameter that pqauth sets itself, and also <code>request</code>, <code>request_uri</code> and <code>claims</code>.</li>
   </ul>
-  <p>The built-in definitions do not ask for a refresh token. For Microsoft, GitLab, Auth0, Okta and Keycloak, the application adds the scope of the provider.</p>
+  <p>The definitions do not ask for a refresh token. For Microsoft, Auth0, Okta and Keycloak, the application adds the scope <code>offline_access</code>. GitLab gives a refresh token with no such scope.</p>
   <p>Google and Microsoft do not document <code>max_age</code>. Thus a step-up through them can show only that the provider session is active (<a href="sessions.html#SES-5">SES-5</a>).</p>
   <p class="alt"><b>Rejected</b> The claim <code>oid</code> as the subject, because the claim <code>sub</code> is the standard. The claims <code>email</code> and <code>preferred_username</code> of Microsoft as a verified address. The issuer <code>accounts.google.com</code> with no scheme, because Google keeps it only for old clients.</p>
 </article>
