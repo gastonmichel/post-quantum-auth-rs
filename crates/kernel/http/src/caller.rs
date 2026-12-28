@@ -11,8 +11,8 @@ use pqauth_core::contracts::{API_KEY_PREFIX, Bearer};
 use pqauth_core::device::DEVICE_COOKIE;
 use pqauth_core::session::SESSION_COOKIE;
 use pqauth_core::sign_in::{
-    CHALLENGE_COOKIE, OAUTH_AUTHORIZE_COOKIE, OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE,
-    PASSKEY_COOKIE,
+    CHALLENGE_COOKIE, ID_TOKEN_COOKIE, OAUTH_AUTHORIZE_COOKIE, OAUTH_FLOW_COOKIE,
+    OAUTH_FLOW_POST_COOKIE, PASSKEY_COOKIE,
 };
 use pqauth_core::{AuthError, Caller, ErrorCode};
 use pqauth_types::Secret;
@@ -181,6 +181,7 @@ pub(crate) fn read(
         oauth_flow_post: cookie(OAUTH_FLOW_POST_COOKIE)?,
         oauth_authorize: cookie(OAUTH_AUTHORIZE_COOKIE)?,
         passkey_challenge: cookie(PASSKEY_COOKIE)?,
+        id_token_nonce: cookie(ID_TOKEN_COOKIE)?,
         client_address: client_address(&settings.client_address, parts),
         user_agent: joined_text(headers, &USER_AGENT).ok().flatten(),
         origin: origin.origin().cloned(),

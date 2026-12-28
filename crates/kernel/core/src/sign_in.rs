@@ -59,6 +59,14 @@ pub const OAUTH_AUTHORIZE_COOKIE: &str = "__Host-pqauth_authorize";
 /// It binds the challenge to the browser that asked for the options. It is `SameSite=Strict`.
 pub const PASSKEY_COOKIE: &str = "__Host-pqauth.passkey";
 
+/// The name of the cookie that holds the nonce of a sign-in with an ID token from the client
+/// (API-4, OAC-14).
+///
+/// It binds the nonce to the browser that asked for it. It is `SameSite=Strict`. It is not the
+/// cookie of the redirect flow, thus a request for a nonce does not end a flow of a different
+/// tab.
+pub const ID_TOKEN_COOKIE: &str = "__Host-pqauth.id-token";
+
 /// The name of the header that carries the binding secret of a bearer client (API-7).
 pub const CHALLENGE_HEADER: &str = "X-Pqauth-Challenge";
 

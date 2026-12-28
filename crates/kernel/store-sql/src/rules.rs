@@ -107,6 +107,7 @@ pub fn purpose_from_text(text: &str) -> Result<ChallengePurpose, StoreError> {
         ChallengePurpose::PasskeySecondFactor,
         ChallengePurpose::PasskeyStepUp,
         ChallengePurpose::PasskeySignUp,
+        ChallengePurpose::IdTokenSignIn,
     ]
     .into_iter()
     .find(|purpose| purpose.as_str() == text)
@@ -334,6 +335,13 @@ mod tests {
         let purpose = ChallengePurpose::PasskeySignUp;
         assert_eq!(purpose.as_str(), "passkey_sign_up");
         assert_eq!(purpose_from_text("passkey_sign_up"), Ok(purpose));
+    }
+
+    #[test]
+    fn oac_14_the_purpose_of_an_id_token_sign_in_reads_back_from_its_text() {
+        let purpose = ChallengePurpose::IdTokenSignIn;
+        assert_eq!(purpose.as_str(), "id_token_sign_in");
+        assert_eq!(purpose_from_text("id_token_sign_in"), Ok(purpose));
     }
 
     #[test]
