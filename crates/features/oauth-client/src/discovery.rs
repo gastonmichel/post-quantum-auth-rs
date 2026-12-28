@@ -49,6 +49,27 @@ pub(crate) fn document_url(issuer: &str) -> String {
 pub struct Endpoint {
     url: String,
     source: UrlSource,
+    origin: Origin,
+}
+
+/// Gives the source of an address on `origin` for a configuration with the issuer on
+/// `issuer_origin` and with the named origins `origins` (OAC-11, ADP-7).
+fn source_of(origin: &Origin, issuer_origin: &Origin, origins: &[Origin]) -> UrlSource {
+    if origin == issuer_origin || origins.contains(origin) {
+        UrlSource::Configuration
+    } else {
+        UrlSource::Outside
+    }
+}
+
+impl Endpoint {
+    /// Gives the address with the source for a different configuration.
+    fn for_origins(&self, issuer_origin: &Origin, origins: &[Origin]) -> Self {
+        Self {
+            source: source_of(&self.origin, issuer_origin, origins),
+            ..self.clone()
+        }
+    }
 }
 
 impl Endpoint {
@@ -123,14 +144,10 @@ impl ProviderMetadata {
                 .then(|| origin_of(url))
                 .flatten()
                 .ok_or(DocumentError::Endpoint)?;
-            let source = if origin == issuer_origin || origins.contains(&origin) {
-                UrlSource::Configuration
-            } else {
-                UrlSource::Outside
-            };
             Ok(Some(Endpoint {
                 url: url.to_owned(),
-                source,
+                source: source_of(&origin, &issuer_origin, origins),
+                origin,
             }))
         };
         let necessary =
@@ -179,6 +196,22 @@ impl ProviderMetadata {
     #[must_use]
     pub fn iss_parameter_supported(&self) -> bool {
         self.iss_parameter_supported
+    }
+}
+
+impl ProviderMetadata {
+    /// Gives the values with the sources for the configuration of `provider`. The cache keeps
+    /// no source, because two configurations can name different origins (OAC-11).
+    fn for_provider(&self, provider: Discovery<'_>) -> Result<Self, AuthError> {
+        let issuer_origin = origin_of(provider.issuer).ok_or_else(unavailable)?;
+        let endpoint = |endpoint: &Endpoint| endpoint.for_origins(&issuer_origin, provider.origins);
+        Ok(Self {
+            authorization_endpoint: endpoint(&self.authorization_endpoint),
+            token_endpoint: endpoint(&self.token_endpoint),
+            jwks_uri: endpoint(&self.jwks_uri),
+            userinfo_endpoint: self.userinfo_endpoint.as_ref().map(endpoint),
+            iss_parameter_supported: self.iss_parameter_supported,
+        })
     }
 }
 
@@ -307,14 +340,14 @@ impl ProviderCache {
         &self,
         auth: &Auth,
         provider: Discovery<'_>,
-    ) -> Result<Arc<ProviderMetadata>, AuthError> {
+    ) -> Result<ProviderMetadata, AuthError> {
         let now = now(auth)?;
         let cached = self
             .lock()
             .get(provider.issuer)
             .and_then(|entry| entry.document.as_ref()?.valid_at(now));
         if let Some(document) = cached {
-            return Ok(document);
+            return document.for_provider(provider);
         }
         // The builder refuses such an issuer. This check sends no request for it.
         if !is_issuer(provider.issuer) {
@@ -338,7 +371,7 @@ impl ProviderCache {
             .entry(provider.issuer.to_owned())
             .or_default()
             .document = Some(fetched);
-        Ok(value)
+        Ok(Arc::unwrap_or_clone(value))
     }
 
     /// Gives the key set of `provider`. The cache fetches it if it has no valid key set

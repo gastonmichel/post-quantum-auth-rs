@@ -450,7 +450,7 @@ fn provider() -> Discovery<'static> {
     }
 }
 
-fn get_document(cache: &ProviderCache, auth: &Auth) -> Result<Arc<ProviderMetadata>, ErrorCode> {
+fn get_document(cache: &ProviderCache, auth: &Auth) -> Result<ProviderMetadata, ErrorCode> {
     run(cache.document(auth, provider())).map_err(|error| error.code())
 }
 
@@ -1067,4 +1067,95 @@ fn oac_11_an_issuer_that_is_not_correct_sends_no_request() {
         );
         assert_eq!(idp.requests(), [], "{issuer}");
     }
+}
+
+// The rules of the second review of OAC-11.
+
+#[test]
+fn oac_11_the_address_rules_refuse_an_uppercase_host_and_the_default_port() {
+    for url in [
+        "https://ISSUER.example/jwks",
+        "https://Issuer.example/jwks",
+        "https://issuer.example:443/jwks",
+        "https://[::1]:443/jwks",
+    ] {
+        assert_eq!(
+            read(&with("jwks_uri", json!(url))),
+            Err(DocumentError::Endpoint),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn oac_11_an_ip_address_and_a_host_with_a_dot_at_its_end_are_different_origins() {
+    let named = [Origin::parse("https://oauth2.example").unwrap()];
+    for url in [
+        "https://issuer.example./jwks",
+        "https://oauth2.example./certs",
+        "https://[::1]/jwks",
+        "https://[2001:db8::1]/jwks",
+        "https://127.0.0.1/jwks",
+    ] {
+        let metadata = read_with(&with("jwks_uri", json!(url)), ISSUER, &named);
+        let source = metadata.map(|metadata| metadata.jwks_uri().source());
+        assert!(
+            matches!(
+                source,
+                Ok(UrlSource::Outside) | Err(DocumentError::Endpoint)
+            ),
+            "{url} {source:?}"
+        );
+        assert_ne!(source, Ok(UrlSource::Configuration), "{url}");
+    }
+}
+
+/// Gives the sources of the requests of a cache that two configurations share. Only one of
+/// the two configurations names the origin of the key set address. The first configuration
+/// fetches the document, and the second uses it and fetches the key set.
+fn shared_sources(named_first: bool) -> Vec<(String, UrlSource)> {
+    let jwks = "https://oauth2.example/certs";
+    let idp = Idp::default();
+    idp.json(DOCUMENT_URL, &with("jwks_uri", json!(jwks)));
+    idp.json(jwks, &key_set(&["k1"]));
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    let named = [Origin::parse("https://oauth2.example").unwrap()];
+    let with_named = Discovery {
+        issuer: ISSUER,
+        origins: &named,
+    };
+    let without_named = Discovery {
+        issuer: ISSUER,
+        origins: &[],
+    };
+    let (first, second) = if named_first {
+        (with_named, without_named)
+    } else {
+        (without_named, with_named)
+    };
+    let source = |named: bool| {
+        if named {
+            UrlSource::Configuration
+        } else {
+            UrlSource::Outside
+        }
+    };
+    let document = run(cache.document(&auth, first)).unwrap();
+    assert_eq!(document.jwks_uri().source(), source(named_first));
+    let document = run(cache.document(&auth, second)).unwrap();
+    assert_eq!(document.jwks_uri().source(), source(!named_first));
+    assert!(run(cache.keys(&auth, second)).is_ok());
+    idp.requests()
+}
+
+#[test]
+fn oac_11_the_source_of_an_address_comes_from_the_configuration_that_uses_the_document() {
+    let jwks = String::from("https://oauth2.example/certs");
+    let requests = shared_sources(true);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[1], (jwks.clone(), UrlSource::Outside));
+    let requests = shared_sources(false);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[1], (jwks, UrlSource::Configuration));
 }
