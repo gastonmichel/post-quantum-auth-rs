@@ -388,6 +388,7 @@
     <li>The provider tokens that the server stored in an earlier redirect flow do not change.</li>
     <li>The rules for a new user, for an implicit link and for the address are those of the redirect flow (OAC-5, OAC-8). The strength is that of OAC-12.</li>
     <li>The answer is a sign-in result (<a href="../06-http-api.html#API-7">API-7</a>). A second factor and the confirmation of a social sign-in give a challenge, as in the redirect flow.</li>
+    <li>If the application enables the confirmation of a social sign-in, a client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>). A sign-in that makes a new account is an exception. After <code>handoff_required</code>, the application uses the redirect flow in the system browser.</li>
     <li>The sign-in route has the usual limits of a sign-in for each client address. The options route has the default limit, because a page can ask for a nonce each time it loads. Such requests must not use the limit of the sign-ins.</li>
     <li>This route is only for a sign-in. To link a provider and to do a step-up, the application uses the redirect flow.</li>
   </ul>
