@@ -219,9 +219,11 @@
   <p><strong>The discovery document:</strong></p>
   <ul>
     <li>The configuration has the issuer. It is an HTTPS URL with no query and no fragment. The builder refuses a different value.</li>
+    <li>The issuer also obeys the other rules for an endpoint below. Thus it has no user name. pqauth sends no request for an issuer that is not correct.</li>
     <li>The address of the document is the issuer with no slash at its end, and then <code>/.well-known/openid-configuration</code> (OpenID Connect Discovery, section 4).</li>
     <li>The <code>issuer</code> in the document must be exactly the issuer of the configuration.</li>
     <li>pqauth reads <code>authorization_endpoint</code>, <code>token_endpoint</code>, <code>jwks_uri</code>, <code>userinfo_endpoint</code> and <code>authorization_response_iss_parameter_supported</code>. The first three are necessary.</li>
+    <li>A member of a different type, also <code>null</code>, makes the document not valid. pqauth ignores the other members.</li>
     <li>The document does not change the algorithms of the provider definition. It also cannot turn off PKCE or the nonce.</li>
   </ul>
   <p><strong>The addresses in the document:</strong></p>
@@ -241,9 +243,11 @@
     <li>The cache is in memory. It has one entry for each issuer in the configuration. It holds only public data.</li>
     <li>The cache is a value that the application can make and give to more than one <code>Auth</code> value. This is necessary on Workers, because the application makes <code>Auth</code> again for each request. With no such value, the feature makes its own cache.</li>
     <li>A document and a key set are valid for one hour after the fetch. pqauth never uses an older value, also when the provider does not answer. Thus a key that the provider removed is not valid for more than one hour.</li>
+    <li>The time of a value is the time before its request. At exactly one hour after this time, the value is not valid.</li>
     <li>An entry with a time in the future is not valid. The time comes from the clock port.</li>
     <li>If no key fits a token, pqauth fetches the key set again one time and examines the token again (OAC-3).</li>
     <li>For one issuer, this second fetch starts at most one time in each minute. Thus a person cannot use incorrect tokens to send many requests to the provider. During this minute, such a token gives <code>invalid_token</code>.</li>
+    <li>A time of the last second fetch in the future does not stop a second fetch, because a time in the future is not valid.</li>
     <li>If the second fetch fails, the key set in the cache stays until its time ends, and the answer is <code>unavailable</code>.</li>
     <li>Two requests can fetch the same missing entry at the same time. pqauth does not hold a lock during a request.</li>
   </ul>
