@@ -1,12 +1,16 @@
 //! The configuration of the feature (OAC-4 to OAC-8).
 
+use std::sync::Arc;
+
 use pqauth_codec::origin::{Origin, RedirectPolicy, TrustedOrigins};
 use pqauth_core::ConfigProblem;
 use pqauth_core::feature::FeatureId;
+use pqauth_core::ports::ForeignVerifier;
 use pqauth_types::Secret;
 
-use crate::discovery::ProviderCache;
-use crate::provider::ProviderDefinition;
+use crate::discovery::{ProviderCache, is_issuer};
+use crate::id_token::foreign_alg;
+use crate::provider::{OidcDefinition, ProviderDefinition};
 
 /// One provider with the data of the client registration (OAC-4, OAC-7).
 #[derive(Debug)]
@@ -64,9 +68,18 @@ impl ProviderConfig {
         }
     }
 
-    /// Gives the scopes that each flow asks for.
+    /// Gives the scopes that each flow asks for. An `OpenID` Connect provider always asks for
+    /// `openid` (OAC-12).
     pub(crate) fn requested_scopes(&self) -> Vec<&str> {
-        let mut scopes: Vec<&str> = self.definition.default_scopes.to_vec();
+        let mut scopes: Vec<&str> = Vec::new();
+        if self.definition.oidc.is_some() {
+            scopes.push("openid");
+        }
+        for scope in self.definition.default_scopes {
+            if !scopes.contains(scope) {
+                scopes.push(scope);
+            }
+        }
         for scope in &self.scopes {
             if !scopes.contains(&scope.as_str()) {
                 scopes.push(scope);
@@ -76,13 +89,14 @@ impl ProviderConfig {
     }
 
     /// Gives the name of the first setting that is not correct.
-    fn problem(&self) -> Option<&'static str> {
+    fn problem(&self, classical: Option<&dyn ForeignVerifier>) -> Option<&'static str> {
+        let oidc = self.definition.oidc.as_ref();
         let scopes = self
             .requested_scopes()
             .into_iter()
             .chain(self.optional_scopes.iter().map(String::as_str))
-            // OAC-2: this engine verifies no ID token, thus it does not ask for one.
-            .all(|scope| is_scope(scope) && scope != "openid");
+            // OAC-2: the OAuth 2 engine verifies no ID token, thus it does not ask for one.
+            .all(|scope| is_scope(scope) && (scope != "openid" || oidc.is_some()));
         if !self.definition.has_valid_id() {
             Some("provider_id")
         } else if !self.definition.has_valid_endpoints() {
@@ -98,8 +112,31 @@ impl ProviderConfig {
         } else if !scopes {
             Some("scopes")
         } else {
-            None
+            oidc.and_then(|oidc| oidc_problem(oidc, classical))
         }
+    }
+}
+
+/// Gives the name of the first setting of an `OpenID` Connect provider that is not correct
+/// (OAC-11, OAC-12).
+fn oidc_problem(
+    oidc: &OidcDefinition,
+    classical: Option<&dyn ForeignVerifier>,
+) -> Option<&'static str> {
+    // OAC-12: each classical algorithm of the list needs a verifier that supports it.
+    let verified = |alg| {
+        foreign_alg(alg).is_none_or(|alg| classical.is_some_and(|verifier| verifier.supports(alg)))
+    };
+    if !is_issuer(&oidc.issuer) {
+        Some("issuer")
+    } else if oidc.origins().is_none() {
+        Some("provider_origins")
+    } else if oidc.algorithms.is_empty() {
+        Some("algorithms")
+    } else if !oidc.algorithms.iter().copied().all(verified) {
+        Some("classical_verifier")
+    } else {
+        None
     }
 }
 
@@ -133,6 +170,14 @@ pub struct OAuthClientConfig {
     /// new empty cache. An application that makes `Auth` again for each request, for example
     /// on Workers, keeps one cache and gives a clone to each configuration.
     pub provider_cache: ProviderCache,
+    /// The verifier of the classical ID tokens: RS256, PS256, ES256 and `EdDSA` (OAC-12,
+    /// CRY-14). The default is `None`: an `OpenID` Connect provider can then use only ML-DSA.
+    ///
+    /// The cargo feature `interop-classical-jose` of the facade supplies the verifier. The
+    /// application must also set it here. Thus a cargo feature that a different crate enables
+    /// changes nothing. The builder refuses a provider with a classical algorithm that this
+    /// verifier does not support.
+    pub classical_verifier: Option<Arc<dyn ForeignVerifier>>,
 }
 
 impl OAuthClientConfig {
@@ -145,6 +190,7 @@ impl OAuthClientConfig {
             error_page: String::from("/sign-in/error"),
             challenge_page: String::from("/sign-in/challenge"),
             provider_cache: ProviderCache::default(),
+            classical_verifier: None,
         }
     }
 
@@ -170,11 +216,20 @@ impl OAuthClientConfig {
             settings.push("providers");
         }
         for (index, provider) in self.providers.iter().enumerate() {
-            settings.extend(provider.problem());
+            settings.extend(provider.problem(self.classical_verifier.as_deref()));
             let earlier = self.providers.iter().take(index);
             if earlier
                 .clone()
                 .any(|other| other.definition.id == provider.definition.id)
+            {
+                settings.push("providers");
+            }
+            // OAC-12: one client of one issuer is one provider.
+            let issuer = |p: &ProviderConfig| p.definition.oidc.as_ref().map(|o| o.issuer.clone());
+            if issuer(provider).is_some()
+                && earlier.clone().any(|other| {
+                    issuer(other) == issuer(provider) && other.client_id == provider.client_id
+                })
             {
                 settings.push("providers");
             }
@@ -406,5 +461,205 @@ mod tests {
             idp.form_origin().unwrap().as_str(),
             "https://idp.example:8443"
         );
+    }
+
+    // OAC-12: an OpenID Connect provider.
+
+    use std::sync::Arc;
+
+    use pqauth_core::ports::{ForeignAlg, ForeignKey, ForeignVerifier, Invalid};
+    use pqauth_testkit::FakeForeignVerifier;
+
+    use crate::OidcDefinition;
+    use crate::id_token::IdTokenAlg;
+
+    const IDP: &str = "https://idp.example";
+
+    fn oidc(issuer: &str, client_id: &str) -> ProviderConfig {
+        let definition = ProviderDefinition::oidc("idp", "IdP", issuer.to_owned());
+        ProviderConfig::new(definition, client_id, secret())
+    }
+
+    fn oidc_config(change: impl FnOnce(&mut OAuthClientConfig)) -> Vec<&'static str> {
+        let mut config = OAuthClientConfig::new([oidc(IDP, "client-id")]);
+        config.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+        change(&mut config);
+        settings(&config)
+    }
+
+    fn oidc_with(change: impl FnOnce(&mut OidcDefinition)) -> Vec<&'static str> {
+        oidc_config(|config| change(config.providers[0].definition.oidc.as_mut().unwrap()))
+    }
+
+    /// A verifier that supports only RS256.
+    #[derive(Debug)]
+    struct OnlyRs256;
+
+    impl ForeignVerifier for OnlyRs256 {
+        fn supports(&self, alg: ForeignAlg) -> bool {
+            alg == ForeignAlg::Rs256
+        }
+        fn check_key(&self, _: ForeignAlg, _: &ForeignKey<'_>) -> Result<(), Invalid> {
+            Ok(())
+        }
+        fn verify(
+            &self,
+            _: ForeignAlg,
+            _: &ForeignKey<'_>,
+            _: &[u8],
+            _: &[u8],
+        ) -> Result<(), Invalid> {
+            Err(Invalid)
+        }
+    }
+
+    #[test]
+    fn oac_12_the_definition_has_the_issuer_no_other_origin_and_only_rs256() {
+        let definition = ProviderDefinition::oidc("idp", "IdP", IDP);
+        let oidc = definition.oidc.as_ref().unwrap();
+        assert_eq!(oidc.issuer, IDP);
+        assert!(oidc.additional_origins.is_empty());
+        assert_eq!(oidc.algorithms.as_ref(), [IdTokenAlg::Rs256]);
+        assert_eq!(definition.default_scopes, ["openid", "email", "profile"]);
+        assert_eq!(definition.issuer, None);
+        // The present OAuth 2 providers are not OpenID Connect providers.
+        assert!(GITHUB.oidc.is_none() && DISCORD.oidc.is_none());
+        assert_eq!(oidc_config(|_| {}), [""; 0]);
+    }
+
+    #[test]
+    fn oac_12_the_builder_refuses_a_classical_algorithm_that_no_verifier_supports() {
+        assert_eq!(
+            oidc_config(|config| config.classical_verifier = None),
+            ["classical_verifier"]
+        );
+        let only_rs256 = |config: &mut OAuthClientConfig| {
+            config.classical_verifier = Some(Arc::new(OnlyRs256));
+        };
+        assert_eq!(oidc_config(only_rs256), [""; 0]);
+        for alg in [IdTokenAlg::Ps256, IdTokenAlg::Es256, IdTokenAlg::EdDsa] {
+            let refused = oidc_config(|config| {
+                only_rs256(config);
+                let oidc = config.providers[0].definition.oidc.as_mut().unwrap();
+                oidc.algorithms = vec![IdTokenAlg::Rs256, alg].into();
+            });
+            assert_eq!(refused, ["classical_verifier"], "{alg:?}");
+        }
+        // An ML-DSA provider does not need the verifier.
+        let ml_dsa = oidc_config(|config| {
+            config.classical_verifier = None;
+            let oidc = config.providers[0].definition.oidc.as_mut().unwrap();
+            oidc.algorithms = vec![
+                IdTokenAlg::MlDsa44,
+                IdTokenAlg::MlDsa65,
+                IdTokenAlg::MlDsa87,
+            ]
+            .into();
+        });
+        assert_eq!(ml_dsa, [""; 0]);
+    }
+
+    #[test]
+    fn oac_12_the_builder_refuses_an_empty_list_of_algorithms() {
+        assert_eq!(
+            oidc_with(|oidc| oidc.algorithms = Vec::new().into()),
+            ["algorithms"]
+        );
+    }
+
+    #[test]
+    fn oac_12_the_builder_refuses_an_issuer_that_is_not_correct() {
+        for issuer in [
+            "http://idp.example",
+            "https://idp.example?tenant=a",
+            "https://idp.example/#",
+            "https://user@idp.example",
+            "https://IDP.example",
+            "https://idp.example:443",
+            "idp.example",
+            "",
+        ] {
+            assert_eq!(
+                oidc_with(|oidc| oidc.issuer = issuer.to_owned().into()),
+                ["issuer"],
+                "{issuer}"
+            );
+        }
+        for issuer in ["https://idp.example/", "https://idp.example:8443/tenant"] {
+            assert_eq!(
+                oidc_with(|oidc| oidc.issuer = issuer.to_owned().into()),
+                [""; 0],
+                "{issuer}"
+            );
+        }
+    }
+
+    #[test]
+    fn oac_12_the_builder_refuses_two_providers_with_the_same_issuer_and_client() {
+        let two = |issuer: &str, client_id: &str| {
+            let mut second = oidc(issuer, client_id);
+            second.definition.id = "idp-2".into();
+            oidc_config(|config| config.providers.push(second))
+        };
+        assert_eq!(two(IDP, "client-id"), ["providers"]);
+        assert_eq!(two(IDP, "client-2"), [""; 0]);
+        assert_eq!(two("https://idp.example/tenant", "client-id"), [""; 0]);
+    }
+
+    #[test]
+    fn oac_12_each_additional_origin_is_an_https_origin_in_the_canonical_form() {
+        for origin in [
+            "http://oauth2.example",
+            "https://OAUTH2.example",
+            "https://oauth2.example/",
+            "https://oauth2.example:443",
+            "https://user@oauth2.example",
+            "oauth2.example",
+            "",
+        ] {
+            assert_eq!(
+                oidc_with(|oidc| oidc.additional_origins = vec![origin.to_owned().into()].into()),
+                ["provider_origins"],
+                "{origin}"
+            );
+        }
+        let good = vec![
+            "https://oauth2.example".into(),
+            "https://keys.example:8443".into(),
+        ];
+        assert_eq!(
+            oidc_with(|oidc| oidc.additional_origins = good.into()),
+            [""; 0]
+        );
+    }
+
+    #[test]
+    fn oac_12_an_openid_connect_definition_has_no_endpoint_of_the_oauth_2_engine() {
+        let changes: [fn(&mut ProviderDefinition); 5] = [
+            |d| d.authorization_url = "https://idp.example/x".into(),
+            |d| d.token_url = "https://idp.example/x".into(),
+            |d| d.profile_url = "https://idp.example/x".into(),
+            |d| d.emails_url = Some("https://idp.example/x".into()),
+            |d| d.issuer = Some(IDP.into()),
+        ];
+        for change in changes {
+            let refused = oidc_config(|config| change(&mut config.providers[0].definition));
+            assert_eq!(refused, ["provider_endpoints"]);
+        }
+    }
+
+    #[test]
+    fn oac_12_an_openid_connect_provider_always_asks_for_openid() {
+        let mut provider = oidc(IDP, "client-id");
+        provider.definition.default_scopes = &["email"];
+        provider.scopes = vec!["openid".into(), "groups".into()];
+        assert_eq!(provider.requested_scopes(), ["openid", "email", "groups"]);
+        let accepted = oidc_config(|config| {
+            config.providers[0].scopes = vec!["openid".into()];
+            config.providers[0].optional_scopes = vec!["openid".into(), "offline_access".into()];
+        });
+        assert_eq!(accepted, [""; 0]);
+        // The OAuth 2 engine still refuses the scope (OAC-2).
+        assert_eq!(with(|p| p.scopes = vec!["openid".into()]), ["scopes"]);
     }
 }
