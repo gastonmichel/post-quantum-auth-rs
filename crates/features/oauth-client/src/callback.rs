@@ -32,8 +32,10 @@ use crate::client::{
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::discovery::Discovery;
 use crate::id_token::{CLOCK_SKEW, Expected, VerifiedIdToken};
-use crate::profile::Profile;
-use crate::provider::{MicrosoftRule, OidcDefinition, ResponseMode, microsoft_tenant};
+use crate::profile::{Profile, apple_name};
+use crate::provider::{
+    APPLE_ISSUER, MicrosoftRule, OidcDefinition, ResponseMode, microsoft_tenant,
+};
 use crate::start::{flow_cookie, nonce};
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
@@ -83,6 +85,10 @@ pqauth_core::described! {
         /// The error code of the provider. The server never shows it.
         #[serde(default)]
         error: Option<SecretText>,
+        /// The name of the person, only from Apple and only at the first sign-in (OAC-15). It is
+        /// JSON with no signature. Only the form callback reads it.
+        #[serde(default)]
+        user: Option<SecretText>,
     }
 }
 
@@ -249,12 +255,17 @@ impl Flow<'_> {
             .code
             .filter(|code| (1..=MAX_CODE).contains(&code.0.expose_secret().len()))
             .ok_or_else(invalid_token)?;
+        // OAC-15: only the form of Apple has the name. The query callback ignores the field.
+        let form_name = input
+            .user
+            .filter(|_| mode == ResponseMode::FormPost && is_apple(provider))
+            .and_then(|user| apple_name(user.0.expose_secret()));
         // API-5: the rules can be different from the rules at the start.
         let target = self
             .policy
             .validate(&flow.redirect_to)
             .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
-        let person = self
+        let mut person = self
             .person(
                 provider,
                 &challenge,
@@ -264,6 +275,8 @@ impl Flow<'_> {
                 input.iss.as_deref(),
             )
             .await?;
+        // OAC-15: only a new user gets the name, because only the sign-up reads it.
+        person.name = person.name.or(form_name);
         if let Some(link) = flow.link {
             self.link(provider, link, &person).await?;
             return Ok(redirect(target));
@@ -985,6 +998,15 @@ fn is_microsoft(provider: &ProviderConfig) -> bool {
         .is_some_and(|oidc| oidc.microsoft.is_some())
 }
 
+/// Gives `true` for a definition with the issuer of Apple (OAC-15).
+fn is_apple(provider: &ProviderConfig) -> bool {
+    provider
+        .definition
+        .oidc
+        .as_ref()
+        .is_some_and(|oidc| oidc.issuer == APPLE_ISSUER)
+}
+
 /// Gives `true` for a definition with the issuer of Google (OAC-13).
 fn is_google(provider: &ProviderConfig) -> bool {
     provider
@@ -1065,6 +1087,15 @@ mod tests {
         .unwrap();
         let text = format!("{input:?}");
         assert!(text.contains("https://idp.example"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+    }
+
+    #[test]
+    fn oac_15_pol_8_the_debug_form_of_the_callback_input_shows_no_field_user() {
+        let input: CallbackInput =
+            serde_json::from_str(r#"{"user":"{\"name\":{\"firstName\":\"secret\"}}"}"#).unwrap();
+        let text = format!("{input:?}");
+        assert!(text.contains("user"), "{text}");
         assert!(!text.contains("secret"), "{text}");
     }
 }

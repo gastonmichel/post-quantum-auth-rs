@@ -96,6 +96,32 @@ pub(crate) fn apple_profile(profile: &Value, emails: Option<&Value>) -> Option<P
     Some(mapped)
 }
 
+/// The longest field `user` of Apple in bytes (OAC-15).
+const MAX_APPLE_USER: usize = 1024;
+
+/// Gives the name of the field `user` of the form of Apple (OAC-15): the first name and the last
+/// name, with one space, and the rules of a display name.
+///
+/// The field has no signature, and it comes through the browser. Thus the function reads no
+/// other member, also not the address. It gives `None` for a long text, for a text that is not
+/// one JSON object, for a member of a different type and for an empty name.
+pub(crate) fn apple_name(user: &str) -> Option<String> {
+    if user.len() > MAX_APPLE_USER {
+        return None;
+    }
+    let user = pqauth_jose::parse_object(user.as_bytes()).ok()?;
+    let name = user.get("name")?.as_object()?;
+    let mut parts = Vec::new();
+    for member in ["firstName", "lastName"] {
+        match name.get(member) {
+            None => {}
+            Some(Value::String(part)) => parts.extend(display_name(part)),
+            Some(_) => return None,
+        }
+    }
+    display_name(&parts.join(" "))
+}
+
 /// The mapping of GitHub. Only the emails endpoint gives the address, because the address
 /// of the profile is a public text and has no verified state (OAC-4).
 pub(crate) fn github_profile(user: &Value, emails: Option<&Value>) -> Option<Profile> {

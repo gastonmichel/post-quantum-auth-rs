@@ -415,3 +415,172 @@ fn oac_15_the_text_true_is_not_verified_for_a_generic_provider() {
     assert_eq!(location(&response), oops("email_not_verified"));
     assert!(world.find_user(oidc::EMAIL).is_none());
 }
+
+// The field `user` of the form.
+
+/// The form field `user` with the text `text`, with the encoding of a form.
+fn user_field(text: &str) -> String {
+    format!("&{}", pqauth_codec::form::encode_form([("user", text)]))
+}
+
+/// The field `user` that Apple sends at the first sign-in.
+fn ada_user() -> String {
+    let user = json!({
+        "name": { "firstName": "Ada", "lastName": "Lovelace" },
+        "email": EMAIL,
+    });
+    user_field(&user.to_string())
+}
+
+/// Gives the name of the user with the address `email`.
+fn name_of(world: &World, email: &str) -> Option<String> {
+    world.find_user(email).unwrap().name
+}
+
+#[test]
+fn oac_15_a_new_user_gets_the_name_of_the_field_user() {
+    let world = apple_world(|_| {});
+    let response = sign_in(&world, &mut Browser::default(), &ada_user(), |_| {});
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(name_of(&world, EMAIL).as_deref(), Some("Ada Lovelace"));
+}
+
+#[test]
+fn oac_15_the_field_user_does_not_change_the_name_of_a_user_that_exists() {
+    let world = apple_world(|_| {});
+    assert_eq!(
+        location(&sign_in(&world, &mut Browser::default(), "", |_| {})),
+        WELCOME
+    );
+    assert_eq!(name_of(&world, EMAIL), None);
+    let other = json!({ "name": { "firstName": "Eve", "lastName": "Other" } });
+    let extra = user_field(&other.to_string());
+    let response = sign_in(&world, &mut Browser::default(), &extra, |_| {});
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(name_of(&world, EMAIL), None);
+}
+
+#[test]
+fn oac_15_the_name_of_the_field_user_obeys_the_rules_of_a_display_name() {
+    let long = "é".repeat(300);
+    for (user, expected) in [
+        (
+            json!({ "name": { "firstName": " Ada\u{7}", "lastName": "Love\nlace " } }),
+            Some("Ada Lovelace".to_owned()),
+        ),
+        (
+            json!({ "name": { "firstName": "Ada" } }),
+            Some("Ada".to_owned()),
+        ),
+        (
+            json!({ "name": { "lastName": "Lovelace" } }),
+            Some("Lovelace".to_owned()),
+        ),
+        (
+            json!({ "name": { "firstName": long } }),
+            Some("é".repeat(200)),
+        ),
+        (
+            json!({ "name": { "firstName": "", "lastName": " \u{0}" } }),
+            None,
+        ),
+        (json!({ "name": {} }), None),
+        (json!({ "email": EMAIL }), None),
+    ] {
+        let world = apple_world(|_| {});
+        let extra = user_field(&user.to_string());
+        let response = sign_in(&world, &mut Browser::default(), &extra, |_| {});
+        assert_eq!(location(&response), WELCOME, "{user}");
+        assert_eq!(name_of(&world, EMAIL), expected, "{user}");
+    }
+}
+
+#[test]
+fn oac_15_a_field_user_that_is_not_correct_has_no_effect() {
+    let too_long = json!({ "name": { "firstName": "Ada", "lastName": "a".repeat(1100) } });
+    for text in [
+        too_long.to_string(),
+        String::from("not json"),
+        String::from("{\"name\":{\"firstName\":\"Ada\""),
+        String::from("[\"Ada\"]"),
+        String::from("\"Ada Lovelace\""),
+        json!({ "name": "Ada Lovelace" }).to_string(),
+        json!({ "name": { "firstName": 5, "lastName": "Lovelace" } }).to_string(),
+        json!({ "name": { "firstName": "Ada", "lastName": null } }).to_string(),
+        json!({ "name": { "firstName": ["Ada"] } }).to_string(),
+        String::from("{\"name\":{\"firstName\":\"Ada\"},\"name\":{\"firstName\":\"Eve\"}}"),
+        String::new(),
+    ] {
+        let world = apple_world(|_| {});
+        let response = sign_in(&world, &mut Browser::default(), &user_field(&text), |_| {});
+        assert_eq!(location(&response), WELCOME, "{text}");
+        assert_eq!(name_of(&world, EMAIL), None, "{text}");
+    }
+}
+
+#[test]
+fn oac_15_an_address_in_the_field_user_has_no_effect() {
+    let world = apple_world(|_| {});
+    let user = json!({
+        "name": { "firstName": "Ada", "lastName": "Lovelace" },
+        "email": "victim@example.com",
+    });
+    let extra = user_field(&user.to_string());
+    let response = sign_in(&world, &mut Browser::default(), &extra, |claims| {
+        let claims = claims.as_object_mut().unwrap();
+        claims.remove("email");
+        claims.remove("email_verified");
+    });
+    assert_eq!(location(&response), oops("email_required"));
+    assert!(world.find_user("victim@example.com").is_none());
+    assert!(world.identity("apple", SUBJECT).is_none());
+}
+
+#[test]
+fn oac_15_the_field_user_of_a_different_provider_has_no_effect() {
+    let world = apple_world(|_| {});
+    // An OAuth 2 provider with `form_post`.
+    world.generic_with("forms", "sub-1", "f@example.com", &json!(true));
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "forms");
+    let form = format!("code=c&state={}{}", sent.get("state"), ada_user());
+    let path = "/v1/oauth/callback/forms";
+    let response = browser.post_form(&world, path, "https://forms.example", &form);
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(name_of(&world, "f@example.com"), None);
+    // A provider with the query.
+    world.github_with(7, "octo@example.com", true);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "github");
+    let path = format!(
+        "/v1/oauth/callback/github?code=c&state={}{}",
+        sent.get("state"),
+        ada_user()
+    );
+    assert_eq!(location(&browser.navigate(&world, &path)), WELCOME);
+    assert_eq!(
+        name_of(&world, "octo@example.com").as_deref(),
+        Some("The Octocat")
+    );
+}
+
+#[test]
+fn oac_15_the_field_user_of_an_openid_connect_provider_with_form_post_has_no_effect() {
+    use world::oidc;
+    let world = World::configured(|config| {
+        oidc::add(config);
+        provider(config, "oidc").definition.response_mode =
+            pqauth_oauth_client::ResponseMode::FormPost;
+    });
+    oidc::serve(&world);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "oidc");
+    let mut value = oidc::claims(&world, sent.get("nonce"));
+    value.as_object_mut().unwrap().remove("name");
+    oidc::answer(&world, Some(&oidc::ml_token(&value)));
+    let form = format!("code=c&state={}{}", sent.get("state"), ada_user());
+    let path = "/v1/oauth/callback/oidc";
+    let response = browser.post_form(&world, path, oidc::ISSUER, &form);
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(name_of(&world, oidc::EMAIL), None);
+}
