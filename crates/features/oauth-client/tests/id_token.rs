@@ -753,15 +753,140 @@ fn oac_10_the_signature_is_examined_before_the_claims() {
     assert_eq!(result(&token, &set), invalid(Check::Signature));
 }
 
+/// The detail of each failure. The texts are fixed here, thus a change of a text in the code
+/// makes the test fail.
+const DETAILS: [(IdTokenError, &str); 20] = [
+    (
+        IdTokenError::NoKeyFits,
+        "no key of the provider fits the ID token",
+    ),
+    (
+        IdTokenError::Invalid(Check::TooLarge),
+        "the ID token is longer than 16 KiB",
+    ),
+    (
+        IdTokenError::Invalid(Check::Malformed),
+        "the ID token is not a compact JWS",
+    ),
+    (
+        IdTokenError::Invalid(Check::Algorithm),
+        "the algorithm of the ID token is not permitted",
+    ),
+    (
+        IdTokenError::Invalid(Check::NoVerifier),
+        "the algorithm of the ID token needs the classical verifier",
+    ),
+    (
+        IdTokenError::Invalid(Check::Critical),
+        "the header of the ID token has crit",
+    ),
+    (
+        IdTokenError::Invalid(Check::Type),
+        "the typ of the ID token is not JWT",
+    ),
+    (
+        IdTokenError::Invalid(Check::AmbiguousKey),
+        "more than one key fits the ID token",
+    ),
+    (
+        IdTokenError::Invalid(Check::Signature),
+        "the signature of the ID token is not correct",
+    ),
+    (
+        IdTokenError::Invalid(Check::Claims),
+        "the payload of the ID token is not a JSON object",
+    ),
+    (
+        IdTokenError::Invalid(Check::Issuer),
+        "the iss of the ID token is not the issuer of the provider",
+    ),
+    (
+        IdTokenError::Invalid(Check::Audience),
+        "the aud of the ID token is not the client or a permitted client",
+    ),
+    (
+        IdTokenError::Invalid(Check::AuthorizedParty),
+        "the azp of the ID token is missing or not permitted",
+    ),
+    (
+        IdTokenError::Invalid(Check::Time),
+        "a time of the ID token is missing or is not correct",
+    ),
+    (
+        IdTokenError::Invalid(Check::Expired),
+        "the ID token is expired",
+    ),
+    (
+        IdTokenError::Invalid(Check::IssuedInFuture),
+        "the iat of the ID token is in the future",
+    ),
+    (
+        IdTokenError::Invalid(Check::TooOld),
+        "the iat of the ID token is older than the maximum age",
+    ),
+    (
+        IdTokenError::Invalid(Check::NotYetValid),
+        "the nbf of the ID token is in the future",
+    ),
+    (
+        IdTokenError::Invalid(Check::Nonce),
+        "the nonce of the ID token is not the nonce of the flow",
+    ),
+    (
+        IdTokenError::Invalid(Check::Subject),
+        "the sub of the ID token is not 1 to 255 ASCII characters",
+    ),
+];
+
 #[test]
-fn oac_10_each_failure_is_invalid_token_with_a_detail_that_has_no_data_of_the_token() {
+fn oac_10_each_failure_is_invalid_token_with_a_fixed_detail() {
     use pqauth_core::ErrorCode;
-    let error = pqauth_core::AuthError::from(IdTokenError::Invalid(Check::Signature));
-    assert_eq!(error.code(), ErrorCode::InvalidToken);
-    assert_eq!(error.detail(), Some(Check::Signature.detail()));
-    let error = pqauth_core::AuthError::from(IdTokenError::NoKeyFits);
-    assert_eq!(error.code(), ErrorCode::InvalidToken);
-    assert!(error.detail().is_some());
+    for (error, text) in DETAILS {
+        let error = pqauth_core::AuthError::from(error);
+        assert_eq!(error.code(), ErrorCode::InvalidToken);
+        assert_eq!(error.detail(), Some(text));
+    }
+}
+
+#[test]
+fn oac_10_no_detail_contains_data_of_the_token() {
+    use pqauth_core::ErrorCode;
+    // Each token has the text SECRET in the value that its check refuses.
+    let mut header = ml_header();
+    header["typ"] = json!("SECRET");
+    let mut tokens = vec![
+        ml_sign(&header, &claims()),
+        ml_sign(&json!({ "alg": "SECRET-ALG", "kid": "m1" }), &claims()),
+        ml_sign(
+            &json!({ "alg": "ML-DSA-65", "kid": "SECRET-KID" }),
+            &claims(),
+        ),
+        "SECRET.SECRET".to_owned(),
+    ];
+    for (name, value) in [
+        ("iss", json!("https://SECRET.example")),
+        ("aud", json!("SECRET-AUD")),
+        ("azp", json!("SECRET-AZP")),
+        ("nonce", json!("SECRET-NONCE")),
+        ("sub", json!("SECRET\u{1}")),
+        ("exp", json!("SECRET")),
+    ] {
+        let mut payload = claims();
+        payload[name] = value;
+        tokens.push(ml_sign(&ml_header(), &payload));
+    }
+    let set = keys(vec![ml_jwk("m1")]);
+    let texts: Vec<&str> = DETAILS.iter().map(|(_, text)| *text).collect();
+    for token in &tokens {
+        let error = pqauth_core::AuthError::from(verify(token, &set).unwrap_err());
+        assert_eq!(error.code(), ErrorCode::InvalidToken);
+        let detail = error.detail().unwrap();
+        assert!(texts.contains(&detail), "{detail}");
+        assert!(!detail.contains("SECRET"), "{detail}");
+        for part in token.split('.') {
+            assert!(!detail.contains(part), "{detail}");
+        }
+    }
 }
 
 /// Verifies an ML-DSA token with the claims that `change` makes.
