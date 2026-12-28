@@ -219,9 +219,10 @@
   <p><strong>The discovery document:</strong></p>
   <ul>
     <li>The configuration has the issuer. It is an HTTPS URL with no query and no fragment. The builder refuses a different value.</li>
+    <li>The path of the issuer has no segment <code>.</code> or <code>..</code>, also not in the percent-encoded form. An HTTP client changes such a path, and then the address is not the address of the configuration.</li>
     <li>The issuer also obeys the other rules for an endpoint below. Thus it has no user name. pqauth sends no request for an issuer that is not correct.</li>
     <li>The address of the document is the issuer with no slash at its end, and then <code>/.well-known/openid-configuration</code> (OpenID Connect Discovery, section 4).</li>
-    <li>The <code>issuer</code> in the document must be exactly the issuer of the configuration.</li>
+    <li>The <code>issuer</code> in the document must be exactly the issuer of the configuration. The only exception is a Microsoft group (<a href="#OAC-13">OAC-13</a>).</li>
     <li>pqauth reads <code>authorization_endpoint</code>, <code>token_endpoint</code>, <code>jwks_uri</code>, <code>userinfo_endpoint</code> and <code>authorization_response_iss_parameter_supported</code>. The first three are necessary.</li>
     <li>A member of a different type, also <code>null</code>, makes the document not valid. pqauth ignores the other members.</li>
     <li>The document does not change the algorithms of the provider definition. It also cannot turn off PKCE or the nonce.</li>
@@ -297,6 +298,68 @@
     <li>An ID token with no <code>auth_time</code> is accepted in a step-up. SES-5 records this limit: some providers have no parameter for a new authentication.</li>
   </ul>
   <p class="alt"><b>Rejected</b> A default list with all algorithms, because the application must know which ones it trusts. To always fetch the profile, because this adds a request to each sign-in. A column for the nonce, because it adds a migration for each database.</p>
+</article>
+
+<article class="decision" id="OAC-13">
+  <header><span class="id">OAC-13</span><span class="chip agreed">Agreed</span><h3>Google, Microsoft, GitLab and the provider helpers</h3></header>
+  <p>OAC-4 names these providers. The details are from 2026-12-28, from the discovery documents and the documentation of each provider. Each definition is data on top of OAC-12, and it permits only RS256.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Definition</th><th>Issuer</th><th>Additional origins</th></tr></thead>
+  <tbody>
+  <tr><td>Google</td><td><code>https://accounts.google.com</code></td><td><code>https://oauth2.googleapis.com</code>, <code>https://www.googleapis.com</code>, <code>https://openidconnect.googleapis.com</code></td></tr>
+  <tr><td>Microsoft, one tenant (Entra ID)</td><td><code>https://login.microsoftonline.com/{tenant}/v2.0</code></td><td><code>https://graph.microsoft.com</code></td></tr>
+  <tr><td>Microsoft, more than one tenant</td><td>Refer to the rules below</td><td><code>https://graph.microsoft.com</code></td></tr>
+  <tr><td>GitLab</td><td><code>https://gitlab.com</code>, or the address of the GitLab server</td><td>None</td></tr>
+  <tr><td>Auth0</td><td><code>https://{domain}/</code>, with the slash</td><td>None</td></tr>
+  <tr><td>Okta</td><td><code>https://{domain}</code>, or <code>https://{domain}/oauth2/{server}</code></td><td>None</td></tr>
+  <tr><td>Keycloak</td><td><code>{base}/realms/{realm}</code></td><td>None</td></tr>
+  </tbody></table></div>
+  <p>The identifiers are <code>google</code>, <code>microsoft</code> and <code>gitlab</code>. For the other helpers, the application gives the identifier, because it can have more than one. The builder refuses a value that does not give a correct issuer.</p>
+  <p><strong>Microsoft with more than one tenant:</strong></p>
+  <ul>
+    <li>The application selects one of three groups: all accounts (<code>common</code>), all organizations (<code>organizations</code>) or personal accounts (<code>consumers</code>). For personal accounts, the issuer is the fixed tenant of Microsoft.</li>
+    <li>For the first two groups, the <code>issuer</code> of the discovery document must be exactly <code>https://login.microsoftonline.com/{tenantid}/v2.0</code>. This is a template, not an address.</li>
+    <li>The claim <code>tid</code> is necessary. It is a GUID with lowercase letters. The claim <code>iss</code> must be exactly the template with this <code>tid</code>.</li>
+    <li>A key of the key set can have the member <code>issuer</code>. It must be the template, or exactly the <code>iss</code> of the token. If not, the key does not fit.</li>
+    <li>No other definition can use a template.</li>
+  </ul>
+  <p><strong>The identity at Microsoft:</strong></p>
+  <ul>
+    <li>The subject of the identity is <code>tid</code>, a colon and <code>sub</code>, also for one tenant. Microsoft says that the same <code>sub</code> in two tenants is two persons.</li>
+    <li>The <code>sub</code> is different for each client identifier. Thus a new client identifier at Microsoft loses the identities.</li>
+    <li>An address is verified only if the claim <code>xms_edov</code> is the JSON value <code>true</code>. Microsoft says that the claim <code>email</code> can be wrong, and that an administrator of a tenant can change it.</li>
+    <li>Thus the application must add the optional claims <code>email</code> and <code>xms_edov</code> to the ID token in its registration at Microsoft. Without them, a new person gets <code>email_not_verified</code> or <code>email_required</code>, if <code>require_email</code> is on (<a href="#OAC-8">OAC-8</a>).</li>
+  </ul>
+  <p><strong>An address at Google:</strong></p>
+  <ul>
+    <li>Google controls an address only in two cases: the address ends with <code>@gmail.com</code>, or the claim <code>hd</code> is a text that is not empty. In the two cases, <code>email_verified</code> must also be <code>true</code>.</li>
+    <li>For each other address, Google verified the mailbox when the person made the Google account. The mailbox can have a different owner now. Google recommends a different check before a link.</li>
+    <li>Thus implicit linking (<a href="#OAC-5">OAC-5</a>) with such an address gives <code>account_link_required</code>, also if the provider is on the trusted list.</li>
+    <li>A new person can sign up with such an address, and the address is verified. If not, a person with a Google account and no Gmail address cannot sign up.</li>
+    <li>The rule applies to each definition with the issuer of Google, with each mapping of the profile. The claim <code>hd</code> comes from the source of the address.</li>
+  </ul>
+  <p><strong>Two new settings for each OpenID Connect provider:</strong></p>
+  <ul>
+    <li><code>required_claims</code>: the ID token must have each named claim, with one of the given texts as its value. If not, the answer is <code>permission_denied</code>. This applies to a sign-in, a link and a step-up. Examples are <code>hd</code> for a domain of Google Workspace and <code>tid</code> for permitted tenants.</li>
+    <li><code>authorization_parameters</code>: more parameters for the authorization request, for example <code>access_type=offline</code> for a refresh token from Google. The builder refuses a parameter that pqauth sets itself, and also <code>request</code>, <code>request_uri</code> and <code>claims</code>.</li>
+  </ul>
+  <p>The definitions do not ask for a refresh token. For Microsoft, Auth0, Okta and Keycloak, the application adds the scope <code>offline_access</code>. GitLab gives a refresh token with no such scope.</p>
+  <p>Google and Microsoft do not document <code>max_age</code>. Thus a step-up through them can show only that the provider session is active (<a href="sessions.html#SES-5">SES-5</a>).</p>
+  <p><strong>Details of the implementation</strong> (2026-12-28):</p>
+  <ul>
+    <li>For a Microsoft group, an <code>iss</code> in the answer must be a tenant issuer. After the verification, it must be the <code>iss</code> of the ID token.</li>
+    <li>The group <code>organizations</code> refuses the tenant of the personal accounts.</li>
+    <li>The definition for personal accounts keeps its fixed tenant. If the application changes its issuer, the builder refuses it.</li>
+    <li>The rule for <code>xms_edov</code> also applies if the application gives a different mapping of the profile. pqauth examines the claims after the mapping. The address is verified only if it is also exactly the claim <code>email</code> from the source of <code>xms_edov</code>.</li>
+    <li>A key with a member <code>issuer</code> that is not a text does not fit a Microsoft token.</li>
+    <li>The builder refuses an issuer with a brace. It also refuses the address of a Microsoft group for each other definition.</li>
+    <li>The builder refuses two Microsoft definitions with the same client identifier if they can accept the same tenant. An example is the group <code>common</code> and one tenant.</li>
+    <li>The builder refuses an item of <code>required_claims</code> with no name or with no text. A claim value that is not a text never matches.</li>
+    <li>The builder refuses an empty parameter name and a name two times. An OAuth 2 provider also sends <code>authorization_parameters</code>.</li>
+    <li>A helper refuses a domain that is not a host in lowercase letters. It also refuses an address of GitLab or Keycloak with a slash at its end. The helpers also refuse a realm or a server identifier with other characters.</li>
+    <li>Microsoft gets the client secret in the form (<code>client_secret_post</code>). GitLab gets no login hint, because GitLab does not document a parameter for it.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> The claim <code>oid</code> as the subject, because the claim <code>sub</code> is the standard. The claims <code>email</code> and <code>preferred_username</code> of Microsoft as a verified address. The issuer <code>accounts.google.com</code> with no scheme, because Google keeps it only for old clients.</p>
 </article>
 
 <h2>Routes</h2>

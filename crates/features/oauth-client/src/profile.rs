@@ -72,6 +72,20 @@ pub fn standard_profile(profile: &Value, _emails: Option<&Value>) -> Option<Prof
     })
 }
 
+/// The mapping of Microsoft (OAC-13). An address is verified only if the claim `xms_edov` is
+/// the JSON value `true`. Microsoft says that the claim `email` can be wrong. Thus the claim
+/// `email_verified` has no effect.
+pub(crate) fn microsoft_profile(profile: &Value, _emails: Option<&Value>) -> Option<Profile> {
+    let email = text(profile, "email");
+    Some(Profile {
+        subject: subject(profile.get("sub")?)?,
+        email_verified: email.is_some() && states(profile, "xms_edov"),
+        email,
+        name: text(profile, "name").and_then(|name| display_name(&name)),
+        picture: text(profile, "picture"),
+    })
+}
+
 /// The mapping of GitHub. Only the emails endpoint gives the address, because the address
 /// of the profile is a public text and has no verified state (OAC-4).
 pub(crate) fn github_profile(user: &Value, emails: Option<&Value>) -> Option<Profile> {

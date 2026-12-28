@@ -33,7 +33,7 @@ use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::discovery::Discovery;
 use crate::id_token::{CLOCK_SKEW, Expected, VerifiedIdToken};
 use crate::profile::Profile;
-use crate::provider::{OidcDefinition, ResponseMode};
+use crate::provider::{MicrosoftRule, OidcDefinition, ResponseMode, microsoft_tenant};
 use crate::start::{flow_cookie, nonce};
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
@@ -179,6 +179,8 @@ struct Person {
     /// The scopes that the provider granted. With no list in the answer, the provider granted
     /// the scopes of the request (OAC-6, RFC 6749, section 5.1).
     scopes: Vec<String>,
+    /// `false` if a rule of the provider stops an implicit link of the address (OAC-13).
+    implicit_link: bool,
 }
 
 struct Flow<'a> {
@@ -222,6 +224,11 @@ impl Flow<'_> {
         if let (Some(oidc), Some(document)) = (&provider.definition.oidc, &endpoints.document) {
             // OAC-12: the document says if an answer with no `iss` fails.
             let correct = match input.iss.as_deref() {
+                // OAC-13: for a Microsoft group, the `iss` of the answer is a tenant issuer. After
+                // the verification, it must be the `iss` of the ID token.
+                Some(iss) if oidc.microsoft.is_some_and(MicrosoftRule::is_group) => {
+                    microsoft_tenant(iss).is_some()
+                }
                 Some(iss) => iss == oidc.issuer,
                 None => !document.iss_parameter_supported(),
             };
@@ -247,7 +254,14 @@ impl Flow<'_> {
             .validate(&flow.redirect_to)
             .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
         let person = self
-            .person(provider, &challenge, &flow, &code.0, &endpoints)
+            .person(
+                provider,
+                &challenge,
+                &flow,
+                &code.0,
+                &endpoints,
+                input.iss.as_deref(),
+            )
             .await?;
         if let Some(link) = flow.link {
             self.link(provider, link, &person).await?;
@@ -320,6 +334,7 @@ impl Flow<'_> {
         flow: &OAuthFlow,
         code: &Secret<String>,
         endpoints: &Endpoints,
+        answer_iss: Option<&str>,
     ) -> Result<Person, AuthError> {
         let auth = self.cx.auth();
         let verifier = seal::open(
@@ -342,23 +357,40 @@ impl Flow<'_> {
             &redirect_uri,
         )
         .await?;
-        let (profile, strength) = match &provider.definition.oidc {
+        let (profile, strength, implicit_link) = match &provider.definition.oidc {
             None => {
                 let profile = fetch_profile(auth, provider, endpoints, &tokens.access).await?;
-                (profile, Strength::Classical)
+                (profile, Strength::Classical, true)
             }
             Some(oidc) => {
                 let id_token = self
                     .id_token(provider, oidc, &tokens, &nonce(verifier))
                     .await?;
+                // OAC-13: a token with no required claim stops the flow before each write.
+                if !provider.has_required_claims(id_token.claims()) {
+                    return Err(AuthError::new(ErrorCode::PermissionDenied));
+                }
+                // OAC-13: the `iss` of the answer is the `iss` of the ID token.
+                if answer_iss.is_some()
+                    && id_token.claims().get("iss").and_then(Value::as_str) != answer_iss
+                {
+                    return Err(invalid_token());
+                }
                 // OAC-12, SES-5: the provider authenticated the person after the start.
                 if flow.step_up.is_some() {
                     check_auth_time(&id_token, challenge.created_at)?;
                 }
-                let profile = self
+                let (mut profile, implicit_link) = self
                     .oidc_profile(provider, endpoints, &tokens, &id_token)
                     .await?;
-                (profile, id_token.strength())
+                // OAC-13: at Microsoft, the same `sub` in two tenants is two persons. The
+                // verifier examined `tid`.
+                if oidc.microsoft.is_some() {
+                    let tenant = id_token.claims().get("tid").and_then(Value::as_str);
+                    let tenant = tenant.ok_or_else(invalid_token)?;
+                    profile.subject = format!("{tenant}:{}", profile.subject);
+                }
+                (profile, id_token.strength(), implicit_link)
             }
         };
         // OAC-8, CRD-1: a text that is not an address is the same as no address.
@@ -372,6 +404,7 @@ impl Flow<'_> {
             scopes: tokens.scopes.clone().unwrap_or_else(|| flow.scopes.clone()),
             tokens,
             strength,
+            implicit_link,
         })
     }
 
@@ -398,7 +431,8 @@ impl Flow<'_> {
             nonce,
             ID_TOKEN_MAX_AGE,
             now(auth)?,
-        );
+        )
+        .with_microsoft(oidc.microsoft);
         let classical = self.config.classical_verifier.as_deref();
         self.config
             .provider_cache
@@ -408,40 +442,56 @@ impl Flow<'_> {
 
     /// Gives the profile of a verified ID token (OAC-12). The subject always comes from the
     /// token. If the token has no address, the profile of the userinfo endpoint gives the
-    /// address, its verified state, the name and the picture.
+    /// address, its verified state, the name and the picture. The flag is `false` if the rule
+    /// of Google stops an implicit link of the address (OAC-13).
     async fn oidc_profile(
         &self,
         provider: &ProviderConfig,
         endpoints: &Endpoints,
         tokens: &TokenAnswer,
         verified: &VerifiedIdToken,
-    ) -> Result<Profile, AuthError> {
+    ) -> Result<(Profile, bool), AuthError> {
         let mapping = provider.definition.profile;
         let claims = Value::Object(verified.claims().clone());
+        let microsoft = provider
+            .definition
+            .oidc
+            .as_ref()
+            .is_some_and(|oidc| oidc.microsoft.is_some());
         let mut profile = mapping(&claims, None).ok_or_else(unavailable)?;
+        profile.email_verified &= !microsoft || microsoft_verified(&claims, &profile);
+        let google = provider
+            .definition
+            .oidc
+            .as_ref()
+            .is_some_and(|oidc| oidc.issuer == GOOGLE_ISSUER);
         profile.subject = verified.subject().to_owned();
         let Some(userinfo) = endpoints
             .profile
             .as_ref()
             .filter(|_| profile.email.is_none())
         else {
-            return Ok(profile);
+            let implicit_link = !google || google_controls(&claims, &profile);
+            return Ok((profile, implicit_link));
         };
         let value = get_json(self.cx.auth(), userinfo, &tokens.access).await?;
         // OpenID Connect Core, section 5.3.2: the `sub` of the profile is exactly the subject.
         if value.get("sub").and_then(Value::as_str) != Some(verified.subject()) {
             return Err(invalid_token());
         }
-        let other = mapping(&value, None).ok_or_else(unavailable)?;
+        let mut other = mapping(&value, None).ok_or_else(unavailable)?;
+        other.email_verified &= !microsoft || microsoft_verified(&value, &other);
+        let implicit_link = !google || google_controls(&value, &other);
         // A field of the ID token comes first. The address and its verified state always come
         // from the same source.
-        Ok(Profile {
+        let profile = Profile {
             email: other.email,
             email_verified: other.email_verified,
             name: profile.name.or(other.name),
             picture: profile.picture.or(other.picture),
             ..profile
-        })
+        };
+        Ok((profile, implicit_link))
     }
 
     /// Makes the identity row `id` of `user`, with the sealed tokens (OAC-6).
@@ -535,7 +585,8 @@ impl Flow<'_> {
                 }
                 // OAC-5: the three conditions of an implicit link. Without them, a person
                 // with a false address could get the account of a different user.
-                if !(provider.trusted && user.email_verified_at.is_some()) {
+                // OAC-13: at Google, only an address that Google controls links.
+                if !(provider.trusted && user.email_verified_at.is_some() && person.implicit_link) {
                     return Err(self
                         .refuse(ErrorCode::AccountLinkRequired, Some(user.id))
                         .await);
@@ -826,6 +877,33 @@ fn check_auth_time(verified: &VerifiedIdToken, started: Timestamp) -> Result<(),
         return Err(invalid_token());
     }
     Ok(())
+}
+
+/// The issuer of Google (OAC-13).
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+
+/// Gives `true` if Google controls the address of `profile` (OAC-13). The address ends with
+/// `@gmail.com`, with no difference between uppercase and lowercase letters, or `source` has
+/// the claim `hd` as a text that is not empty.
+fn google_controls(source: &Value, profile: &Profile) -> bool {
+    let gmail = profile
+        .email
+        .as_deref()
+        .is_some_and(|email| email.to_ascii_lowercase().ends_with("@gmail.com"));
+    gmail
+        || source
+            .get("hd")
+            .and_then(Value::as_str)
+            .is_some_and(|hd| !hd.is_empty())
+}
+
+/// Gives `true` if `source` states that the address of `profile` is verified by the rule of
+/// Microsoft (OAC-13): `xms_edov` is the JSON value `true`, and the address is exactly the
+/// claim `email` of `source`. The rule applies after each mapping of the profile.
+fn microsoft_verified(source: &Value, profile: &Profile) -> bool {
+    source.get("xms_edov") == Some(&Value::Bool(true))
+        && profile.email.is_some()
+        && source.get("email").and_then(Value::as_str) == profile.email.as_deref()
 }
 
 /// Gives a user identifier for a row before the kernel makes the user. The batch replaces it.

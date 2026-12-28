@@ -18,6 +18,10 @@ use pqauth_jose::parse_object;
 use pqauth_types::Timestamp;
 use serde_json::{Map, Value};
 
+use crate::provider::{
+    MICROSOFT_CONSUMERS, MICROSOFT_TEMPLATE, MicrosoftRule, is_tenant_id, microsoft_issuer,
+};
+
 /// A signature algorithm of an ID token (OAC-10).
 ///
 /// The enum is closed. The provider definition gives the permitted algorithms. The header of
@@ -112,6 +116,9 @@ pub enum Check {
     Nonce,
     /// The `sub` claim is not 1 to 255 ASCII characters.
     Subject,
+    /// The `tid` claim of a Microsoft token is missing, is not a GUID in lowercase letters,
+    /// or is not permitted (OAC-13).
+    Tenant,
 }
 
 impl Check {
@@ -138,6 +145,7 @@ impl Check {
             Self::NotYetValid => "the nbf of the ID token is in the future",
             Self::Nonce => "the nonce of the ID token is not the nonce of the flow",
             Self::Subject => "the sub of the ID token is not 1 to 255 ASCII characters",
+            Self::Tenant => "the tid of the ID token is missing, not correct or not permitted",
         }
     }
 }
@@ -194,9 +202,18 @@ pub struct Expected<'a> {
     pub max_age: Duration,
     /// The time of the check, from the clock port.
     pub now: Timestamp,
+    /// The rules of Microsoft (OAC-13). Only a Microsoft definition sets them.
+    pub(crate) microsoft: Option<MicrosoftRule>,
 }
 
 impl<'a> Expected<'a> {
+    /// Sets the rules of Microsoft (OAC-13).
+    #[must_use]
+    pub(crate) fn with_microsoft(mut self, microsoft: Option<MicrosoftRule>) -> Self {
+        self.microsoft = microsoft;
+        self
+    }
+
     /// Makes the expected values. No other client identifier is permitted in `aud` or in `azp`.
     #[must_use]
     pub fn new(
@@ -215,6 +232,7 @@ impl<'a> Expected<'a> {
             nonce,
             max_age,
             now,
+            microsoft: None,
         }
     }
 
@@ -236,6 +254,7 @@ impl fmt::Debug for Expected<'_> {
             .field("nonce", &"[REDACTED]")
             .field("max_age", &self.max_age)
             .field("now", &self.now)
+            .field("microsoft", &self.microsoft)
             .finish()
     }
 }
@@ -291,6 +310,15 @@ impl Material {
     }
 }
 
+/// The member `issuer` of a key. Only the Microsoft rules read it (OAC-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyIssuer {
+    Absent,
+    Text(String),
+    /// A value that is not a text.
+    Other,
+}
+
 /// One key of a key set that pqauth can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProviderKey {
@@ -298,6 +326,7 @@ struct ProviderKey {
     /// The `alg` of the key. The key is only for this algorithm.
     alg: Option<IdTokenAlg>,
     material: Material,
+    issuer: KeyIssuer,
 }
 
 impl ProviderKey {
@@ -435,7 +464,29 @@ fn parse_key(item: &Value) -> Option<ProviderKey> {
     if alg.is_some_and(|alg| !material.is_for(alg)) {
         return None;
     }
-    Some(ProviderKey { kid, alg, material })
+    let issuer = match object.get("issuer") {
+        None => KeyIssuer::Absent,
+        Some(Value::String(issuer)) => KeyIssuer::Text(issuer.clone()),
+        Some(_) => KeyIssuer::Other,
+    };
+    Some(ProviderKey {
+        kid,
+        alg,
+        material,
+        issuer,
+    })
+}
+
+/// Gives `true` if the member `issuer` of `key` permits the token (OAC-13). Only the
+/// Microsoft rules read the member: a key with it fits only the template or exactly the `iss`
+/// of the token. For each other provider, the member has no effect.
+fn issuer_fits(key: &ProviderKey, expected: &Expected<'_>, iss: Option<&str>) -> bool {
+    expected.microsoft.is_none()
+        || match &key.issuer {
+            KeyIssuer::Absent => true,
+            KeyIssuer::Text(issuer) => issuer == MICROSOFT_TEMPLATE || Some(issuer.as_str()) == iss,
+            KeyIssuer::Other => false,
+        }
 }
 
 /// Gives the length of a public key of an ML-DSA algorithm (FIPS 204).
@@ -572,8 +623,17 @@ pub fn verify(
             .foreign()
             .is_some_and(|key| verifier.check_key(foreign_alg, &key).is_ok()),
     };
+    // OAC-13: for Microsoft, the `iss` of the token selects the key too. The claims are
+    // examined after the signature.
+    let claimed_issuer = expected
+        .microsoft
+        .and_then(|_| parse_object(&payload).ok())
+        .and_then(|claims| claims.get("iss")?.as_str().map(str::to_owned));
     let mut fitting = keys.keys.iter().filter(|key| {
-        key.fits(alg) && kid.is_none_or(|kid| key.kid.as_deref() == Some(kid)) && accepted(key)
+        key.fits(alg)
+            && kid.is_none_or(|kid| key.kid.as_deref() == Some(kid))
+            && issuer_fits(key, expected, claimed_issuer.as_deref())
+            && accepted(key)
     });
     let key = fitting.next().ok_or(IdTokenError::NoKeyFits)?;
     if fitting.next().is_some() {
@@ -620,8 +680,13 @@ fn check_claims(claims: &Map<String, Value>, expected: &Expected<'_>) -> Result<
     let invalid = IdTokenError::Invalid;
     let text = |name: &str| claims.get(name).and_then(Value::as_str);
 
-    if text("iss") != Some(expected.issuer) {
-        return Err(invalid(Check::Issuer));
+    match expected.microsoft {
+        None => {
+            if text("iss") != Some(expected.issuer) {
+                return Err(invalid(Check::Issuer));
+            }
+        }
+        Some(rule) => check_tenant(claims, rule, expected.issuer)?,
     }
     // `aud` is one text or a list of texts. It contains the client identifier, and each other
     // value is a permitted client identifier (OpenID Connect Core, section 3.1.3.7).
@@ -690,6 +755,36 @@ fn check_claims(claims: &Map<String, Value>, expected: &Expected<'_>) -> Result<
         return Err(invalid(Check::Subject));
     }
     Ok(())
+}
+
+/// Examines the claims `tid` and `iss` of a Microsoft token (OAC-13). `tid` is a GUID in
+/// lowercase letters, and `iss` is exactly the template with this `tid`. For one tenant, `iss`
+/// is also exactly `issuer`. The group `organizations` refuses the tenant of the personal
+/// accounts.
+fn check_tenant(
+    claims: &Map<String, Value>,
+    rule: MicrosoftRule,
+    issuer: &str,
+) -> Result<(), IdTokenError> {
+    let invalid = IdTokenError::Invalid;
+    let tenant = claims
+        .get("tid")
+        .and_then(Value::as_str)
+        .filter(|tenant| is_tenant_id(tenant))
+        .ok_or(invalid(Check::Tenant))?;
+    let iss = claims.get("iss").and_then(Value::as_str);
+    if iss != Some(microsoft_issuer(tenant).as_str()) {
+        return Err(invalid(Check::Issuer));
+    }
+    match rule {
+        MicrosoftRule::Tenant | MicrosoftRule::Consumers if iss != Some(issuer) => {
+            Err(invalid(Check::Issuer))
+        }
+        MicrosoftRule::Organizations if tenant == MICROSOFT_CONSUMERS => {
+            Err(invalid(Check::Tenant))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Gives the time claim `name`, or `None` if the claim is absent.

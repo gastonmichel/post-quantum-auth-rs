@@ -27,6 +27,9 @@ pub struct ProviderConfig {
     ///
     /// Do not trust a provider that gives an address to a person before a check of the
     /// mailbox. That person can get the account of a different user.
+    ///
+    /// At Google, `trusted` links only an address that ends with `@gmail.com` or an address
+    /// with the claim `hd` (OAC-13). See [`crate::GOOGLE`].
     pub trusted: bool,
     /// `true` to store the sealed access and refresh tokens (OAC-6). The default is `true`.
     pub store_tokens: bool,
@@ -37,6 +40,24 @@ pub struct ProviderConfig {
     pub scopes: Vec<String>,
     /// The scopes that a client can ask for in the request. The default is none.
     pub optional_scopes: Vec<String>,
+    /// The claims that the ID token must have, each with the texts that it can have (OAC-13).
+    /// The default is none. Examples are `hd` for a domain of Google Workspace and `tid` for
+    /// the permitted tenants of Microsoft.
+    ///
+    /// If the ID token does not have such a claim with one of its texts, a sign-in, a link and
+    /// a step-up give `permission_denied`. The comparison is exact. Only an
+    /// `OpenID` Connect provider has an ID token. Thus the builder refuses this setting for an
+    /// OAuth 2 provider, and also a claim with no name or with no text.
+    pub required_claims: Vec<(String, Vec<String>)>,
+    /// More parameters for the authorization request, for example `access_type=offline` for
+    /// a refresh token from Google (OAC-13). The default is none.
+    ///
+    /// The builder refuses a parameter that pqauth sets itself: `response_type`, `client_id`,
+    /// `redirect_uri`, `state`, `code_challenge`, `code_challenge_method`, `nonce`, `scope`,
+    /// `response_mode`, `max_age` and the parameter of the login hint of the definition. It
+    /// also refuses `request`, `request_uri` and `claims`, an empty name and a name two times.
+    /// The comparison of the names is exact.
+    pub authorization_parameters: Vec<(String, String)>,
 }
 
 impl ProviderConfig {
@@ -65,6 +86,8 @@ impl ProviderConfig {
             require_email: true,
             scopes: Vec::new(),
             optional_scopes: Vec::new(),
+            required_claims: Vec::new(),
+            authorization_parameters: Vec::new(),
         }
     }
 
@@ -86,6 +109,39 @@ impl ProviderConfig {
             }
         }
         scopes
+    }
+
+    /// Gives `true` if the claims of a verified ID token have each required claim with one of
+    /// its texts (OAC-13).
+    pub(crate) fn has_required_claims(
+        &self,
+        claims: &serde_json::Map<String, serde_json::Value>,
+    ) -> bool {
+        self.required_claims.iter().all(|(name, values)| {
+            claims
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|value| values.iter().any(|permitted| permitted == value))
+        })
+    }
+
+    /// Gives `true` if each authorization parameter has a name that is not empty, that pqauth
+    /// does not set, and that no other parameter has (OAC-13).
+    fn has_valid_authorization_parameters(&self) -> bool {
+        let hint = self.definition.login_hint_parameter.as_deref();
+        self.authorization_parameters
+            .iter()
+            .enumerate()
+            .all(|(index, (name, _))| {
+                !name.is_empty()
+                    && !RESERVED_PARAMETERS.contains(&name.as_str())
+                    && hint != Some(name.as_str())
+                    && !self
+                        .authorization_parameters
+                        .iter()
+                        .take(index)
+                        .any(|(other, _)| other == name)
+            })
     }
 
     /// Gives the name of the first setting that is not correct.
@@ -111,6 +167,17 @@ impl ProviderConfig {
             Some("client_secret")
         } else if !scopes {
             Some("scopes")
+        } else if !self.required_claims.is_empty()
+            && (oidc.is_none()
+                || self
+                    .required_claims
+                    .iter()
+                    .any(|(name, values)| name.is_empty() || values.is_empty()))
+        {
+            // OAC-13: an OAuth 2 provider has no ID token.
+            Some("required_claims")
+        } else if !self.has_valid_authorization_parameters() {
+            Some("authorization_parameters")
         } else {
             oidc.and_then(|oidc| oidc_problem(oidc, classical))
                 // OAC-12: the support of `form_post` comes with Apple (OAC-7).
@@ -122,6 +189,25 @@ impl ProviderConfig {
     }
 }
 
+/// The parameters of the authorization request that pqauth sets itself, and `request`,
+/// `request_uri` and `claims` (OAC-13). The parameter of the login hint of a definition is
+/// also refused.
+const RESERVED_PARAMETERS: [&str; 13] = [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "nonce",
+    "scope",
+    "response_mode",
+    "max_age",
+    "request",
+    "request_uri",
+    "claims",
+];
+
 /// Gives the name of the first setting of an `OpenID` Connect provider that is not correct
 /// (OAC-11, OAC-12).
 fn oidc_problem(
@@ -132,7 +218,7 @@ fn oidc_problem(
     let verified = |alg| {
         foreign_alg(alg).is_none_or(|alg| classical.is_some_and(|verifier| verifier.supports(alg)))
     };
-    if !is_issuer(&oidc.issuer) {
+    if !is_issuer(&oidc.issuer) || !oidc.has_valid_microsoft_issuer() {
         Some("issuer")
     } else if oidc.origins().is_none() {
         Some("provider_origins")
@@ -229,11 +315,12 @@ impl OAuthClientConfig {
             {
                 settings.push("providers");
             }
-            // OAC-12: one client of one issuer is one provider.
-            let issuer = |p: &ProviderConfig| p.definition.oidc.as_ref().map(|o| o.issuer.clone());
-            if issuer(provider).is_some()
+            // OAC-12: one client of one issuer is one provider. OAC-13: a Microsoft group
+            // shares the issuers of each tenant that it accepts.
+            if let Some(this) = &provider.definition.oidc
                 && earlier.clone().any(|other| {
-                    issuer(other) == issuer(provider) && other.client_id == provider.client_id
+                    (other.definition.oidc.as_ref()).is_some_and(|other| other.shares_issuers(this))
+                        && other.client_id == provider.client_id
                 })
             {
                 settings.push("providers");
