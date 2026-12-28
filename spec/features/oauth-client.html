@@ -30,7 +30,7 @@
   <header><span class="id">OAC-1</span><span class="chip agreed">Agreed</span><h3>We always use the authorization code with PKCE</h3></header>
   <ul>
     <li>Each flow uses PKCE S256. This includes providers that do not make PKCE necessary. RFC 7636 makes SHA-256 necessary here.</li>
-    <li><code>state</code> is a random value. Its digest is the key of a challenge row. A row of <code>pqauth_oauth_states</code> holds the sealed PKCE verifier, the nonce, the redirect targets and (for linking) the user who started the flow (<a href="../07-storage.html#STO-12">STO-12</a>). The challenge is for one use only and expires after 10 minutes.</li>
+    <li><code>state</code> is a random value. Its digest is the key of a challenge row. A row of <code>pqauth_oauth_states</code> holds the sealed PKCE verifier (it also gives the nonce, refer to <a href="#OAC-12">OAC-12</a>), the redirect targets and (for linking) the user who started the flow (<a href="../07-storage.html#STO-12">STO-12</a>). The challenge is for one use only and expires after 10 minutes.</li>
     <li>A <code>__Host-</code> cookie binds the flow to the browser that started it. The callback must get both the <code>state</code> value and this cookie. The cookie uses <code>SameSite=Lax</code>. For a provider that answers with <code>form_post</code>, it uses <code>None</code> (<a href="../06-http-api.html#API-4">API-4</a>).</li>
     <li>For OIDC providers, pqauth always sends a <code>nonce</code> and checks it. When the provider sends the <code>iss</code> response parameter (RFC 9207), pqauth checks it.</li>
     <li>Token and userinfo requests never follow redirects.</li>
@@ -255,6 +255,41 @@
     <li>Two requests can fetch the same missing entry at the same time. pqauth does not hold a lock during a request.</li>
   </ul>
   <p class="alt"><b>Rejected</b> The lifetime from the header <code>Cache-Control</code>, because the provider then controls how long a removed key is valid. A cache in the database, because it adds a table for public data. An old key set when the provider does not answer.</p>
+</article>
+
+<article class="decision" id="OAC-12">
+  <header><span class="id">OAC-12</span><span class="chip agreed">Agreed</span><h3>The OpenID Connect engine in the redirect flow</h3></header>
+  <p>OAC-1, OAC-2 and OAC-4 give the rules. These details are from 2026-12-28.</p>
+  <p><strong>The configuration:</strong></p>
+  <ul>
+    <li>The definition of an OpenID Connect provider has the issuer, the additional origins (<a href="#OAC-11">OAC-11</a>) and the list of the permitted algorithms. The endpoints come from the discovery document.</li>
+    <li>The default list has only RS256, because each provider must support it (OpenID Connect Core, section 15.1).</li>
+    <li>The application gives the verifier of <code>interop-classical-jose</code> to the feature. The builder refuses a provider with a classical algorithm in its list if no verifier supports this algorithm.</li>
+    <li>The builder also refuses an empty list and an issuer that is not correct. It refuses two providers with the same issuer and the same client identifier.</li>
+    <li>The default scopes are <code>openid</code>, <code>email</code> and <code>profile</code>. pqauth always asks for <code>openid</code>. The OAuth 2 engine still refuses this scope.</li>
+  </ul>
+  <p><strong>The start of the flow:</strong></p>
+  <ul>
+    <li>pqauth gets the discovery document before it stores the flow. If this fails, the answer is <code>unavailable</code>, and no flow exists.</li>
+    <li>pqauth always sends a <code>nonce</code>. It is the SHA-256 digest of a fixed label and the PKCE verifier. Thus it is different for each flow, and the flow table has no column for it. The nonce does not show the verifier.</li>
+  </ul>
+  <p><strong>The callback:</strong></p>
+  <ul>
+    <li>If the answer has <code>iss</code>, it must be the issuer. If the discovery document says that the provider sends <code>iss</code>, an answer with no <code>iss</code> fails (RFC 9207).</li>
+    <li>pqauth exchanges the code at the token endpoint of the document. An answer with no ID token gives <code>unavailable</code>.</li>
+    <li>pqauth verifies the ID token with the rules of OAC-10 and OAC-11. The maximum age is 10 minutes. No token of the provider is stored before this check passes.</li>
+    <li>The subject always comes from the ID token. The mapping of the provider reads the other fields from the claims.</li>
+    <li>If the ID token has no <code>email</code> and the document has a userinfo endpoint, pqauth fetches the profile with the access token. Its <code>sub</code> must be exactly the subject of the ID token (OpenID Connect Core, section 5.3.2). If not, the answer is <code>invalid_token</code>.</li>
+    <li>From that profile, pqauth uses only the address, its verified state, the name and the picture. A field of the ID token comes first, but the address and its verified state always come from the same source.</li>
+    <li>An ID token in the answer of a refresh is ignored (OAC-6).</li>
+  </ul>
+  <p><strong>The session:</strong></p>
+  <ul>
+    <li>The strength of the session method is the strength of the signature: <code>post_quantum</code> for ML-DSA and <code>classical</code> for the other algorithms (<a href="sessions.html#SES-4">SES-4</a>). The same rule applies to a step-up.</li>
+    <li>For a step-up, pqauth sends <code>max_age=0</code> (<a href="sessions.html#SES-5">SES-5</a>). If the ID token has <code>auth_time</code>, this time must not be before the start of the flow, with a clock skew of 60 seconds. If it is before, the answer is <code>invalid_token</code>.</li>
+    <li>An ID token with no <code>auth_time</code> is accepted in a step-up. SES-5 records this limit: some providers have no parameter for a new authentication.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> A default list with all algorithms, because the application must know which ones it trusts. To always fetch the profile, because this adds a request to each sign-in. A column for the nonce, because it adds a migration for each database.</p>
 </article>
 
 <h2>Routes</h2>
