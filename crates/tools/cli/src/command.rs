@@ -38,6 +38,11 @@ pub enum Command {
     /// `auth admin create <email>`: give the role `admin` to the account with this address
     /// (ADM-4). If no account has the address, create one and send the link to set a password.
     CreateAdministrator(AccountEmail),
+    /// `auth oauth apple-secret`: read the client secret of Apple from the standard input, and
+    /// print its end time and the number of days that remain (OAC-15). The command fails if
+    /// fewer than 30 days remain. Run it with [`run_with`](crate::run_with), or with
+    /// [`check_apple_secret`](crate::check_apple_secret).
+    CheckAppleSecret,
 }
 
 /// The maximum length of an address (CRD-1).
@@ -279,7 +284,7 @@ impl Command {
 /// Parses the words after the prefix.
 fn parse_words(words: &[&str]) -> Result<Command, ParseError> {
     let (command, name, rest) = match words {
-        [] | ["keys" | "admin"] => return Err(ParseError::MissingCommand),
+        [] | ["keys" | "admin" | "oauth"] => return Err(ParseError::MissingCommand),
         ["migrate", "--plan", rest @ ..] => (Command::Migrate { plan: true }, "migrate", rest),
         ["migrate", rest @ ..] => (Command::Migrate { plan: false }, "migrate", rest),
         ["keys", "generate-root", rest @ ..] => {
@@ -330,9 +335,15 @@ fn parse_words(words: &[&str]) -> Result<Command, ParseError> {
             })?;
             (Command::CreateAdministrator(email), "admin create", rest)
         }
+        // OAC-15: the JWT comes only from the standard input, never from an argument.
+        ["oauth", "apple-secret", rest @ ..] => {
+            (Command::CheckAppleSecret, "oauth apple-secret", rest)
+        }
         ["openapi", ..] => return Err(ParseError::NotAvailable("openapi")),
         ["doctor", ..] => return Err(ParseError::NotAvailable("doctor")),
-        ["keys" | "admin", _, ..] => return Err(ParseError::UnknownCommand { position: 3 }),
+        ["keys" | "admin" | "oauth", _, ..] => {
+            return Err(ParseError::UnknownCommand { position: 3 });
+        }
         [_, ..] => return Err(ParseError::UnknownCommand { position: 2 }),
     };
     if rest.is_empty() {

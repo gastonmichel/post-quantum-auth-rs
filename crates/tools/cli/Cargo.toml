@@ -10,6 +10,8 @@ repository.workspace = true
 [dependencies]
 pqauth-core.workspace = true
 pqauth-crypto.workspace = true
+# The reader of the client secret of Apple, which the builder also uses (OAC-15).
+pqauth-oauth-client.workspace = true
 pqauth-store-sql.workspace = true
 pqauth-types.workspace = true
 
@@ -20,6 +22,7 @@ pqauth-crypto = { workspace = true, features = ["os-entropy"] }
 
 [dev-dependencies]
 pqauth-admin.workspace = true
+pqauth-codec.workspace = true
 pqauth-credentials.workspace = true
 pqauth-testkit.workspace = true
 pqauth-tokens.workspace = true

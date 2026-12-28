@@ -43,7 +43,8 @@
 //!
 //! The commands of this release are `auth migrate [--plan]`, `auth keys generate-root`,
 //! `auth keys list`, `auth keys status`, `auth keys add --kms <identifier>`,
-//! `auth keys rotate`, `auth keys revoke <kid>` and `auth admin create <email>`.
+//! `auth keys rotate`, `auth keys revoke <kid>`, `auth admin create <email>` and
+//! `auth oauth apple-secret`.
 //! The parser gives [`ParseError::NotAvailable`] for the other commands of PLT-3.
 //!
 //! `auth keys add`, `auth keys rotate` and `auth keys revoke` operate on the signing keys of
@@ -67,6 +68,12 @@
 //! command gives the role and sends the link again. If this user has a method to sign in, or with
 //! no credentials feature, the command gives [`CliError::AddressNotVerified`].
 //!
+//! `auth oauth apple-secret` reads the client secret of Apple from the standard input, and prints
+//! its end time and the number of days that remain (OAC-15). It fails if the secret expired, or if
+//! fewer than 30 days remain. Run it each day, for example in a scheduled job, and rotate the
+//! secret before its end. It never prints the secret, and it never gets the secret from an
+//! argument.
+//!
 //! Only `auth keys generate-root` prints a secret: the new root key.
 #![cfg_attr(
     test,
@@ -84,4 +91,4 @@ mod run;
 pub use command::{AccountEmail, Command, ExternalKeyName, KeyId, ParseError};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use run::generate_root_key;
-pub use run::{CliError, Migrations, generate_root_key_to, run, run_with};
+pub use run::{CliError, Migrations, check_apple_secret, generate_root_key_to, run, run_with};

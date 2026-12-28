@@ -1,13 +1,14 @@
 //! The commands that run (PLT-3).
 
 use core::fmt;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use pqauth_core::contracts::{AddedAdministrator, SigningKeys};
 use pqauth_core::keys::{SigningKeyInfo, SigningKeyState};
-use pqauth_core::ports::Entropy;
+use pqauth_core::ports::{Clock, Entropy};
 use pqauth_core::signer::SignerError;
 use pqauth_core::{Auth, AuthError, Cx};
+use pqauth_oauth_client::apple::AppleClientSecret;
 use pqauth_store_sql::{Migration, MigrationDriver, MigrationError};
 use pqauth_types::{Email, Timestamp};
 
@@ -41,6 +42,17 @@ pub enum CliError {
     Migration(MigrationError),
     /// The clock port gave a time that is not valid.
     Clock,
+    /// The command cannot read its input.
+    Input(io::Error),
+    /// The input of `oauth apple-secret` is not a client secret of Apple (OAC-15).
+    NotAClientSecret,
+    /// The client secret of Apple ends in fewer than 30 days (OAC-15).
+    ClientSecretEndsSoon {
+        /// The number of complete days that remain.
+        days: u64,
+    },
+    /// The client secret of Apple expired (OAC-15).
+    ClientSecretExpired,
 }
 
 impl fmt::Display for CliError {
@@ -83,6 +95,19 @@ impl fmt::Display for CliError {
             },
             Self::Migration(error) => fmt::Display::fmt(error, f),
             Self::Clock => f.write_str("the clock gave a time that is not valid"),
+            Self::Input(error) => write!(f, "the auth command cannot read its input: {error}"),
+            Self::NotAClientSecret => f.write_str(
+                "the input is not a client secret of Apple: an ES256 JWT with the issuer of Apple \
+                 in aud, a Services ID in sub and an end time in exp",
+            ),
+            Self::ClientSecretEndsSoon { days } => write!(
+                f,
+                "the client secret of Apple ends in {days} days: make a new secret and deploy it"
+            ),
+            Self::ClientSecretExpired => f.write_str(
+                "the client secret of Apple expired: each sign-in with Apple fails. Make a new \
+                 secret and deploy it",
+            ),
         }
     }
 }
@@ -90,7 +115,7 @@ impl fmt::Display for CliError {
 impl std::error::Error for CliError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Output(error) => Some(error),
+            Self::Output(error) | Self::Input(error) => Some(error),
             Self::Auth(error) => Some(error),
             Self::Migration(error) => Some(error),
             _ => None,
@@ -137,6 +162,63 @@ pub fn generate_root_key() -> Result<(), CliError> {
 pub fn generate_root_key_to(entropy: &dyn Entropy, out: &mut dyn Write) -> Result<(), CliError> {
     let key = pqauth_crypto::generate_root_key(entropy).map_err(|_| CliError::Entropy)?;
     writeln!(out, "{}", key.expose_secret())?;
+    Ok(())
+}
+
+/// The longest input of `oauth apple-secret` in bytes. A client secret of Apple has less than
+/// 400 bytes.
+const MAX_APPLE_SECRET: u64 = 4096;
+
+/// The number of days that the client secret of Apple must have at minimum (OAC-15).
+const APPLE_SECRET_DAYS: u64 = 30;
+
+/// The number of seconds in one day.
+const DAY: u64 = 86_400;
+
+/// Runs `auth oauth apple-secret`: reads the client secret of Apple from `input`, and writes its
+/// end time and the number of days that remain to `out` (OAC-15). `clock` gives the time.
+///
+/// The command reads the JWT with the reader of the builder of `pqauth-oauth-client`. It does
+/// not verify the signature. It never writes the JWT. Give the JWT on the standard input, not
+/// in an argument, because the history of the shell keeps the arguments.
+///
+/// # Errors
+///
+/// Returns [`CliError::NotAClientSecret`] if the input is not a client secret of Apple,
+/// [`CliError::ClientSecretExpired`] if the secret expired, and
+/// [`CliError::ClientSecretEndsSoon`] if fewer than 30 days remain. The application must stop
+/// with an exit status that is not zero for each error.
+pub fn check_apple_secret(
+    clock: &dyn Clock,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_APPLE_SECRET + 1)
+        .read_to_end(&mut bytes)
+        .map_err(CliError::Input)?;
+    let text = core::str::from_utf8(&bytes).map_err(|_| CliError::NotAClientSecret)?;
+    let secret = AppleClientSecret::parse(text.trim()).map_err(|_| CliError::NotAClientSecret)?;
+    let exp = secret.expires_at();
+    let end = i64::try_from(exp)
+        .ok()
+        .and_then(|seconds| seconds.checked_mul(1_000_000))
+        .and_then(|micros| Timestamp::from_unix_micros(micros).ok())
+        .ok_or(CliError::NotAClientSecret)?;
+    let now = clock.now().as_secs();
+    if exp <= now {
+        writeln!(out, "the client secret of Apple ended at {end}")?;
+        return Err(CliError::ClientSecretExpired);
+    }
+    let days = (exp - now) / DAY;
+    writeln!(
+        out,
+        "the client secret of Apple ends at {end} ({days} days)"
+    )?;
+    if days < APPLE_SECRET_DAYS {
+        return Err(CliError::ClientSecretEndsSoon { days });
+    }
     Ok(())
 }
 
@@ -277,6 +359,7 @@ pub async fn run_with(
                 .map_err(CliError::Auth)?;
             print_administrator(added, out)
         }
+        Command::CheckAppleSecret => check_apple_secret(auth.clock(), &mut io::stdin(), out),
     }
 }
 
