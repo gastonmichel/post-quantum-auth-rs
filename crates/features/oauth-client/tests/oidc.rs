@@ -949,3 +949,36 @@ fn oac_12_pol_8_no_token_nonce_or_code_is_in_an_event_or_a_debug_form() {
     }
     assert!(events.contains("SignIn"), "{events}");
 }
+
+#[test]
+fn oac_12_pol_8_no_part_of_a_refused_token_nonce_or_code_is_in_an_event_or_a_header() {
+    let world = oidc_world();
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "oidc");
+    let nonce = sent.get("nonce").to_owned();
+    let state = sent.get("state").to_owned();
+    let mut value = claims(&world, &nonce);
+    value["aud"] = json!("refused-client");
+    let token = ml_token(&value);
+    oidc::answer(&world, Some(&token));
+    let code = "refused-code-77";
+    let path = format!("/v1/oauth/callback/oidc?code={code}&state={state}");
+    let response = browser.navigate(&world, &path);
+
+    let events = format!("{:?}", world.event_list());
+    let headers = format!("{:?}", response.headers());
+    let parts: Vec<&str> = token.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let mut secrets = vec![token.as_str(), nonce.as_str(), code, state.as_str(), ACCESS];
+    secrets.extend(parts);
+    for text in [&events, &headers] {
+        for secret in &secrets {
+            assert!(
+                !text.contains(secret),
+                "{} in {text}",
+                &secret[..8.min(secret.len())]
+            );
+        }
+    }
+    assert_eq!(location(&response), oops("invalid_token"));
+}
