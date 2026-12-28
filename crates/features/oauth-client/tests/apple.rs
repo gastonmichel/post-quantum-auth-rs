@@ -772,3 +772,144 @@ fn oac_15_oac_14_a_native_application_signs_in_with_an_id_token_of_apple() {
     });
     assert_eq!(location(&response), oops("invalid_token"));
 }
+
+// Link, step-up, confirmation and secrets.
+
+#[test]
+fn oac_15_oac_5_a_link_of_apple_uses_the_form() {
+    let world = apple_world(|_| {});
+    let user = world.user(1, true);
+    let mut browser = world.session_browser(user, 1);
+    let sent = start_at(
+        &world,
+        &mut browser,
+        "/v1/user/identities/apple/link",
+        |_| {},
+    );
+    assert_eq!(sent.get("response_mode"), "form_post");
+    assert_eq!(
+        location(&post(&world, &mut browser, &sent, &ada_user())),
+        WELCOME
+    );
+    assert_eq!(world.identity("apple", SUBJECT).unwrap().user_id, user);
+    // The field `user` does not change the name of the user.
+    assert_eq!(
+        name_of(&world, "user1@example.com").as_deref(),
+        Some("User 1")
+    );
+}
+
+#[test]
+fn oac_15_ses_5_a_step_up_with_apple_accepts_a_token_with_no_auth_time() {
+    let world = apple_world(|_| {});
+    let mut browser = Browser::default();
+    assert_eq!(
+        location(&sign_in(&world, &mut browser, "", |_| {})),
+        WELCOME
+    );
+    let user = world.signed_in(&browser).unwrap();
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(20));
+    let sent = start_at(
+        &world,
+        &mut browser,
+        "/v1/reauthenticate/oauth/apple",
+        |claims| {
+            assert!(claims.get("auth_time").is_none());
+        },
+    );
+    assert_eq!(sent.get("max_age"), "0");
+    assert_eq!(location(&post(&world, &mut browser, &sent, "")), WELCOME);
+    assert_eq!(world.signed_in(&browser), Some(user));
+    // A different person at Apple cannot do the step-up.
+    let sent = start_at(
+        &world,
+        &mut browser,
+        "/v1/reauthenticate/oauth/apple",
+        |claims| {
+            claims["sub"] = json!("009999.other.0001");
+        },
+    );
+    let response = post(&world, &mut browser, &sent, "");
+    assert_eq!(location(&response), oops("invalid_credentials"));
+}
+
+#[test]
+fn oac_15_ses_12_a_sign_in_with_apple_on_a_browser_must_have_a_confirmation() {
+    use pqauth_core::session::SessionConfig;
+    let world = World::with(
+        |config| {
+            config.providers.push(apple());
+            config.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+        },
+        |builder, _| {
+            let mut sessions = SessionConfig::default();
+            sessions.confirm_provider_sign_in = true;
+            builder.sessions(sessions)
+        },
+    );
+    world.idp.always(DOCUMENT, &document());
+    world.idp.always(KEYS, &keys());
+    let mut browser = Browser::default();
+    // The sign-in that creates the account is exempt.
+    assert_eq!(
+        location(&sign_in(&world, &mut browser, "", |_| {})),
+        WELCOME
+    );
+    let user = world.signed_in(&browser).unwrap();
+    browser.cookies.remove("__Host-pqauth.session");
+    // The form is a cross-site request, thus the known-device cookie does not come with it.
+    let target = location(&sign_in(&world, &mut browser, "", |_| {}));
+    let query = target
+        .strip_prefix("https://app.example/sign-in/challenge?challenge=")
+        .unwrap_or_else(|| panic!("{target}"));
+    let (id, methods) = query.split_once("&methods=").unwrap();
+    assert_eq!(methods, "provider_sign_in");
+    assert_eq!(world.signed_in(&browser), None);
+    // The page of the application completes the sign-in with a same-site request.
+    let path = format!("/v1/challenges/{id}/verify");
+    let body = json!({ "method": "provider_sign_in" }).to_string();
+    let response = browser.call(&world, http::Method::POST, &path, &body);
+    assert_eq!(world::json(&response)["status"], "complete");
+    assert_eq!(world.signed_in(&browser), Some(user));
+}
+
+#[test]
+fn oac_15_pol_8_no_event_and_no_redirect_has_a_secret_of_the_flow() {
+    let world = apple_world(|_| {});
+    let mut browser = Browser::default();
+    let sent = start_at(&world, &mut browser, "/v1/sign-in/oauth/apple", |_| {});
+    let cookie = browser.cookie(FLOW_POST).unwrap().to_owned();
+    let user = json!({ "name": { "firstName": "Zyxwv", "lastName": "Qponm" } }).to_string();
+    let response = post(&world, &mut browser, &sent, &user_field(&user));
+    assert_eq!(location(&response), WELCOME);
+    // A failed flow with the same fields.
+    let mut other = Browser::default();
+    let failed = start_at(&world, &mut other, "/v1/sign-in/oauth/apple", |_| {});
+    let refusal = json!({ "error": "invalid_client", "error_description": "secret-text" });
+    world
+        .idp
+        .always_raw(TOKEN, Ok(world::answer(400, &refusal)));
+    let response = post(&world, &mut other, &failed, &user_field(&user));
+    let target = location(&response);
+    assert_eq!(target, oops("unavailable"));
+    let text = format!("{:?} {target}", world.event_list());
+    assert!(text.contains("SignIn"), "{text}");
+    for secret in [
+        sent.get("state"),
+        failed.get("state"),
+        cookie.as_str(),
+        "the-code",
+        "apple-access",
+        "apple-refresh",
+        client_secret().as_str(),
+        &base64url::encode(&[0x5a; 64]),
+        user.as_str(),
+        "Zyxwv",
+        "secret-text",
+    ] {
+        assert!(!text.contains(secret), "{secret}: {text}");
+    }
+}
