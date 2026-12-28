@@ -583,12 +583,13 @@ fn oac_14_a_token_that_is_too_old_or_from_a_different_issuer_gives_invalid_token
 }
 
 #[test]
-fn oac_14_two_requests_at_the_same_time_with_one_nonce_give_one_session() {
+fn oac_14_two_requests_that_find_one_open_nonce_give_one_session() {
     let world = Arc::new(id_world());
     let mut browser = Browser::default();
     let nonce = new_nonce(&world, &mut browser);
     let id_token = token(&world, &nonce, |_| {});
-    // The second request comes after the find of the first request, before its claim.
+    // The second request runs after the lookup of the first request. Thus the two requests
+    // find an open challenge, and only the claim stops the first request.
     let second = Arc::new(Mutex::new(None));
     {
         let (world2, browser2, id_token2, nonce2, second2) = (
@@ -598,7 +599,7 @@ fn oac_14_two_requests_at_the_same_time_with_one_nonce_give_one_session() {
             nonce.clone(),
             Arc::clone(&second),
         );
-        world.double.before("find_id_token_challenge", move |_| {
+        world.double.after("find_id_token_challenge", move || {
             let mut browser = browser2;
             let response = send(&world2, &mut browser, "oidc", &id_token2, &nonce2);
             *second2.lock().unwrap() = Some(response);
@@ -606,8 +607,7 @@ fn oac_14_two_requests_at_the_same_time_with_one_nonce_give_one_session() {
     }
     let first = send(&world, &mut browser, "oidc", &id_token, &nonce);
     let second = second.lock().unwrap().take().unwrap();
-    let statuses = [first.status().as_u16(), second.status().as_u16()];
-    assert_eq!(statuses, [401, 200]);
+    assert_eq!(second.status(), 200);
     assert_eq!(problem(&first), (401, String::from("invalid_token")));
     let user = user_of(&world, EMAIL);
     assert_eq!(world.ports.store.session_count(user), 1);
@@ -619,7 +619,8 @@ fn oac_14_a_nonce_claimed_during_the_verification_gives_invalid_token() {
     let mut browser = Browser::default();
     let nonce = new_nonce(&world, &mut browser);
     let id_token = token(&world, &nonce, |_| {});
-    // The second request comes after the checks of the first request, before its claim.
+    // The second request runs while the first request fetches the keys of the provider. Thus
+    // the first request passed its checks of the challenge, and only the claim stops it.
     let second = Arc::new(Mutex::new(None));
     {
         let (world2, browser2, id_token2, nonce2, second2) = (

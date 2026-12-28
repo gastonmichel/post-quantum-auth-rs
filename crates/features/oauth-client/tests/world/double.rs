@@ -1,4 +1,4 @@
-//! A store that can run a step of the test before one call. It shows what occurs when a
+//! A store that can run a step of the test before or after one call. It shows what occurs when a
 //! different request changes the rows between two calls of the feature.
 
 use std::collections::BTreeMap;
@@ -16,10 +16,14 @@ use pqauth_types::{Email, IdentityId, Timestamp, UserId};
 
 type Step = Box<dyn FnOnce(&MemoryStore) + Send>;
 
+/// A step of the test that runs after one call.
+type After = Box<dyn FnOnce() + Send>;
+
 #[derive(Clone)]
 pub struct Double {
     inner: MemoryStore,
     steps: Arc<Mutex<BTreeMap<&'static str, Vec<Step>>>>,
+    after: Arc<Mutex<BTreeMap<&'static str, After>>>,
 }
 
 impl Double {
@@ -27,6 +31,7 @@ impl Double {
         Self {
             inner,
             steps: Arc::default(),
+            after: Arc::default(),
         }
     }
 
@@ -35,6 +40,23 @@ impl Double {
     pub fn before(&self, method: &'static str, step: impl FnOnce(&MemoryStore) + Send + 'static) {
         let mut steps = self.steps.lock().unwrap();
         steps.entry(method).or_default().push(Box::new(step));
+    }
+
+    /// Runs `step` after the next call of `method`, before the feature gets the result.
+    pub fn after(&self, method: &'static str, step: impl FnOnce() + Send + 'static) {
+        self.after.lock().unwrap().insert(method, Box::new(step));
+    }
+
+    /// Runs the step of `after` for `method`, if it exists, when `call` completes.
+    fn leave<'a, T: Send + 'a>(&self, method: &'static str, call: Reply<'a, T>) -> Reply<'a, T> {
+        let step = self.after.lock().unwrap().remove(method);
+        Box::pin(async move {
+            let result = call.await;
+            if let Some(step) = step {
+                step();
+            }
+            result
+        })
     }
 
     fn enter(&self, method: &'static str) -> &MemoryStore {
@@ -68,8 +90,10 @@ impl OAuthClientStore for Double {
         &'a self,
         digest: &'a TokenDigest,
     ) -> Reply<'a, Option<Challenge>> {
-        self.enter("find_id_token_challenge")
-            .find_id_token_challenge(digest)
+        let call = self
+            .enter("find_id_token_challenge")
+            .find_id_token_challenge(digest);
+        self.leave("find_id_token_challenge", call)
     }
 
     fn find_identity<'a>(
