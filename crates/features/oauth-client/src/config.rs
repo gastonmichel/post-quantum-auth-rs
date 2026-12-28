@@ -41,8 +41,8 @@ pub struct ProviderConfig {
     /// The default is none. Examples are `hd` for a domain of Google Workspace and `tid` for
     /// the permitted tenants of Microsoft.
     ///
-    /// An ID token with no such claim, or with a value that is not one of the texts, gives
-    /// `permission_denied` in a sign-in, a link and a step-up. The comparison is exact. Only an
+    /// If the ID token does not have such a claim with one of its texts, a sign-in, a link and
+    /// a step-up give `permission_denied`. The comparison is exact. Only an
     /// `OpenID` Connect provider has an ID token. Thus the builder refuses this setting for an
     /// OAuth 2 provider, and also a claim with no name or with no text.
     pub required_claims: Vec<(String, Vec<String>)>,
@@ -122,8 +122,8 @@ impl ProviderConfig {
         })
     }
 
-    /// Gives `true` if no authorization parameter has a name that pqauth sets itself, an empty
-    /// name, or the name of a different parameter of the list (OAC-13).
+    /// Gives `true` if each authorization parameter has a name that is not empty, that pqauth
+    /// does not set, and that no other parameter has (OAC-13).
     fn has_valid_authorization_parameters(&self) -> bool {
         let hint = self.definition.login_hint_parameter.as_deref();
         self.authorization_parameters

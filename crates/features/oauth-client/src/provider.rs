@@ -184,7 +184,7 @@ pub(crate) fn is_tenant_id(text: &str) -> bool {
 }
 
 impl MicrosoftRule {
-    /// Gives `true` for the two groups, which have the template as the issuer of the document.
+    /// Gives `true` for the two groups. The issuer of their document is the template.
     pub(crate) fn is_group(self) -> bool {
         matches!(self, Self::Common | Self::Organizations)
     }
@@ -280,10 +280,13 @@ pub const DISCORD: ProviderDefinition = ProviderDefinition {
 /// set and the userinfo endpoint are on the three additional origins of Google.
 ///
 /// In the registration at Google, add the redirect URI of the provider `google` (the base URL,
-/// the mount point and `/v1/oauth/callback/google`). Google gives the `sub` and an address
-/// that it verified. Each address of a Google account, also an address of a different domain,
-/// has `email_verified` only after Google verified the mailbox. Thus `trusted` lets a person
-/// with a verified address at Google link to the account with this address (OAC-5).
+/// the mount point and `/v1/oauth/callback/google`).
+///
+/// Google sets `email_verified` for an address of a personal account only after a check of the
+/// mailbox. The administrator of a Google Workspace domain controls each address of the domain
+/// and gives it the value `true`. Thus `trusted` lets such an administrator link to an account
+/// with an address of the domain (OAC-5). To permit only some domains, use the claim `hd` in
+/// [`crate::ProviderConfig::required_claims`].
 ///
 /// Google gives a refresh token only with `access_type=offline` in
 /// [`crate::ProviderConfig::authorization_parameters`].
@@ -546,8 +549,8 @@ impl ProviderDefinition {
     /// `tenant` is the tenant identifier: a GUID in lowercase letters. For a different value,
     /// for example a domain name, the builder refuses the definition.
     ///
-    /// The other rules and the registration are as for [`ProviderDefinition::microsoft`]. The
-    /// redirect URI is for the provider `id`.
+    /// The other rules and the registration are the rules of
+    /// [`ProviderDefinition::microsoft`]. The redirect URI is for the provider `id`.
     pub fn entra_id(id: impl Into<Cow<'static, str>>, tenant: &str) -> Self {
         let issuer = if is_tenant_id(tenant) {
             microsoft_issuer(tenant)

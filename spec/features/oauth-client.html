@@ -336,6 +336,18 @@
   </ul>
   <p>The definitions do not ask for a refresh token. For Microsoft, Auth0, Okta and Keycloak, the application adds the scope <code>offline_access</code>. GitLab gives a refresh token with no such scope.</p>
   <p>Google and Microsoft do not document <code>max_age</code>. Thus a step-up through them can show only that the provider session is active (<a href="sessions.html#SES-5">SES-5</a>).</p>
+  <p><strong>Details of the implementation</strong> (2026-12-28):</p>
+  <ul>
+    <li>For a Microsoft group, an <code>iss</code> in the answer must be a tenant issuer. After the verification, it must be the <code>iss</code> of the ID token.</li>
+    <li>The group <code>organizations</code> refuses the tenant of the personal accounts.</li>
+    <li>A key with a member <code>issuer</code> that is not a text does not fit a Microsoft token.</li>
+    <li>The builder refuses an issuer with a brace. It also refuses the address of a Microsoft group for each other definition.</li>
+    <li>The builder refuses two Microsoft definitions with the same client identifier if they can accept the same tenant. An example is the group <code>common</code> and one tenant.</li>
+    <li>The builder refuses an item of <code>required_claims</code> with no name or with no text. A claim value that is not a text never matches.</li>
+    <li>The builder refuses an empty parameter name and a name two times. An OAuth 2 provider also sends <code>authorization_parameters</code>.</li>
+    <li>A helper refuses a domain that is not a host in lowercase letters. It also refuses an address of GitLab or Keycloak with a slash at its end. The helpers also refuse a realm or a server identifier with other characters.</li>
+    <li>Microsoft gets the client secret in the form (<code>client_secret_post</code>). GitLab gets no login hint, because GitLab does not document a parameter for it.</li>
+  </ul>
   <p class="alt"><b>Rejected</b> The claim <code>oid</code> as the subject, because the claim <code>sub</code> is the standard. The claims <code>email</code> and <code>preferred_username</code> of Microsoft as a verified address. The issuer <code>accounts.google.com</code> with no scheme, because Google keeps it only for old clients.</p>
 </article>
 

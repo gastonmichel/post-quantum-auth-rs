@@ -1442,8 +1442,8 @@ fn oac_13_the_builder_refuses_two_microsoft_definitions_with_the_same_client_and
     );
 }
 
-/// Does a sign-in at Microsoft with the claim `xms_edov` set to `value`, or with no such
-/// claim for `None`, after the change `change`.
+/// Does a sign-in at Microsoft with the claim `xms_edov` set to `value`, and then the change
+/// `change`. `None` removes the claim.
 fn sign_in_with_edov(
     world: &World,
     fake: &Fake,

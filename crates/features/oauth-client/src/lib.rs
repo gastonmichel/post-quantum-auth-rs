@@ -10,6 +10,16 @@
 //! (OAC-12). Its endpoints come from the discovery document of its issuer (OAC-11). The server
 //! verifies the ID token of each sign-in. For a classical algorithm, give the verifier of
 //! `interop-classical-jose` in [`OAuthClientConfig::classical_verifier`].
+//!
+//! The built-in `OpenID` Connect providers are data on top of this engine (OAC-13). They are
+//! the constants [`GOOGLE`] and [`GITLAB`], and these constructors:
+//!
+//! - [`ProviderDefinition::microsoft`] and [`ProviderDefinition::entra_id`],
+//! - [`ProviderDefinition::gitlab_server`],
+//! - [`ProviderDefinition::auth0`], [`ProviderDefinition::okta`] and
+//!   [`ProviderDefinition::keycloak`].
+//!
+//! Each one permits only RS256.
 #![cfg_attr(
     test,
     allow(
