@@ -364,6 +364,10 @@ impl Flow<'_> {
                 let id_token = self
                     .id_token(provider, oidc, &tokens, &nonce(verifier))
                     .await?;
+                // OAC-13: a token with no required claim stops the flow before each write.
+                if !provider.has_required_claims(id_token.claims()) {
+                    return Err(AuthError::new(ErrorCode::PermissionDenied));
+                }
                 // OAC-13: the `iss` of the answer is the `iss` of the ID token.
                 if answer_iss.is_some()
                     && id_token.claims().get("iss").and_then(Value::as_str) != answer_iss

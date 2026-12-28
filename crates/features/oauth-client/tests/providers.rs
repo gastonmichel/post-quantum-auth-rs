@@ -1559,3 +1559,222 @@ fn oac_13_only_a_microsoft_group_has_the_address_of_a_group() {
     let generic = ProviderDefinition::oidc("ms", "MS", "https://login.microsoftonline.com/common");
     assert_eq!(refused(generic), [""; 0]);
 }
+
+// The setting `required_claims`.
+
+/// A world with Google that permits only the domains `domains` in the claim `hd`.
+fn google_with_domains(domains: &[&str]) -> (Fake, World) {
+    let fake = google();
+    let domains: Vec<String> = domains.iter().map(|d| (*d).to_owned()).collect();
+    let world = world_with(&fake, pqauth_oauth_client::GOOGLE, |config| {
+        world::provider(config, "google").required_claims = vec![("hd".to_owned(), domains)];
+    });
+    (fake, world)
+}
+
+/// The values of the claim `hd` that the builder refuses or accepts.
+fn hd_cases() -> Vec<(&'static str, Option<Value>, bool)> {
+    vec![
+        ("absent", None, false),
+        ("a different value", Some(json!("other.example")), false),
+        ("the correct value", Some(json!("example.com")), true),
+        ("a second permitted value", Some(json!("example.org")), true),
+        ("a list", Some(json!(["example.com"])), false),
+        ("a number", Some(json!(1)), false),
+        ("null", Some(Value::Null), false),
+        ("a value in uppercase", Some(json!("EXAMPLE.COM")), false),
+    ]
+}
+
+/// Sets the claim `hd` to `value`, or removes it for `None`.
+fn set_hd(claims: &mut Value, value: Option<&Value>) {
+    match value {
+        Some(value) => claims["hd"] = value.clone(),
+        None => {
+            claims.as_object_mut().unwrap().remove("hd");
+        }
+    }
+}
+
+#[test]
+fn oac_13_a_sign_in_needs_each_required_claim_with_a_permitted_value() {
+    for (name, value, accepted) in hd_cases() {
+        let (fake, world) = google_with_domains(&["example.com", "example.org"]);
+        let mut browser = Browser::default();
+        let response = fake.sign_in(&world, &mut browser, |nonce| {
+            let mut claims = google_claims(&world, nonce);
+            set_hd(&mut claims, value.as_ref());
+            claims
+        });
+        if accepted {
+            assert_eq!(location(&response), WELCOME, "{name}");
+            assert!(world.signed_in(&browser).is_some(), "{name}");
+        } else {
+            assert_eq!(
+                location(&response),
+                world::oops("permission_denied"),
+                "{name}"
+            );
+            // No write: no user, no identity and no session.
+            assert!(world.find_user("ada@example.com").is_none(), "{name}");
+            assert!(world.identity("google", GOOGLE_SUBJECT).is_none(), "{name}");
+            assert_eq!(world.signed_in(&browser), None, "{name}");
+        }
+    }
+}
+
+#[test]
+fn oac_13_a_refused_sign_in_does_not_change_the_identity_or_its_tokens() {
+    let (fake, world) = google_with_domains(&["example.com"]);
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        google_claims(&world, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+    let before = world.identity("google", GOOGLE_SUBJECT).unwrap();
+    world
+        .ports
+        .clock
+        .advance(core::time::Duration::from_mins(1));
+    let mut browser = Browser::default();
+    let response = fake.sign_in(&world, &mut browser, |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims["hd"] = json!("other.example");
+        claims["email"] = json!("new@example.com");
+        claims
+    });
+    assert_eq!(location(&response), world::oops("permission_denied"));
+    let after = world.identity("google", GOOGLE_SUBJECT).unwrap();
+    assert_eq!(after.updated_at, before.updated_at);
+    assert_eq!(after.email, before.email);
+    assert_eq!(after.tokens, before.tokens);
+    assert_eq!(world.signed_in(&browser), None);
+}
+
+#[test]
+fn oac_13_a_link_needs_each_required_claim() {
+    for (name, value, accepted) in hd_cases() {
+        let (fake, world) = google_with_domains(&["example.com", "example.org"]);
+        let user = world.user(1, true);
+        let mut browser = world.session_browser(user, 1);
+        let response = fake.round_trip_at(
+            &world,
+            &mut browser,
+            "/v1/user/identities/google/link",
+            |nonce| {
+                let mut claims = google_claims(&world, nonce);
+                set_hd(&mut claims, value.as_ref());
+                claims
+            },
+        );
+        if accepted {
+            assert_eq!(location(&response), WELCOME, "{name}");
+            assert_eq!(
+                world.identity("google", GOOGLE_SUBJECT).unwrap().user_id,
+                user
+            );
+        } else {
+            assert_eq!(
+                location(&response),
+                world::oops("permission_denied"),
+                "{name}"
+            );
+            assert!(world.identity("google", GOOGLE_SUBJECT).is_none(), "{name}");
+            assert!(world.identities(user).is_empty(), "{name}");
+        }
+    }
+}
+
+/// Gives the time of the last authentication of each session of `user`.
+fn authenticated_at(world: &World, user: UserId) -> Vec<pqauth_types::Timestamp> {
+    use pqauth_core::session::SessionStore as _;
+    let rows = world::run(world.ports.store.list_sessions(user, world.now())).unwrap();
+    rows.into_iter()
+        .map(|(session, _)| session.authenticated_at)
+        .collect()
+}
+
+#[test]
+fn oac_13_a_step_up_needs_each_required_claim() {
+    for (name, value, accepted) in hd_cases() {
+        let (fake, world) = google_with_domains(&["example.com", "example.org"]);
+        let mut browser = Browser::default();
+        let response = fake.sign_in(&world, &mut browser, |nonce| google_claims(&world, nonce));
+        assert_eq!(location(&response), WELCOME);
+        let user = user_of(&world, "ada@example.com");
+        world
+            .ports
+            .clock
+            .advance(core::time::Duration::from_mins(20));
+        let before = authenticated_at(&world, user);
+        let response = fake.round_trip_at(
+            &world,
+            &mut browser,
+            "/v1/reauthenticate/oauth/google",
+            |nonce| {
+                let mut claims = google_claims(&world, nonce);
+                set_hd(&mut claims, value.as_ref());
+                claims
+            },
+        );
+        if accepted {
+            assert_eq!(location(&response), WELCOME, "{name}");
+            assert!(authenticated_at(&world, user)[0] > before[0], "{name}");
+        } else {
+            assert_eq!(
+                location(&response),
+                world::oops("permission_denied"),
+                "{name}"
+            );
+            assert_eq!(authenticated_at(&world, user), before, "{name}");
+        }
+    }
+}
+
+#[test]
+fn oac_13_each_required_claim_applies() {
+    let fake = common();
+    let world = world_with(&fake, microsoft(Common), |config| {
+        world::provider(config, "microsoft").required_claims = vec![
+            ("tid".to_owned(), vec![TENANT_A.to_owned()]),
+            ("ver".to_owned(), vec!["2.0".to_owned()]),
+        ];
+    });
+    for (tenant, version, accepted) in [
+        (TENANT_A, "2.0", true),
+        (TENANT_B, "2.0", false),
+        (TENANT_A, "1.0", false),
+    ] {
+        let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            let mut claims = ms_claims(&world, tenant, nonce);
+            claims["ver"] = json!(version);
+            claims["sub"] = json!(format!("{tenant}-{version}"));
+            claims
+        });
+        let expected = if accepted {
+            String::from(WELCOME)
+        } else {
+            world::oops("permission_denied")
+        };
+        assert_eq!(location(&response), expected, "{tenant} {version}");
+    }
+}
+
+#[test]
+fn oac_13_the_builder_refuses_required_claims_for_an_oauth_2_provider() {
+    let hd = || vec![("hd".to_owned(), vec!["example.com".to_owned()])];
+    let mut github = ProviderConfig::public(pqauth_oauth_client::GITHUB, "client-id");
+    github.required_claims = hd();
+    assert_eq!(refused_settings(github, |_| {}), ["required_claims"]);
+    let mut google = ProviderConfig::public(pqauth_oauth_client::GOOGLE, "client-id");
+    google.required_claims = hd();
+    assert_eq!(refused_settings(google, |_| {}), [""; 0]);
+    // A claim with no name or with no permitted value.
+    for claims in [
+        vec![(String::new(), vec!["x".to_owned()])],
+        vec![("hd".to_owned(), Vec::new())],
+    ] {
+        let mut google = ProviderConfig::public(pqauth_oauth_client::GOOGLE, "client-id");
+        google.required_claims = claims;
+        assert_eq!(refused_settings(google, |_| {}), ["required_claims"]);
+    }
+}

@@ -37,6 +37,15 @@ pub struct ProviderConfig {
     pub scopes: Vec<String>,
     /// The scopes that a client can ask for in the request. The default is none.
     pub optional_scopes: Vec<String>,
+    /// The claims that the ID token must have, each with the texts that it can have (OAC-13).
+    /// The default is none. Examples are `hd` for a domain of Google Workspace and `tid` for
+    /// the permitted tenants of Microsoft.
+    ///
+    /// An ID token with no such claim, or with a value that is not one of the texts, gives
+    /// `permission_denied` in a sign-in, a link and a step-up. The comparison is exact. Only an
+    /// `OpenID` Connect provider has an ID token. Thus the builder refuses this setting for an
+    /// OAuth 2 provider, and also a claim with no name or with no text.
+    pub required_claims: Vec<(String, Vec<String>)>,
 }
 
 impl ProviderConfig {
@@ -65,6 +74,7 @@ impl ProviderConfig {
             require_email: true,
             scopes: Vec::new(),
             optional_scopes: Vec::new(),
+            required_claims: Vec::new(),
         }
     }
 
@@ -86,6 +96,20 @@ impl ProviderConfig {
             }
         }
         scopes
+    }
+
+    /// Gives `true` if the claims of a verified ID token have each required claim with one of
+    /// its texts (OAC-13).
+    pub(crate) fn has_required_claims(
+        &self,
+        claims: &serde_json::Map<String, serde_json::Value>,
+    ) -> bool {
+        self.required_claims.iter().all(|(name, values)| {
+            claims
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|value| values.iter().any(|permitted| permitted == value))
+        })
     }
 
     /// Gives the name of the first setting that is not correct.
@@ -111,6 +135,15 @@ impl ProviderConfig {
             Some("client_secret")
         } else if !scopes {
             Some("scopes")
+        } else if !self.required_claims.is_empty()
+            && (oidc.is_none()
+                || self
+                    .required_claims
+                    .iter()
+                    .any(|(name, values)| name.is_empty() || values.is_empty()))
+        {
+            // OAC-13: an OAuth 2 provider has no ID token.
+            Some("required_claims")
         } else {
             oidc.and_then(|oidc| oidc_problem(oidc, classical))
                 // OAC-12: the support of `form_post` comes with Apple (OAC-7).
