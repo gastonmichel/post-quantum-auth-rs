@@ -748,7 +748,10 @@ fn oac_12_ses_5_the_auth_time_of_a_step_up_is_not_before_the_start() {
             (Some(json!(start + 5)), true),
             (None, true),
             (Some(json!(start.to_string())), false),
-            (Some(json!(start as f64 + 0.5)), false),
+            (
+                Some(serde_json::from_str(&format!("{start}.5")).unwrap()),
+                false,
+            ),
             (Some(json!(-1)), false),
             (Some(json!(null)), false),
         ]
