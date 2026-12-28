@@ -1,0 +1,426 @@
+//! The discovery document of an `OpenID` Connect provider, the fetch of its key set, and the
+//! cache of the two (OAC-11).
+//!
+//! [`ProviderMetadata::from_json`] reads a discovery document. [`ProviderCache`] keeps the
+//! document and the key set of each issuer for one hour. The cache holds only public data. No
+//! error and no `Debug` form of this module shows a text of the provider.
+
+use core::fmt;
+use core::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use pqauth_core::ports::{OutboundMethod, OutboundRequest};
+use pqauth_core::{Auth, AuthError};
+use pqauth_types::Timestamp;
+
+use pqauth_codec::origin::Origin;
+use pqauth_core::ports::UrlSource;
+use pqauth_jose::parse_object;
+use serde_json::{Map, Value};
+
+use crate::client::{headers, send, unavailable};
+use crate::id_token::ProviderKeys;
+use crate::provider::{is_endpoint, origin_of};
+use crate::support::now;
+
+/// The maximum length of a discovery document, in bytes (OAC-11).
+pub const MAX_DOCUMENT_LEN: usize = 256 * 1024;
+
+/// The path of the discovery document after the issuer (`OpenID` Connect Discovery, section 4).
+const WELL_KNOWN: &str = "/.well-known/openid-configuration";
+
+/// Gives `true` for an issuer that pqauth accepts: an HTTPS URL with no query and no fragment
+/// that also obeys the rules for an endpoint (OAC-11).
+pub(crate) fn is_issuer(issuer: &str) -> bool {
+    is_endpoint(issuer) && !issuer.contains('?')
+}
+
+/// Gives the address of the discovery document of `issuer` (OAC-11).
+pub(crate) fn document_url(issuer: &str) -> String {
+    let base = issuer.strip_suffix('/').unwrap_or(issuer);
+    format!("{base}{WELL_KNOWN}")
+}
+
+/// An address of a discovery document, with the source of the address (OAC-11, ADP-7).
+///
+/// The `Debug` form does not show the address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    url: String,
+    source: UrlSource,
+}
+
+impl Endpoint {
+    /// Gives the address.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Gives the source of the address. It is [`UrlSource::Configuration`] only for the origin
+    /// of the issuer and for the origins that the provider definition names.
+    #[must_use]
+    pub fn source(&self) -> UrlSource {
+        self.source
+    }
+}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The values of a discovery document that pqauth reads (OAC-11).
+///
+/// The document does not change the algorithms of the provider definition, and it cannot
+/// turn off PKCE or the nonce. Thus pqauth reads no other member. The `Debug` form shows no
+/// address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderMetadata {
+    authorization_endpoint: Endpoint,
+    token_endpoint: Endpoint,
+    jwks_uri: Endpoint,
+    userinfo_endpoint: Option<Endpoint>,
+    iss_parameter_supported: bool,
+}
+
+impl ProviderMetadata {
+    /// Reads a discovery document of `issuer` (OAC-11).
+    ///
+    /// `origins` are the origins that the provider definition names in addition to the origin
+    /// of the issuer.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError`] for a document that is too large, that is not correct JSON, that has
+    /// a different issuer, that does not have a necessary member, or that has an address that
+    /// is not correct.
+    pub fn from_json(
+        bytes: &[u8],
+        issuer: &str,
+        origins: &[Origin],
+    ) -> Result<Self, DocumentError> {
+        if bytes.len() > MAX_DOCUMENT_LEN {
+            return Err(DocumentError::TooLarge);
+        }
+        let issuer_origin = is_issuer(issuer)
+            .then(|| origin_of(issuer))
+            .flatten()
+            .ok_or(DocumentError::Issuer)?;
+        let object = parse_object(bytes).map_err(|_| DocumentError::Malformed)?;
+        if text(&object, "issuer")? != Some(issuer) {
+            return Err(DocumentError::Issuer);
+        }
+        let address = |name: &str| -> Result<Option<Endpoint>, DocumentError> {
+            let Some(url) = text(&object, name)? else {
+                return Ok(None);
+            };
+            let origin = is_endpoint(url)
+                .then(|| origin_of(url))
+                .flatten()
+                .ok_or(DocumentError::Endpoint)?;
+            let source = if origin == issuer_origin || origins.contains(&origin) {
+                UrlSource::Configuration
+            } else {
+                UrlSource::Outside
+            };
+            Ok(Some(Endpoint {
+                url: url.to_owned(),
+                source,
+            }))
+        };
+        let necessary =
+            |name: &str| address(name).and_then(|value| value.ok_or(DocumentError::MissingMember));
+        let iss_parameter_supported =
+            match object.get("authorization_response_iss_parameter_supported") {
+                None => false,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => return Err(DocumentError::Malformed),
+            };
+        Ok(Self {
+            authorization_endpoint: necessary("authorization_endpoint")?,
+            token_endpoint: necessary("token_endpoint")?,
+            jwks_uri: necessary("jwks_uri")?,
+            userinfo_endpoint: address("userinfo_endpoint")?,
+            iss_parameter_supported,
+        })
+    }
+
+    /// Gives `authorization_endpoint`.
+    #[must_use]
+    pub fn authorization_endpoint(&self) -> &Endpoint {
+        &self.authorization_endpoint
+    }
+
+    /// Gives `token_endpoint`.
+    #[must_use]
+    pub fn token_endpoint(&self) -> &Endpoint {
+        &self.token_endpoint
+    }
+
+    /// Gives `jwks_uri`.
+    #[must_use]
+    pub fn jwks_uri(&self) -> &Endpoint {
+        &self.jwks_uri
+    }
+
+    /// Gives `userinfo_endpoint`, if the document has it.
+    #[must_use]
+    pub fn userinfo_endpoint(&self) -> Option<&Endpoint> {
+        self.userinfo_endpoint.as_ref()
+    }
+
+    /// Gives `authorization_response_iss_parameter_supported`. It is `false` when the document
+    /// does not have it.
+    #[must_use]
+    pub fn iss_parameter_supported(&self) -> bool {
+        self.iss_parameter_supported
+    }
+}
+
+impl fmt::Debug for ProviderMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderMetadata")
+            .field("iss_parameter_supported", &self.iss_parameter_supported)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Gives the text member `name`, or `None` if the member is absent. A member of a different
+/// type, also `null`, is an error.
+fn text<'a>(object: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, DocumentError> {
+    match object.get(name) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(DocumentError::Malformed),
+    }
+}
+
+/// Why [`ProviderMetadata::from_json`] refused a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DocumentError {
+    /// The document is longer than 256 KiB.
+    TooLarge,
+    /// The text is not a JSON object with no duplicate member name, or a member has a
+    /// different type.
+    Malformed,
+    /// The `issuer` is not exactly the issuer of the configuration, or the issuer of the
+    /// configuration is not correct.
+    Issuer,
+    /// A necessary member is missing.
+    MissingMember,
+    /// An address is not an HTTPS URL with no fragment and with a correct authority.
+    Endpoint,
+}
+
+impl fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => "the discovery document is longer than 256 KiB",
+            Self::Malformed => "the discovery document is not a JSON object",
+            Self::Issuer => "the issuer of the discovery document is not the issuer",
+            Self::MissingMember => "the discovery document does not have a necessary member",
+            Self::Endpoint => "an address of the discovery document is not correct",
+        })
+    }
+}
+
+impl std::error::Error for DocumentError {}
+
+/// The time that a document and a key set are valid after the fetch: one hour (OAC-11).
+pub const LIFETIME: Duration = Duration::from_hours(1);
+
+/// A value of the cache with the time of its fetch.
+#[derive(Clone)]
+struct Fetched<T> {
+    value: Arc<T>,
+    at: Timestamp,
+}
+
+impl<T> Fetched<T> {
+    /// Gives the value if it is valid at `now`. At exactly one hour after the fetch, the value
+    /// is not valid. A fetch in the future is not valid (OAC-11).
+    fn valid_at(&self, now: Timestamp) -> Option<Arc<T>> {
+        let age = now.unix_micros().checked_sub(self.at.unix_micros())?;
+        let lifetime = i64::try_from(LIFETIME.as_micros()).ok()?;
+        (0..lifetime)
+            .contains(&age)
+            .then(|| Arc::clone(&self.value))
+    }
+}
+
+/// The values of one issuer.
+#[derive(Default)]
+struct Entry {
+    document: Option<Fetched<ProviderMetadata>>,
+    keys: Option<Fetched<ProviderKeys>>,
+}
+
+/// The cache of the discovery documents and of the key sets (OAC-11).
+///
+/// The cache is in memory and holds only public data. It has one entry for each issuer. A
+/// clone shares the entries with the original. Thus an application that makes `Auth` again
+/// for each request, as on Workers, can keep one cache and give it to each configuration.
+#[derive(Clone, Default)]
+pub struct ProviderCache {
+    entries: Arc<Mutex<HashMap<String, Entry>>>,
+}
+
+impl ProviderCache {
+    /// Makes an empty cache. It sends no request.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Locks the entries. A poisoned lock gives the entries: each change of an entry is
+    /// complete before the lock ends.
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives the discovery document of `provider`. The cache fetches it if it has no valid
+    /// document (OAC-11). No lock is held during the request.
+    ///
+    /// # Errors
+    ///
+    /// `unavailable` for each failure of the fetch.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the routes of an OpenID Connect provider use it (OAC-11)"
+        )
+    )]
+    pub(crate) async fn document(
+        &self,
+        auth: &Auth,
+        provider: Discovery<'_>,
+    ) -> Result<Arc<ProviderMetadata>, AuthError> {
+        let now = now(auth)?;
+        let cached = self
+            .lock()
+            .get(provider.issuer)
+            .and_then(|entry| entry.document.as_ref()?.valid_at(now));
+        if let Some(document) = cached {
+            return Ok(document);
+        }
+        let body = get(
+            auth,
+            &document_url(provider.issuer),
+            UrlSource::Configuration,
+        )
+        .await?;
+        let document = ProviderMetadata::from_json(&body, provider.issuer, provider.origins)
+            .map_err(|_| unavailable())?;
+        let value = Arc::new(document);
+        let fetched = Fetched {
+            value: Arc::clone(&value),
+            at: now,
+        };
+        let mut entries = self.lock();
+        entries
+            .entry(provider.issuer.to_owned())
+            .or_default()
+            .document = Some(fetched);
+        Ok(value)
+    }
+
+    /// Gives the key set of `provider`. The cache fetches it if it has no valid key set
+    /// (OAC-11). No lock is held during the request.
+    ///
+    /// # Errors
+    ///
+    /// `unavailable` for each failure of a fetch.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the routes of an OpenID Connect provider use it (OAC-11)"
+        )
+    )]
+    pub(crate) async fn keys(
+        &self,
+        auth: &Auth,
+        provider: Discovery<'_>,
+    ) -> Result<Arc<ProviderKeys>, AuthError> {
+        let now = now(auth)?;
+        let cached = self
+            .lock()
+            .get(provider.issuer)
+            .and_then(|entry| entry.keys.as_ref()?.valid_at(now));
+        match cached {
+            Some(keys) => Ok(keys),
+            None => self.fetch_keys(auth, provider, now).await,
+        }
+    }
+
+    /// Fetches the key set of `provider` and keeps it with the time `now`. A failure does not
+    /// change the cache.
+    async fn fetch_keys(
+        &self,
+        auth: &Auth,
+        provider: Discovery<'_>,
+        now: Timestamp,
+    ) -> Result<Arc<ProviderKeys>, AuthError> {
+        let document = self.document(auth, provider).await?;
+        let jwks = document.jwks_uri();
+        let body = get(auth, jwks.url(), jwks.source()).await?;
+        let value = Arc::new(ProviderKeys::from_json(&body).map_err(|_| unavailable())?);
+        let fetched = Fetched {
+            value: Arc::clone(&value),
+            at: now,
+        };
+        let mut entries = self.lock();
+        entries.entry(provider.issuer.to_owned()).or_default().keys = Some(fetched);
+        Ok(value)
+    }
+}
+
+/// Sends a `GET` request to `url`, and gives the body of an answer with the status 200.
+async fn get(auth: &Auth, url: &str, url_source: UrlSource) -> Result<Vec<u8>, AuthError> {
+    let request = OutboundRequest {
+        method: OutboundMethod::Get,
+        url: url.to_owned(),
+        headers: headers(None),
+        body: Vec::new(),
+        url_source,
+    };
+    // `send` refuses a body of more than 256 KiB.
+    let response = send(auth, request).await?;
+    if response.status != 200 {
+        return Err(unavailable());
+    }
+    Ok(response.body)
+}
+
+impl fmt::Debug for ProviderCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderCache")
+            .field("entries", &self.lock().len())
+            .finish()
+    }
+}
+
+/// The provider of a request to the cache: the issuer and the origins that the provider
+/// definition names in addition to the origin of the issuer (OAC-11).
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the routes of an OpenID Connect provider use it (OAC-11)"
+    )
+)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Discovery<'a> {
+    pub(crate) issuer: &'a str,
+    pub(crate) origins: &'a [Origin],
+}
+
+#[cfg(test)]
+mod tests;

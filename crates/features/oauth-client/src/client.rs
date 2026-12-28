@@ -56,7 +56,10 @@ pub(crate) fn unavailable() -> AuthError {
     AuthError::new(ErrorCode::Unavailable)
 }
 
-async fn send(auth: &Auth, request: OutboundRequest) -> Result<OutboundResponse, AuthError> {
+pub(crate) async fn send(
+    auth: &Auth,
+    request: OutboundRequest,
+) -> Result<OutboundResponse, AuthError> {
     let client = auth.http_client().ok_or_else(internal)?;
     let response = client
         .send(request)
@@ -68,7 +71,7 @@ async fn send(auth: &Auth, request: OutboundRequest) -> Result<OutboundResponse,
     Ok(response)
 }
 
-fn headers(authorization: Option<String>) -> Vec<(String, String)> {
+pub(crate) fn headers(authorization: Option<String>) -> Vec<(String, String)> {
     let mut headers = vec![
         (String::from("accept"), String::from("application/json")),
         // GitHub refuses a request with no user agent.

@@ -1,0 +1,797 @@
+//! The tests of the discovery document, of the key set fetch and of the cache (OAC-11).
+
+use pqauth_codec::origin::Origin;
+use pqauth_core::ports::UrlSource;
+use serde_json::{Value, json};
+
+use super::*;
+
+const ISSUER: &str = "https://issuer.example";
+
+fn document() -> Value {
+    json!({
+        "issuer": ISSUER,
+        "authorization_endpoint": "https://issuer.example/authorize",
+        "token_endpoint": "https://issuer.example/token",
+        "jwks_uri": "https://issuer.example/jwks",
+        "userinfo_endpoint": "https://issuer.example/userinfo",
+        "authorization_response_iss_parameter_supported": true,
+    })
+}
+
+fn read_with(
+    value: &Value,
+    issuer: &str,
+    origins: &[Origin],
+) -> Result<ProviderMetadata, DocumentError> {
+    ProviderMetadata::from_json(value.to_string().as_bytes(), issuer, origins)
+}
+
+fn read(value: &Value) -> Result<ProviderMetadata, DocumentError> {
+    read_with(value, ISSUER, &[])
+}
+
+fn with(name: &str, member: Value) -> Value {
+    let mut value = document();
+    value[name] = member;
+    value
+}
+
+fn without(name: &str) -> Value {
+    let mut value = document();
+    value.as_object_mut().unwrap().remove(name);
+    value
+}
+
+#[test]
+fn oac_11_the_issuer_is_an_https_url_with_no_query_and_no_fragment() {
+    for issuer in [
+        ISSUER,
+        "https://issuer.example/",
+        "https://issuer.example/tenant",
+        "https://issuer.example/tenant/",
+        "https://issuer.example:8443/tenant",
+    ] {
+        assert!(is_issuer(issuer), "{issuer}");
+    }
+    for issuer in [
+        "http://issuer.example",
+        "https://issuer.example?x=1",
+        "https://issuer.example/tenant?x",
+        "https://issuer.example#x",
+        "https://issuer.example/#",
+        "https://user@issuer.example",
+        "https://ISSUER.example",
+        "https://issuer.example/a b",
+        "issuer.example",
+        "",
+    ] {
+        assert!(!is_issuer(issuer), "{issuer}");
+    }
+}
+
+#[test]
+fn oac_11_the_address_of_the_document_is_the_issuer_with_no_slash_at_its_end() {
+    let cases = [
+        (
+            ISSUER,
+            "https://issuer.example/.well-known/openid-configuration",
+        ),
+        (
+            "https://issuer.example/",
+            "https://issuer.example/.well-known/openid-configuration",
+        ),
+        (
+            "https://issuer.example/tenant",
+            "https://issuer.example/tenant/.well-known/openid-configuration",
+        ),
+        (
+            "https://issuer.example/tenant/",
+            "https://issuer.example/tenant/.well-known/openid-configuration",
+        ),
+    ];
+    for (issuer, url) in cases {
+        assert_eq!(document_url(issuer), url, "{issuer}");
+    }
+}
+
+#[test]
+fn oac_11_a_correct_document_gives_the_five_values() {
+    let metadata = read(&document()).unwrap();
+    assert_eq!(
+        metadata.authorization_endpoint().url(),
+        "https://issuer.example/authorize"
+    );
+    assert_eq!(
+        metadata.token_endpoint().url(),
+        "https://issuer.example/token"
+    );
+    assert_eq!(metadata.jwks_uri().url(), "https://issuer.example/jwks");
+    assert_eq!(
+        metadata.userinfo_endpoint().unwrap().url(),
+        "https://issuer.example/userinfo"
+    );
+    assert!(metadata.iss_parameter_supported());
+
+    let metadata = read(&without("userinfo_endpoint")).unwrap();
+    assert!(metadata.userinfo_endpoint().is_none());
+    let metadata = read(&without("authorization_response_iss_parameter_supported")).unwrap();
+    assert!(!metadata.iss_parameter_supported());
+}
+
+#[test]
+fn oac_11_the_issuer_of_the_document_must_be_exactly_the_issuer_of_the_configuration() {
+    for issuer in [
+        "https://issuer.example/",
+        "https://other.example",
+        "https://ISSUER.example",
+        "https://issuer.example:443",
+        "http://issuer.example",
+        "",
+    ] {
+        assert_eq!(
+            read(&with("issuer", json!(issuer))),
+            Err(DocumentError::Issuer),
+            "{issuer}"
+        );
+    }
+    assert_eq!(read(&without("issuer")), Err(DocumentError::Issuer));
+    assert_eq!(
+        read(&with("issuer", json!(null))),
+        Err(DocumentError::Malformed)
+    );
+    // The configuration with a slash at its end needs the document with the same slash.
+    let slash = "https://issuer.example/tenant/";
+    let value = with("issuer", json!(slash));
+    assert!(read_with(&value, slash, &[]).is_ok());
+    assert_eq!(
+        read_with(&value, "https://issuer.example/tenant", &[]),
+        Err(DocumentError::Issuer)
+    );
+    // An issuer of the configuration that is not correct gives no document.
+    let query = "https://issuer.example?x";
+    let value = with("issuer", json!(query));
+    assert_eq!(read_with(&value, query, &[]), Err(DocumentError::Issuer));
+}
+
+#[test]
+fn oac_11_the_first_three_members_are_necessary() {
+    for name in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
+        assert_eq!(
+            read(&without(name)),
+            Err(DocumentError::MissingMember),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn oac_11_a_member_of_a_different_type_makes_the_document_not_valid() {
+    for name in [
+        "authorization_endpoint",
+        "token_endpoint",
+        "jwks_uri",
+        "userinfo_endpoint",
+    ] {
+        for member in [json!(null), json!(1), json!(["https://issuer.example/x"])] {
+            assert_eq!(
+                read(&with(name, member)),
+                Err(DocumentError::Malformed),
+                "{name}"
+            );
+        }
+    }
+    for member in [json!(null), json!("true"), json!(1)] {
+        let value = with("authorization_response_iss_parameter_supported", member);
+        assert_eq!(read(&value), Err(DocumentError::Malformed));
+    }
+}
+
+#[test]
+fn oac_11_each_address_obeys_the_rules_for_an_endpoint() {
+    for name in [
+        "authorization_endpoint",
+        "token_endpoint",
+        "jwks_uri",
+        "userinfo_endpoint",
+    ] {
+        for url in [
+            "http://issuer.example/x",
+            "https://issuer.example/x#f",
+            "https://issuer.example/x#",
+            "https://user@issuer.example/x",
+            "https://user:pass@issuer.example/x",
+            "https://issuer.example/a b",
+            "/x",
+            "",
+        ] {
+            assert_eq!(
+                read(&with(name, json!(url))),
+                Err(DocumentError::Endpoint),
+                "{name} {url}"
+            );
+        }
+    }
+}
+
+#[test]
+fn oac_11_the_document_is_one_json_object_with_no_duplicate_member() {
+    let duplicate = r#"{"issuer":"https://issuer.example","issuer":"https://issuer.example","authorization_endpoint":"https://issuer.example/a","token_endpoint":"https://issuer.example/t","jwks_uri":"https://issuer.example/j"}"#;
+    assert_eq!(
+        ProviderMetadata::from_json(duplicate.as_bytes(), ISSUER, &[]),
+        Err(DocumentError::Malformed)
+    );
+    let inner = r#"{"issuer":"https://issuer.example","authorization_endpoint":"https://issuer.example/a","token_endpoint":"https://issuer.example/t","jwks_uri":"https://issuer.example/j","x":{"a":1,"a":2}}"#;
+    assert_eq!(
+        ProviderMetadata::from_json(inner.as_bytes(), ISSUER, &[]),
+        Err(DocumentError::Malformed)
+    );
+    for text in ["", "[]", "null", "\"x\"", "{", "{} {}"] {
+        assert_eq!(
+            ProviderMetadata::from_json(text.as_bytes(), ISSUER, &[]),
+            Err(DocumentError::Malformed),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn oac_11_the_document_has_256_kib_or_less() {
+    let fill = |len: usize| {
+        let mut value = document();
+        let base = value.to_string().len() + r#","x":"""#.len();
+        value["x"] = json!("a".repeat(len - base));
+        let text = value.to_string();
+        assert_eq!(text.len(), len);
+        text
+    };
+    let text = fill(MAX_DOCUMENT_LEN);
+    assert!(ProviderMetadata::from_json(text.as_bytes(), ISSUER, &[]).is_ok());
+    let text = fill(MAX_DOCUMENT_LEN + 1);
+    assert_eq!(
+        ProviderMetadata::from_json(text.as_bytes(), ISSUER, &[]),
+        Err(DocumentError::TooLarge)
+    );
+}
+
+#[test]
+fn oac_11_the_document_does_not_change_the_algorithms_pkce_or_the_nonce() {
+    let mut value = document();
+    value["id_token_signing_alg_values_supported"] = json!(["none", "HS256"]);
+    value["code_challenge_methods_supported"] = json!([]);
+    value["claims_parameter_supported"] = json!(true);
+    // pqauth reads no such member. Thus the values are the same as with no such member.
+    assert_eq!(read(&value).unwrap(), read(&document()).unwrap());
+}
+
+#[test]
+fn oac_11_only_the_origin_of_the_issuer_and_the_named_origins_are_from_the_configuration() {
+    let named = [Origin::parse("https://oauth2.example").unwrap()];
+    let value = with("issuer", json!("https://issuer.example/tenant"));
+    let metadata = read_with(&value, "https://issuer.example/tenant", &named);
+    assert_eq!(
+        metadata.unwrap().token_endpoint().source(),
+        UrlSource::Configuration
+    );
+
+    let fixed = |url: &str| {
+        let mut value = with("jwks_uri", json!(url));
+        value["issuer"] = json!("https://issuer.example/tenant");
+        read_with(&value, "https://issuer.example/tenant", &named)
+            .map(|metadata| metadata.jwks_uri().source())
+    };
+    assert_eq!(
+        fixed("https://issuer.example/jwks"),
+        Ok(UrlSource::Configuration)
+    );
+    assert_eq!(
+        fixed("https://issuer.example/other/jwks"),
+        Ok(UrlSource::Configuration)
+    );
+    assert_eq!(
+        fixed("https://oauth2.example/certs"),
+        Ok(UrlSource::Configuration)
+    );
+    for url in [
+        "https://issuer.example.attacker.example/jwks",
+        "https://issuer.example:8443/jwks",
+        "https://oauth2.example:444/certs",
+        "https://sub.issuer.example/jwks",
+        "https://169.254.169.254/latest",
+        "https://localhost/jwks",
+        "https://attacker.example/jwks",
+    ] {
+        assert_eq!(fixed(url), Ok(UrlSource::Outside), "{url}");
+    }
+}
+
+#[test]
+fn oac_11_the_debug_form_of_the_values_shows_no_text_of_the_provider() {
+    let value = with(
+        "token_endpoint",
+        json!("https://issuer.example/text-of-the-idp"),
+    );
+    let metadata = read(&value).unwrap();
+    let text = format!("{metadata:?} {:?}", metadata.token_endpoint());
+    assert!(!text.contains("text-of-the-idp"), "{text}");
+    assert!(!text.contains("issuer.example"), "{text}");
+}
+
+// The requests and the cache.
+
+use core::future::Future;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use core::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use pqauth_core::ports::{
+    BoxFuture, HttpClient, HttpClientError, OutboundMethod, OutboundRequest, OutboundResponse,
+};
+use pqauth_core::{Auth, ErrorCode};
+use pqauth_testkit::{TestPorts, now_or_never};
+
+const DOCUMENT_URL: &str = "https://issuer.example/.well-known/openid-configuration";
+const JWKS_URL: &str = "https://issuer.example/jwks";
+const HOUR: Duration = Duration::from_hours(1);
+const SECOND: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct IdpState {
+    answers: HashMap<String, (u16, Vec<u8>)>,
+    requests: Vec<OutboundRequest>,
+    held: bool,
+}
+
+/// A provider for the tests. Its answers can change, and it can hold its answers.
+#[derive(Clone, Default)]
+struct Idp(Arc<Mutex<IdpState>>);
+
+impl Idp {
+    fn raw(&self, url: &str, status: u16, body: impl Into<Vec<u8>>) {
+        let mut state = self.0.lock().unwrap();
+        state.answers.insert(url.to_owned(), (status, body.into()));
+    }
+
+    fn json(&self, url: &str, value: &Value) {
+        self.raw(url, 200, value.to_string());
+    }
+
+    fn remove(&self, url: &str) {
+        self.0.lock().unwrap().answers.remove(url);
+    }
+
+    fn hold(&self, held: bool) {
+        self.0.lock().unwrap().held = held;
+    }
+
+    fn requests(&self) -> Vec<(String, UrlSource)> {
+        let state = self.0.lock().unwrap();
+        let requests = state.requests.iter();
+        requests.map(|r| (r.url.clone(), r.url_source)).collect()
+    }
+
+    fn count(&self, url: &str) -> usize {
+        self.requests().iter().filter(|(u, _)| u == url).count()
+    }
+
+    /// The provider of the tests: the document of [`ISSUER`] and one key.
+    fn standard() -> Self {
+        let idp = Self::default();
+        idp.json(DOCUMENT_URL, &document());
+        idp.json(JWKS_URL, &key_set(&["k1"]));
+        idp
+    }
+}
+
+impl HttpClient for Idp {
+    fn send(
+        &self,
+        req: OutboundRequest,
+    ) -> BoxFuture<'_, Result<OutboundResponse, HttpClientError>> {
+        assert_eq!(req.method, OutboundMethod::Get);
+        let mut state = self.0.lock().unwrap();
+        let answer = state.answers.get(&req.url).cloned();
+        state.requests.push(req);
+        drop(state);
+        let mut result = Some(
+            answer.map_or(Err(HttpClientError::Transport), |(status, body)| {
+                Ok(OutboundResponse {
+                    status,
+                    headers: Vec::new(),
+                    body,
+                })
+            }),
+        );
+        let shared = Arc::clone(&self.0);
+        Box::pin(core::future::poll_fn(move |_| {
+            if shared.lock().unwrap().held {
+                Poll::Pending
+            } else {
+                Poll::Ready(result.take().unwrap())
+            }
+        }))
+    }
+}
+
+/// An EC key with the identifier `kid`. The first byte of `x` comes from the identifier.
+fn jwk(kid: &str) -> Value {
+    let x = [kid.bytes().last().unwrap_or(1); 32];
+    json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "kid": kid,
+        "x": pqauth_codec::base64url::encode(&x),
+        "y": pqauth_codec::base64url::encode(&[2; 32]),
+    })
+}
+
+fn key_set(kids: &[&str]) -> Value {
+    json!({ "keys": kids.iter().map(|kid| jwk(kid)).collect::<Vec<_>>() })
+}
+
+fn auth(ports: &TestPorts, idp: &Idp) -> Auth {
+    pqauth_testkit::builder(ports)
+        .unwrap()
+        .http_client(idp.clone())
+        .build()
+        .unwrap()
+}
+
+fn run<F: Future>(future: F) -> F::Output {
+    now_or_never(future).expect("the fakes answer at once")
+}
+
+fn provider() -> Discovery<'static> {
+    Discovery {
+        issuer: ISSUER,
+        origins: &[],
+    }
+}
+
+fn get_document(cache: &ProviderCache, auth: &Auth) -> Result<Arc<ProviderMetadata>, ErrorCode> {
+    run(cache.document(auth, provider())).map_err(|error| error.code())
+}
+
+fn get_keys(cache: &ProviderCache, auth: &Auth) -> Result<Arc<ProviderKeys>, ErrorCode> {
+    run(cache.keys(auth, provider())).map_err(|error| error.code())
+}
+
+#[test]
+fn oac_11_the_cache_fetches_the_document_from_the_address_of_the_issuer() {
+    for (issuer, url) in [
+        (
+            "https://issuer.example/tenant",
+            "https://issuer.example/tenant/.well-known/openid-configuration",
+        ),
+        (
+            "https://issuer.example/tenant/",
+            "https://issuer.example/tenant/.well-known/openid-configuration",
+        ),
+        ("https://issuer.example/", DOCUMENT_URL),
+    ] {
+        let idp = Idp::default();
+        idp.json(url, &with("issuer", json!(issuer)));
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let provider = Discovery {
+            issuer,
+            origins: &[],
+        };
+        assert!(
+            run(cache.document(&auth(&ports, &idp), provider)).is_ok(),
+            "{issuer}"
+        );
+        assert_eq!(idp.requests(), [(url.to_owned(), UrlSource::Configuration)]);
+    }
+}
+
+#[test]
+fn oac_11_a_different_issuer_in_the_fetched_document_gives_unavailable() {
+    for issuer in ["https://issuer.example/", "https://other.example"] {
+        let idp = Idp::default();
+        idp.json(DOCUMENT_URL, &with("issuer", json!(issuer)));
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let error = get_document(&cache, &auth(&ports, &idp)).unwrap_err();
+        assert_eq!(error, ErrorCode::Unavailable, "{issuer}");
+    }
+}
+
+#[test]
+fn oac_11_the_key_set_request_has_the_source_of_the_origin_of_its_address() {
+    let named = [Origin::parse("https://oauth2.example").unwrap()];
+    for (jwks, source) in [
+        ("https://issuer.example/certs", UrlSource::Configuration),
+        ("https://oauth2.example/certs", UrlSource::Configuration),
+        ("https://attacker.example/certs", UrlSource::Outside),
+        (
+            "https://issuer.example.attacker.example/certs",
+            UrlSource::Outside,
+        ),
+        ("https://issuer.example:8443/certs", UrlSource::Outside),
+        ("https://oauth2.example:8443/certs", UrlSource::Outside),
+    ] {
+        let idp = Idp::default();
+        idp.json(DOCUMENT_URL, &with("jwks_uri", json!(jwks)));
+        idp.json(jwks, &key_set(&["k1"]));
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let provider = Discovery {
+            issuer: ISSUER,
+            origins: &named,
+        };
+        let keys = run(cache.keys(&auth(&ports, &idp), provider)).unwrap();
+        assert_eq!(keys.len(), 1);
+        let expected = [
+            (DOCUMENT_URL.to_owned(), UrlSource::Configuration),
+            (jwks.to_owned(), source),
+        ];
+        assert_eq!(idp.requests(), expected, "{jwks}");
+    }
+}
+
+#[test]
+fn oac_11_only_the_status_200_is_an_answer() {
+    for status in [201, 204, 302, 304, 400, 404, 500, 503] {
+        let idp = Idp::standard();
+        idp.raw(DOCUMENT_URL, status, document().to_string());
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let auth = auth(&ports, &idp);
+        assert_eq!(
+            get_document(&cache, &auth).unwrap_err(),
+            ErrorCode::Unavailable,
+            "{status}"
+        );
+
+        let idp = Idp::standard();
+        idp.raw(JWKS_URL, status, key_set(&["k1"]).to_string());
+        let auth = self::auth(&ports, &idp);
+        assert!(get_document(&cache, &auth).is_ok());
+        assert_eq!(
+            get_keys(&cache, &auth).unwrap_err(),
+            ErrorCode::Unavailable,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn oac_11_a_body_of_more_than_256_kib_gives_unavailable() {
+    let fill = |value: &Value, len: usize| {
+        let mut value = value.clone();
+        let base = value.to_string().len() + r#","x":"""#.len();
+        value["x"] = json!("a".repeat(len - base));
+        let text = value.to_string();
+        assert_eq!(text.len(), len);
+        text
+    };
+    for (len, expected) in [(MAX_DOCUMENT_LEN, true), (MAX_DOCUMENT_LEN + 1, false)] {
+        let idp = Idp::standard();
+        idp.raw(DOCUMENT_URL, 200, fill(&document(), len));
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        assert_eq!(
+            get_document(&cache, &auth(&ports, &idp)).is_ok(),
+            expected,
+            "{len}"
+        );
+
+        let idp = Idp::standard();
+        idp.raw(JWKS_URL, 200, fill(&key_set(&["k1"]), len));
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        assert_eq!(
+            get_keys(&cache, &auth(&ports, &idp)).is_ok(),
+            expected,
+            "{len}"
+        );
+    }
+}
+
+#[test]
+fn oac_11_a_body_with_a_duplicate_member_gives_unavailable() {
+    let idp = Idp::standard();
+    let text = document().to_string();
+    let duplicate = text.replacen('{', r#"{"jwks_uri":"https://issuer.example/jwks","#, 1);
+    idp.raw(DOCUMENT_URL, 200, duplicate);
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    assert_eq!(
+        get_document(&cache, &auth(&ports, &idp)).unwrap_err(),
+        ErrorCode::Unavailable
+    );
+
+    let idp = Idp::standard();
+    idp.raw(JWKS_URL, 200, r#"{"keys":[],"keys":[]}"#);
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    assert_eq!(
+        get_keys(&cache, &auth(&ports, &idp)).unwrap_err(),
+        ErrorCode::Unavailable
+    );
+}
+
+#[test]
+fn oac_11_a_failed_request_gives_unavailable() {
+    let idp = Idp::default();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    assert_eq!(
+        get_document(&cache, &auth(&ports, &idp)).unwrap_err(),
+        ErrorCode::Unavailable
+    );
+}
+
+#[test]
+fn oac_11_no_error_and_no_debug_form_shows_a_text_of_the_provider() {
+    let text = "text-of-the-idp";
+    let answers = [
+        (DOCUMENT_URL, 500, text.to_owned()),
+        (
+            DOCUMENT_URL,
+            200,
+            with("issuer", json!(format!("https://{text}.example"))).to_string(),
+        ),
+        (
+            DOCUMENT_URL,
+            200,
+            with("jwks_uri", json!(format!("http://{text}.example"))).to_string(),
+        ),
+        (DOCUMENT_URL, 200, format!("{{\"error\":\"{text}\"}}")),
+        (JWKS_URL, 200, format!("{{\"error\":\"{text}\"}}")),
+        (JWKS_URL, 400, format!("{{\"error\":\"{text}\"}}")),
+    ];
+    for (url, status, body) in answers {
+        let idp = Idp::standard();
+        idp.raw(url, status, body);
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let error = run(cache.keys(&auth(&ports, &idp), provider())).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::Unavailable);
+        let shown = format!("{error:?} {error} {cache:?}");
+        assert!(!shown.contains(text), "{shown}");
+    }
+    let idp = Idp::standard();
+    idp.json(
+        DOCUMENT_URL,
+        &with(
+            "token_endpoint",
+            json!(format!("https://issuer.example/{text}")),
+        ),
+    );
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let metadata = get_keys(&cache, &auth(&ports, &idp)).map(|_| ());
+    assert!(metadata.is_ok());
+    let shown = format!("{cache:?} {:?}", get_document(&cache, &auth(&ports, &idp)));
+    assert!(
+        !shown.contains(text) && !shown.contains("issuer.example"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn oac_11_a_new_cache_sends_no_request() {
+    let idp = Idp::standard();
+    let ports = TestPorts::new();
+    let _auth = auth(&ports, &idp);
+    let cache = ProviderCache::default();
+    let _clone = cache.clone();
+    assert_eq!(idp.requests(), []);
+}
+
+#[test]
+fn oac_11_the_document_and_the_key_set_are_valid_for_one_hour_after_the_fetch() {
+    for (wait, again) in [
+        (HOUR.checked_sub(SECOND).unwrap(), 0),
+        (HOUR, 1),
+        (HOUR + SECOND, 1),
+    ] {
+        let idp = Idp::standard();
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let auth = auth(&ports, &idp);
+        assert!(get_keys(&cache, &auth).is_ok());
+        assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 1));
+        ports.clock.advance(wait);
+        assert!(get_document(&cache, &auth).is_ok());
+        assert!(get_keys(&cache, &auth).is_ok());
+        let counts = (idp.count(DOCUMENT_URL), idp.count(JWKS_URL));
+        assert_eq!(counts, (1 + again, 1 + again), "{wait:?}");
+    }
+}
+
+#[test]
+fn oac_11_the_key_set_has_its_own_time() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(get_document(&cache, &auth).is_ok());
+    ports.clock.advance(HOUR / 2);
+    assert!(get_keys(&cache, &auth).is_ok());
+    ports.clock.advance(HOUR / 2);
+    // The document is one hour old, and the key set is 30 minutes old.
+    assert!(get_keys(&cache, &auth).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 1));
+    assert!(get_document(&cache, &auth).is_ok());
+    assert_eq!(idp.count(DOCUMENT_URL), 2);
+}
+
+#[test]
+fn oac_11_pqauth_never_uses_an_older_value_when_the_provider_does_not_answer() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(get_keys(&cache, &auth).is_ok());
+    ports.clock.advance(HOUR);
+    idp.remove(JWKS_URL);
+    // The document is fetched again, but the key set fails.
+    assert_eq!(get_keys(&cache, &auth).unwrap_err(), ErrorCode::Unavailable);
+    ports.clock.advance(HOUR);
+    idp.remove(DOCUMENT_URL);
+    assert_eq!(
+        get_document(&cache, &auth).unwrap_err(),
+        ErrorCode::Unavailable
+    );
+    assert_eq!(get_keys(&cache, &auth).unwrap_err(), ErrorCode::Unavailable);
+}
+
+#[test]
+fn oac_11_an_entry_with_a_time_in_the_future_is_not_valid() {
+    let idp = Idp::standard();
+    let cache = ProviderCache::new();
+    let (late, early) = (TestPorts::new(), TestPorts::new());
+    late.clock.advance(HOUR / 2);
+    assert!(get_keys(&cache, &auth(&late, &idp)).is_ok());
+    // A clock that is one second before the fetch does not use the entry.
+    early.clock.advance((HOUR / 2).checked_sub(SECOND).unwrap());
+    assert!(get_keys(&cache, &auth(&early, &idp)).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (2, 2));
+}
+
+#[test]
+fn oac_11_one_cache_serves_two_auth_values() {
+    let idp = Idp::standard();
+    let ports = TestPorts::new();
+    let cache = ProviderCache::new();
+    let shared = cache.clone();
+    assert!(get_keys(&cache, &auth(&ports, &idp)).is_ok());
+    // The application makes `Auth` again for the next request, as on Workers.
+    assert!(get_keys(&shared, &auth(&ports, &idp)).is_ok());
+    assert!(get_document(&shared, &auth(&ports, &idp)).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 1));
+    // A different cache fetches again.
+    assert!(get_keys(&ProviderCache::new(), &auth(&ports, &idp)).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (2, 2));
+}
+
+#[test]
+fn oac_11_the_cache_has_one_entry_for_each_issuer() {
+    let idp = Idp::standard();
+    let other = "https://other.example";
+    let other_url = "https://other.example/.well-known/openid-configuration";
+    idp.json(other_url, &with("issuer", json!(other)));
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(get_document(&cache, &auth).is_ok());
+    let provider = Discovery {
+        issuer: other,
+        origins: &[],
+    };
+    assert!(run(cache.document(&auth, provider)).is_ok());
+    assert!(run(cache.document(&auth, provider)).is_ok());
+    assert!(get_document(&cache, &auth).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(other_url)), (1, 1));
+}
+
+#[test]
+fn oac_11_two_requests_can_fetch_the_same_missing_entry_at_the_same_time() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    idp.hold(true);
+    let mut first = pin!(cache.document(&auth, provider()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(first.as_mut().poll(&mut cx).is_pending());
+    // The first request is in progress. The cache holds no lock, thus a second call runs.
+    idp.hold(false);
+    assert!(get_document(&cache, &auth).is_ok());
+    let Poll::Ready(result) = first.as_mut().poll(&mut cx) else {
+        panic!("the first request must end");
+    };
+    assert!(result.is_ok());
+    assert_eq!(idp.count(DOCUMENT_URL), 2);
+    assert!(get_document(&cache, &auth).is_ok());
+    assert_eq!(idp.count(DOCUMENT_URL), 2);
+}
