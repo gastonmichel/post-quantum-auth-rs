@@ -27,6 +27,8 @@ use serde_json::Value;
 pub const ISSUER: &str = "https://accounts.example.com";
 /// The client identifier of the oracle.
 pub const CLIENT: &str = "client-1";
+/// The other client identifier that the oracle permits in `aud` and in `azp`.
+pub const PERMITTED: &str = "android-client";
 /// The nonce of the oracle.
 pub const NONCE: &str = "n-0S6_WzA2Mj";
 /// The time of the oracle, in seconds since the Unix epoch.
@@ -79,7 +81,9 @@ fn verify(data: &[u8], classical: Option<&dyn ForeignVerifier>) -> bool {
     };
     let keys = ProviderKeys::from_json(KEYS.as_bytes()).unwrap();
     let now = Timestamp::from_unix_micros(i64::try_from(NOW).unwrap() * 1_000_000).unwrap();
-    let expected = Expected::new(&ALL, ISSUER, CLIENT, NONCE, Duration::from_secs(600), now);
+    let permitted = [PERMITTED];
+    let expected = Expected::new(&ALL, ISSUER, CLIENT, NONCE, Duration::from_secs(600), now)
+        .with_permitted_clients(&permitted);
     let Ok(verified) = id_token::verify(token, &keys, classical, &expected) else {
         return false;
     };
@@ -102,8 +106,22 @@ fn verify(data: &[u8], classical: Option<&dyn ForeignVerifier>) -> bool {
     // The claims obey OAC-10.
     assert_eq!(claims["iss"], ISSUER);
     assert_eq!(claims["nonce"], NONCE);
-    let aud = &claims["aud"];
-    assert!(aud == CLIENT || aud.as_array().unwrap().iter().any(|item| item == CLIENT));
+    // aud is one text or a list of texts. It contains the client, and each value is the client
+    // or the permitted client. With more than one value, azp is present.
+    let is_client = |value: &Value| value == CLIENT || value == PERMITTED;
+    let audiences: Vec<&Value> = match &claims["aud"] {
+        Value::Array(items) => items.iter().collect(),
+        item => vec![item],
+    };
+    assert!(audiences.iter().any(|aud| *aud == CLIENT));
+    assert!(audiences.iter().all(|aud| is_client(aud)));
+    match claims.get("azp") {
+        None => assert!(audiences.len() <= 1),
+        Some(azp) => assert!(is_client(azp)),
+    }
+    if let Some(nbf) = claims.get("nbf") {
+        assert!(nbf.as_u64().unwrap() <= NOW + 60);
+    }
     let exp = claims["exp"].as_u64().unwrap();
     let iat = claims["iat"].as_u64().unwrap();
     assert!(NOW < exp.saturating_add(60));
@@ -144,7 +162,57 @@ pub fn key_set(data: &[u8]) {
         .as_array()
         .expect("an accepted key set must have a keys array");
     assert!(items.len() <= MAX_KEYS);
-    assert!(keys.len() <= items.len());
+    assert_eq!(keys.len(), items.iter().filter(|item| usable(item)).count());
+}
+
+/// Gives `true` if pqauth must keep the key (OAC-10). This function reads the key again with
+/// the rules of the record, without the code under test.
+fn usable(item: &Value) -> bool {
+    let Some(key) = item.as_object() else {
+        return false;
+    };
+    let text = |name: &str| key.get(name).and_then(Value::as_str);
+    let len = |name: &str| {
+        text(name)
+            .and_then(|value| base64url::decode(value).ok())
+            .map(|bytes| bytes.len())
+    };
+    let private = ["d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"];
+    if private.iter().any(|name| key.contains_key(*name)) {
+        return false;
+    }
+    if key.contains_key("use") && text("use") != Some("sig") {
+        return false;
+    }
+    if let Some(ops) = key.get("key_ops") {
+        let correct = [
+            serde_json::json!(["verify"]),
+            serde_json::json!(["verify", "sign"]),
+            serde_json::json!(["sign", "verify"]),
+        ];
+        if !correct.contains(ops) {
+            return false;
+        }
+    }
+    if key.get("kid").is_some_and(|kid| !kid.is_string()) {
+        return false;
+    }
+    let alg = key.get("alg").map(Value::as_str);
+    let alg_is = |names: &[&str]| alg.is_none_or(|alg| alg.is_some_and(|alg| names.contains(&alg)));
+    match (text("kty"), text("crv")) {
+        (Some("AKP"), _) => match alg {
+            Some(Some("ML-DSA-44")) => len("pub") == Some(1312),
+            Some(Some("ML-DSA-65")) => len("pub") == Some(1952),
+            Some(Some("ML-DSA-87")) => len("pub") == Some(2592),
+            _ => false,
+        },
+        (Some("RSA"), _) => alg_is(&["RS256", "PS256"]) && len("n").is_some() && len("e").is_some(),
+        (Some("EC"), Some("P-256")) => {
+            alg_is(&["ES256"]) && len("x") == Some(32) && len("y") == Some(32)
+        }
+        (Some("OKP"), Some("Ed25519")) => alg_is(&["EdDSA"]) && len("x") == Some(32),
+        _ => false,
+    }
 }
 
 /// Gives `true` if the key set has a key that pqauth can use. The corpus test uses it.

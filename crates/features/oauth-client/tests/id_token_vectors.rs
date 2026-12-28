@@ -145,3 +145,58 @@ fn oac_10_the_rfc_8037_ed25519_signature_verifies_through_the_real_verifier() {
     // The payload of RFC 8037 is the text "Example of Ed25519 signing", not a JSON object.
     assert_signature(&format!("{input}.{signature}"), &keys, "joe", Check::Claims);
 }
+
+/// Verifies `token` with the real verifier and a key set of several keys.
+fn verify_set(token: &str, keys: &[serde_json::Value]) -> Result<(), IdTokenError> {
+    let keys = ProviderKeys::from_json(json!({ "keys": keys }).to_string().as_bytes()).unwrap();
+    let now = Timestamp::from_unix_micros(1_300_819_000 * 1_000_000).unwrap();
+    let expected = Expected::new(
+        &ALL,
+        "joe",
+        "client-1",
+        "nonce",
+        Duration::from_secs(600),
+        now,
+    );
+    id_token::verify(token, &keys, Some(&ClassicalJose::new()), &expected).map(|_| ())
+}
+
+/// Encodes bytes in base64url without padding.
+fn b64url(bytes: &[u8]) -> String {
+    pqauth_codec::base64url::encode(bytes)
+}
+
+#[test]
+fn oac_10_an_rsa_key_that_the_verifier_refuses_does_not_fit() {
+    let (n, input, signature) = RFC_7515_RS256;
+    let token = format!("{input}.{signature}");
+    let good = json!({ "kty": "RSA", "n": n, "e": "AQAB" });
+    // An odd modulus of 1,024 bits: CRY-14 refuses it.
+    let mut short = vec![0xc5; 128];
+    short[127] |= 1;
+    let weak = json!({ "kty": "RSA", "n": b64url(&short), "e": "AQAB" });
+    // The token has no kid. Only the good key fits, thus the signature verifies.
+    assert_eq!(
+        verify_set(&token, &[weak.clone(), good]),
+        Err(IdTokenError::Invalid(Check::Audience))
+    );
+    assert_eq!(verify_set(&token, &[weak]), Err(IdTokenError::NoKeyFits));
+}
+
+#[test]
+fn oac_10_a_p256_point_that_is_not_on_the_curve_does_not_fit() {
+    let (x, y, input, signature) = RFC_7515_ES256;
+    let token = format!("{input}.{signature}");
+    let good = json!({ "kty": "EC", "crv": "P-256", "x": x, "y": y });
+    let mut bad_y = pqauth_codec::base64url::decode(y).unwrap();
+    bad_y[31] ^= 1;
+    let off_curve = json!({ "kty": "EC", "crv": "P-256", "x": x, "y": b64url(&bad_y) });
+    assert_eq!(
+        verify_set(&token, &[off_curve.clone(), good]),
+        Err(IdTokenError::Invalid(Check::Audience))
+    );
+    assert_eq!(
+        verify_set(&token, &[off_curve]),
+        Err(IdTokenError::NoKeyFits)
+    );
+}

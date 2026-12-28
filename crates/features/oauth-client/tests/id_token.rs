@@ -753,15 +753,140 @@ fn oac_10_the_signature_is_examined_before_the_claims() {
     assert_eq!(result(&token, &set), invalid(Check::Signature));
 }
 
+/// The detail of each failure. The texts are fixed here, thus a change of a text in the code
+/// makes the test fail.
+const DETAILS: [(IdTokenError, &str); 20] = [
+    (
+        IdTokenError::NoKeyFits,
+        "no key of the provider fits the ID token",
+    ),
+    (
+        IdTokenError::Invalid(Check::TooLarge),
+        "the ID token is longer than 16 KiB",
+    ),
+    (
+        IdTokenError::Invalid(Check::Malformed),
+        "the ID token is not a compact JWS",
+    ),
+    (
+        IdTokenError::Invalid(Check::Algorithm),
+        "the algorithm of the ID token is not permitted",
+    ),
+    (
+        IdTokenError::Invalid(Check::NoVerifier),
+        "the algorithm of the ID token needs the classical verifier",
+    ),
+    (
+        IdTokenError::Invalid(Check::Critical),
+        "the header of the ID token has crit",
+    ),
+    (
+        IdTokenError::Invalid(Check::Type),
+        "the typ of the ID token is not JWT",
+    ),
+    (
+        IdTokenError::Invalid(Check::AmbiguousKey),
+        "more than one key fits the ID token",
+    ),
+    (
+        IdTokenError::Invalid(Check::Signature),
+        "the signature of the ID token is not correct",
+    ),
+    (
+        IdTokenError::Invalid(Check::Claims),
+        "the payload of the ID token is not a JSON object",
+    ),
+    (
+        IdTokenError::Invalid(Check::Issuer),
+        "the iss of the ID token is not the issuer of the provider",
+    ),
+    (
+        IdTokenError::Invalid(Check::Audience),
+        "the aud of the ID token is not the client or a permitted client",
+    ),
+    (
+        IdTokenError::Invalid(Check::AuthorizedParty),
+        "the azp of the ID token is missing or not permitted",
+    ),
+    (
+        IdTokenError::Invalid(Check::Time),
+        "a time of the ID token is missing or is not correct",
+    ),
+    (
+        IdTokenError::Invalid(Check::Expired),
+        "the ID token is expired",
+    ),
+    (
+        IdTokenError::Invalid(Check::IssuedInFuture),
+        "the iat of the ID token is in the future",
+    ),
+    (
+        IdTokenError::Invalid(Check::TooOld),
+        "the iat of the ID token is older than the maximum age",
+    ),
+    (
+        IdTokenError::Invalid(Check::NotYetValid),
+        "the nbf of the ID token is in the future",
+    ),
+    (
+        IdTokenError::Invalid(Check::Nonce),
+        "the nonce of the ID token is not the nonce of the flow",
+    ),
+    (
+        IdTokenError::Invalid(Check::Subject),
+        "the sub of the ID token is not 1 to 255 ASCII characters",
+    ),
+];
+
 #[test]
-fn oac_10_each_failure_is_invalid_token_with_a_detail_that_has_no_data_of_the_token() {
+fn oac_10_each_failure_is_invalid_token_with_a_fixed_detail() {
     use pqauth_core::ErrorCode;
-    let error = pqauth_core::AuthError::from(IdTokenError::Invalid(Check::Signature));
-    assert_eq!(error.code(), ErrorCode::InvalidToken);
-    assert_eq!(error.detail(), Some(Check::Signature.detail()));
-    let error = pqauth_core::AuthError::from(IdTokenError::NoKeyFits);
-    assert_eq!(error.code(), ErrorCode::InvalidToken);
-    assert!(error.detail().is_some());
+    for (error, text) in DETAILS {
+        let error = pqauth_core::AuthError::from(error);
+        assert_eq!(error.code(), ErrorCode::InvalidToken);
+        assert_eq!(error.detail(), Some(text));
+    }
+}
+
+#[test]
+fn oac_10_no_detail_contains_data_of_the_token() {
+    use pqauth_core::ErrorCode;
+    // Each token has the text SECRET in the value that its check refuses.
+    let mut header = ml_header();
+    header["typ"] = json!("SECRET");
+    let mut tokens = vec![
+        ml_sign(&header, &claims()),
+        ml_sign(&json!({ "alg": "SECRET-ALG", "kid": "m1" }), &claims()),
+        ml_sign(
+            &json!({ "alg": "ML-DSA-65", "kid": "SECRET-KID" }),
+            &claims(),
+        ),
+        "SECRET.SECRET".to_owned(),
+    ];
+    for (name, value) in [
+        ("iss", json!("https://SECRET.example")),
+        ("aud", json!("SECRET-AUD")),
+        ("azp", json!("SECRET-AZP")),
+        ("nonce", json!("SECRET-NONCE")),
+        ("sub", json!("SECRET\u{1}")),
+        ("exp", json!("SECRET")),
+    ] {
+        let mut payload = claims();
+        payload[name] = value;
+        tokens.push(ml_sign(&ml_header(), &payload));
+    }
+    let set = keys(vec![ml_jwk("m1")]);
+    let texts: Vec<&str> = DETAILS.iter().map(|(_, text)| *text).collect();
+    for token in &tokens {
+        let error = pqauth_core::AuthError::from(verify(token, &set).unwrap_err());
+        assert_eq!(error.code(), ErrorCode::InvalidToken);
+        let detail = error.detail().unwrap();
+        assert!(texts.contains(&detail), "{detail}");
+        assert!(!detail.contains("SECRET"), "{detail}");
+        for part in token.split('.') {
+            assert!(!detail.contains(part), "{detail}");
+        }
+    }
 }
 
 /// Verifies an ML-DSA token with the claims that `change` makes.
@@ -825,17 +950,61 @@ fn oac_10_aud_contains_the_client_identifier() {
 
 #[test]
 fn oac_10_aud_with_more_than_one_value_and_no_azp_is_refused() {
+    let permitted = ["android-client"];
+    let expected = expected().with_permitted_clients(&permitted);
     assert_eq!(
-        with_claims(|c| c["aud"] = json!([CLIENT, "https://api.example.com"])),
+        with_claims_and(&expected, |c| c["aud"] = json!([CLIENT, "android-client"])),
         invalid(Check::AuthorizedParty)
     );
+    assert_eq!(
+        with_claims_and(&expected, |c| {
+            c["aud"] = json!([CLIENT, "android-client"]);
+            c["azp"] = json!(CLIENT);
+        }),
+        Ok(())
+    );
+}
+
+#[test]
+fn oac_10_each_other_aud_value_is_a_client_identifier_that_the_application_permits() {
+    // An audience that the application does not permit is refused, also with a correct azp.
     assert_eq!(
         with_claims(|c| {
             c["aud"] = json!([CLIENT, "https://api.example.com"]);
             c["azp"] = json!(CLIENT);
         }),
-        Ok(())
+        invalid(Check::Audience)
     );
+    let permitted = ["android-client"];
+    let expected = expected().with_permitted_clients(&permitted);
+    assert_eq!(
+        with_claims_and(&expected, |c| {
+            c["aud"] = json!([CLIENT, "android-client", "https://api.example.com"]);
+            c["azp"] = json!(CLIENT);
+        }),
+        invalid(Check::Audience)
+    );
+}
+
+#[test]
+fn oac_10_aud_is_one_text_or_a_list_of_texts() {
+    let permitted = ["android-client"];
+    let expected = expected().with_permitted_clients(&permitted);
+    for aud in [
+        json!([CLIENT, 42]),
+        json!([CLIENT, null]),
+        json!([CLIENT, [CLIENT]]),
+        json!([CLIENT, { "a": 1 }]),
+    ] {
+        assert_eq!(
+            with_claims_and(&expected, |c| {
+                c["aud"] = aud.clone();
+                c["azp"] = json!(CLIENT);
+            }),
+            invalid(Check::Audience),
+            "{aud}"
+        );
+    }
 }
 
 #[test]
@@ -850,7 +1019,7 @@ fn oac_10_azp_is_a_client_identifier_that_the_application_permits() {
         invalid(Check::AuthorizedParty)
     );
     let permitted = ["android-client", "ios-client"];
-    let expected = expected().with_authorized_parties(&permitted);
+    let expected = expected().with_permitted_clients(&permitted);
     assert_eq!(
         with_claims_and(&expected, |c| c["azp"] = json!("ios-client")),
         Ok(())
@@ -999,7 +1168,7 @@ fn oac_10_the_debug_form_shows_no_token_and_no_nonce() {
     let verified = verify(&token, &set).unwrap();
     let parts: Vec<&str> = token.split('.').collect();
     let permitted = ["android-client"];
-    let expected = expected().with_authorized_parties(&permitted);
+    let expected = expected().with_permitted_clients(&permitted);
     for text in [
         format!("{verified:?}"),
         format!("{expected:?}"),
@@ -1035,5 +1204,111 @@ fn oac_10_ml_dsa_44_and_ml_dsa_87_keys_fit_and_a_wrong_signature_is_refused() {
         // A key of the wrong length is ignored.
         let short = json!({ "kty": "AKP", "alg": name, "kid": "m1", "pub": base64url::encode(&vec![1; 1952]) });
         assert!(keys(vec![short]).is_empty(), "{name}");
+    }
+}
+
+/// The fake verifier, with a count of the calls of `check_key`.
+#[derive(Default)]
+struct CountingVerifier {
+    fake: FakeForeignVerifier,
+    key_checks: std::sync::atomic::AtomicUsize,
+}
+
+impl ForeignVerifier for CountingVerifier {
+    fn supports(&self, alg: ForeignAlg) -> bool {
+        self.fake.supports(alg)
+    }
+
+    fn check_key(
+        &self,
+        alg: ForeignAlg,
+        key: &ForeignKey<'_>,
+    ) -> Result<(), pqauth_core::ports::Invalid> {
+        self.key_checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.fake.check_key(alg, key)
+    }
+
+    fn verify(
+        &self,
+        alg: ForeignAlg,
+        key: &ForeignKey<'_>,
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Result<(), pqauth_core::ports::Invalid> {
+        self.fake.verify(alg, key, msg, sig)
+    }
+}
+
+#[test]
+fn oac_10_the_verifier_examines_only_a_key_that_fits_in_kid_alg_and_type() {
+    let mut ps256 = rsa_jwk("r2");
+    ps256["alg"] = json!("PS256");
+    let set = keys(vec![
+        rsa_jwk("r1"),
+        ps256,
+        rsa_jwk("r3"),
+        ec_jwk("r3"),
+        ed_jwk("o1"),
+    ]);
+    let token = fake_sign(
+        ForeignAlg::Rs256,
+        &rsa_key(),
+        &rs256_header("r3"),
+        &claims(),
+    );
+    let verifier = CountingVerifier::default();
+    assert!(id_token::verify(&token, &set, Some(&verifier), &expected()).is_ok());
+    // Only the RSA key r3 fits. The other keys have a different kid, alg or type.
+    assert_eq!(
+        verifier
+            .key_checks
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+}
+
+#[test]
+fn oac_10_a_key_that_the_fake_verifier_refuses_does_not_fit() {
+    // The fake refuses a key whose first byte is FAKE_BAD_KEY_BYTE.
+    let mut bad_x = ED_X;
+    bad_x[0] = pqauth_testkit::FAKE_BAD_KEY_BYTE;
+    let bad = json!({ "kty": "OKP", "crv": "Ed25519", "x": base64url::encode(&bad_x) });
+    let mut good = ed_jwk("o1");
+    good.as_object_mut().unwrap().remove("kid");
+    let header = json!({ "alg": "EdDSA" });
+    let token = fake_sign(
+        ForeignAlg::EdDsa,
+        &ForeignKey::Ed25519(&ED_X),
+        &header,
+        &claims(),
+    );
+    assert!(verify_classical(&token, &keys(vec![bad.clone(), good])).is_ok());
+    assert_eq!(
+        result(&token, &keys(vec![bad])),
+        Err(IdTokenError::NoKeyFits)
+    );
+}
+
+#[test]
+fn oac_10_key_ops_is_a_list_of_different_texts_with_verify_and_only_sign_as_other_text() {
+    let with_ops = |ops: Value| {
+        let mut jwk = rsa_jwk("r1");
+        jwk["key_ops"] = ops;
+        keys(vec![jwk]).len()
+    };
+    for used in [json!(["verify"]), json!(["sign", "verify"])] {
+        assert_eq!(with_ops(used.clone()), 1, "{used}");
+    }
+    for ignored in [
+        json!(["verify", 42]),
+        json!(["verify", "verify"]),
+        json!(["verify", "encrypt"]),
+        json!(["sign"]),
+        json!([]),
+        json!("verify"),
+        json!(null),
+    ] {
+        assert_eq!(with_ops(ignored.clone()), 0, "{ignored}");
     }
 }

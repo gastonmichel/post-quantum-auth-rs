@@ -40,6 +40,27 @@ fn qa_2_oac_10_the_corpus_has_a_token_and_a_key_set_that_the_oracles_accept() {
     let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fuzz-corpus");
     let read = |name: &str| std::fs::read(corpus.join(name)).expect("the seed must exist");
     assert!(oracles::id_token_is_accepted(&read("oauth_id_token/rs256")));
+    assert!(oracles::id_token_is_accepted(&read(
+        "oauth_id_token/aud-permitted-azp"
+    )));
+    assert!(oracles::id_token_is_accepted(&read(
+        "oauth_id_token/nbf-correct"
+    )));
+    for refused in [
+        "aud-not-permitted",
+        "aud-not-text",
+        "aud-no-azp",
+        "nbf-future",
+    ] {
+        assert!(!oracles::id_token_is_accepted(&read(&format!(
+            "oauth_id_token/{refused}"
+        ))));
+    }
+    for set in ["use-enc", "key-ops", "private-members"] {
+        assert!(oracles::key_set_has_keys(&read(&format!(
+            "oauth_key_set/{set}"
+        ))));
+    }
     assert!(oracles::key_set_has_keys(&read("oauth_key_set/google")));
     assert!(oracles::key_set_has_keys(&read("oauth_key_set/microsoft")));
 }
