@@ -13,10 +13,84 @@ use pqauth_types::Secret;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::config::{ProviderConfig, is_scope};
+use crate::config::{OAuthClientConfig, ProviderConfig, is_scope};
+use crate::discovery::{Discovery, ProviderMetadata};
 use crate::profile::Profile;
 use crate::provider::ClientAuthentication;
 use crate::support::{SecretText, internal};
+
+/// An address of a request of the server, with the source of the address (ADP-7).
+#[derive(Debug, Clone)]
+pub(crate) struct Target {
+    pub(crate) url: String,
+    pub(crate) source: UrlSource,
+}
+
+impl Target {
+    /// Gives an address from the configuration.
+    fn configured(url: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            source: UrlSource::Configuration,
+        }
+    }
+}
+
+/// The effective endpoints of a provider (OAC-4, OAC-11, OAC-12): from the definition for the
+/// OAuth 2 engine, and from the discovery document for an `OpenID` Connect provider.
+#[derive(Debug)]
+pub(crate) struct Endpoints {
+    /// The authorization endpoint. The browser goes to it.
+    pub(crate) authorization: String,
+    pub(crate) token: Target,
+    /// The profile endpoint. For an `OpenID` Connect provider, the userinfo endpoint of the
+    /// document, if it has one.
+    pub(crate) profile: Option<Target>,
+    pub(crate) emails: Option<Target>,
+    /// The discovery document of an `OpenID` Connect provider.
+    pub(crate) document: Option<ProviderMetadata>,
+}
+
+/// Gives the effective endpoints of `provider`. For an `OpenID` Connect provider, the function
+/// gets the discovery document from the cache of `config` (OAC-11).
+///
+/// # Errors
+///
+/// `unavailable` if the server cannot get a correct document.
+pub(crate) async fn endpoints(
+    auth: &Auth,
+    config: &OAuthClientConfig,
+    provider: &ProviderConfig,
+) -> Result<Endpoints, AuthError> {
+    let definition = &provider.definition;
+    let Some(oidc) = &definition.oidc else {
+        return Ok(Endpoints {
+            authorization: definition.authorization_url.clone().into_owned(),
+            token: Target::configured(&definition.token_url),
+            profile: Some(Target::configured(&definition.profile_url)),
+            emails: definition.emails_url.as_deref().map(Target::configured),
+            document: None,
+        });
+    };
+    // The builder refuses an origin that is not correct.
+    let origins = oidc.origins().ok_or_else(internal)?;
+    let discovery = Discovery {
+        issuer: &oidc.issuer,
+        origins: &origins,
+    };
+    let document = config.provider_cache.document(auth, discovery).await?;
+    let target = |endpoint: &crate::discovery::Endpoint| Target {
+        url: endpoint.url().to_owned(),
+        source: endpoint.source(),
+    };
+    Ok(Endpoints {
+        authorization: document.authorization_endpoint().url().to_owned(),
+        token: target(document.token_endpoint()),
+        profile: document.userinfo_endpoint().map(target),
+        emails: None,
+        document: Some(document),
+    })
+}
 
 /// The largest body that the engine reads, in bytes. The HTTP client has its own cap (ADP-7).
 pub(crate) const MAX_BODY: usize = 256 * 1024;
@@ -99,10 +173,12 @@ fn basic(client_id: &str, client_secret: &str) -> String {
     format!("Basic {text}")
 }
 
-/// Sends `fields` to the token endpoint with the authentication of the client (OAC-7).
+/// Sends `fields` to the token endpoint `endpoint` with the authentication of the client
+/// (OAC-7).
 async fn token_request(
     auth: &Auth,
     provider: &ProviderConfig,
+    endpoint: &Target,
     mut fields: Vec<(&str, &str)>,
 ) -> Result<TokenAnswer, AuthError> {
     let secret = provider.client_secret.as_ref().map(Secret::expose_secret);
@@ -126,10 +202,10 @@ async fn token_request(
         auth,
         OutboundRequest {
             method: OutboundMethod::Post,
-            url: provider.definition.token_url.clone().into_owned(),
+            url: endpoint.url.clone(),
             headers,
             body: encode_form(fields).into_bytes(),
-            url_source: UrlSource::Configuration,
+            url_source: endpoint.source,
         },
     )
     .await?;
@@ -201,6 +277,7 @@ fn scope_list(text: &str) -> Vec<String> {
 pub(crate) async fn exchange_code(
     auth: &Auth,
     provider: &ProviderConfig,
+    endpoints: &Endpoints,
     code: &str,
     verifier: &str,
     redirect_uri: &str,
@@ -211,32 +288,37 @@ pub(crate) async fn exchange_code(
         ("redirect_uri", redirect_uri),
         ("code_verifier", verifier),
     ];
-    token_request(auth, provider, fields).await
+    token_request(auth, provider, &endpoints.token, fields).await
 }
 
 /// Gets new tokens with the refresh token (OAC-6).
 pub(crate) async fn refresh(
     auth: &Auth,
     provider: &ProviderConfig,
+    endpoints: &Endpoints,
     refresh_token: &str,
 ) -> Result<TokenAnswer, AuthError> {
     let fields = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
     ];
-    token_request(auth, provider, fields).await
+    token_request(auth, provider, &endpoints.token, fields).await
 }
 
-async fn get_json(auth: &Auth, url: &str, access: &Secret<String>) -> Result<Value, AuthError> {
+pub(crate) async fn get_json(
+    auth: &Auth,
+    target: &Target,
+    access: &Secret<String>,
+) -> Result<Value, AuthError> {
     let authorization = format!("Bearer {}", access.expose_secret());
     let response = send(
         auth,
         OutboundRequest {
             method: OutboundMethod::Get,
-            url: url.to_owned(),
+            url: target.url.clone(),
             headers: headers(Some(authorization)),
             body: Vec::new(),
-            url_source: UrlSource::Configuration,
+            url_source: target.source,
         },
     )
     .await?;
@@ -250,11 +332,13 @@ async fn get_json(auth: &Auth, url: &str, access: &Secret<String>) -> Result<Val
 pub(crate) async fn fetch_profile(
     auth: &Auth,
     provider: &ProviderConfig,
+    endpoints: &Endpoints,
     access: &Secret<String>,
 ) -> Result<Profile, AuthError> {
     let definition = &provider.definition;
-    let profile = get_json(auth, &definition.profile_url, access).await?;
-    let emails = match &definition.emails_url {
+    let profile_url = endpoints.profile.as_ref().ok_or_else(internal)?;
+    let profile = get_json(auth, profile_url, access).await?;
+    let emails = match &endpoints.emails {
         Some(url) => Some(get_json(auth, url, access).await?),
         None => None,
     };

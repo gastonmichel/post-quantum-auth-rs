@@ -25,7 +25,7 @@ use pqauth_crypto::token::{self, SecretToken, TokenKind};
 use pqauth_types::{ChallengeId, Email, IdentityId, Secret, SessionId, Timestamp, UserId};
 use serde::Deserialize;
 
-use crate::client::{TokenAnswer, exchange_code, fetch_profile, unavailable};
+use crate::client::{TokenAnswer, endpoints, exchange_code, fetch_profile, unavailable};
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::profile::Profile;
 use crate::provider::ResponseMode;
@@ -304,15 +304,17 @@ impl Flow<'_> {
         let redirect_uri = self
             .config
             .redirect_uri(auth.base_url(), &provider.definition.id);
+        let endpoints = endpoints(auth, self.config, provider).await?;
         let tokens = exchange_code(
             auth,
             provider,
+            &endpoints,
             code.expose_secret(),
             verifier,
             &redirect_uri,
         )
         .await?;
-        let profile: Profile = fetch_profile(auth, provider, &tokens.access).await?;
+        let profile: Profile = fetch_profile(auth, provider, &endpoints, &tokens.access).await?;
         // OAC-8, CRD-1: a text that is not an address is the same as no address.
         let email = profile.email.as_deref();
         let email = email.and_then(|text| parse_email(text).ok());

@@ -378,13 +378,6 @@ impl ProviderCache {
     /// # Errors
     ///
     /// `unavailable` for each failure of the fetch.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the routes of an OpenID Connect provider use it (OAC-11)"
-        )
-    )]
     pub(crate) async fn document(
         &self,
         auth: &Auth,
@@ -554,13 +547,6 @@ impl fmt::Debug for ProviderCache {
 
 /// The provider of a request to the cache: the issuer and the origins that the provider
 /// definition names in addition to the origin of the issuer (OAC-11).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the routes of an OpenID Connect provider use it (OAC-11)"
-    )
-)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Discovery<'a> {
     pub(crate) issuer: &'a str,

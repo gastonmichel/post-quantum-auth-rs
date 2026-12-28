@@ -10,12 +10,13 @@ use pqauth_core::operation::{ClientState, Operation, OperationId, Reply};
 use pqauth_core::sign_in::{OAUTH_FLOW_COOKIE, OAUTH_FLOW_POST_COOKIE};
 use pqauth_core::step_up::check_weak_step_up;
 use pqauth_core::{AuthError, Cx, ErrorCode, Transport};
-use pqauth_crypto::digest::pkce_s256;
+use pqauth_crypto::digest::{pkce_s256, sha256};
 use pqauth_crypto::seal::{self, SealPurpose};
 use pqauth_crypto::token;
 use pqauth_types::{ChallengeId, SessionId};
 use serde::{Deserialize, Serialize};
 
+use crate::client::endpoints;
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::provider::ResponseMode;
 use crate::store::{LinkStart, OAuthClientStore, OAuthFlow};
@@ -29,6 +30,16 @@ const MAX_TARGET: usize = 2048;
 
 /// The longest login hint in bytes.
 const MAX_LOGIN_HINT: usize = 255;
+
+/// The fixed label of the nonce of a flow (OAC-12).
+const NONCE_LABEL: &[u8] = b"pqauth oauth-client nonce\0";
+
+/// Gives the nonce of the flow with the PKCE verifier `verifier`: the SHA-256 digest of a
+/// fixed label and the verifier, in base64url (OAC-12). Thus the flow table has no column for
+/// it, and the nonce does not show the verifier.
+pub(crate) fn nonce(verifier: &str) -> String {
+    base64url::encode(&sha256(&[NONCE_LABEL, verifier.as_bytes()].concat()))
+}
 
 /// The start of a sign-in with a provider (OAC-1).
 #[derive(Debug)]
@@ -126,7 +137,8 @@ pub(crate) fn flow_cookie(mode: ResponseMode) -> &'static str {
 ///
 /// Returns `not_found` for an unknown provider, `handoff_required` for a client that is not
 /// a browser, `validation_failed` for a target that the rules do not permit, for a scope
-/// that is not on the list and for a long login hint, or an internal error.
+/// that is not on the list and for a long login hint, `unavailable` when the server cannot
+/// get the discovery document of an `OpenID` Connect provider (OAC-12), or an internal error.
 pub async fn start(
     cx: &Cx<'_>,
     config: &OAuthClientConfig,
@@ -206,6 +218,8 @@ async fn start_flow(
         return Err(invalid("login_hint"));
     }
 
+    // OAC-12: the server gets the discovery document before it stores the flow.
+    let endpoints = endpoints(auth, config, provider).await?;
     let now = now(auth)?;
     let (state, verifier, binding) = (new_token(auth)?, new_token(auth)?, new_token(auth)?);
     let id = new_id(auth, now, ChallengeId::new)?;
@@ -241,12 +255,21 @@ async fn start_flow(
     };
     store.create_flow(&challenge, &flow).await?;
 
+    // OAC-12: an `OpenID` Connect flow always has a nonce.
+    let nonce = endpoints
+        .document
+        .as_ref()
+        .map(|_| nonce(verifier.expose_secret()));
     let url = authorization_url(
         provider,
+        &endpoints.authorization,
         &config.redirect_uri(auth.base_url(), &provider.definition.id),
         &scopes.join(" "),
-        state.expose_secret(),
-        &base64url::encode(&pkce_s256(verifier.expose_secret())),
+        &FlowValues {
+            state: state.expose_secret(),
+            code_challenge: &base64url::encode(&pkce_s256(verifier.expose_secret())),
+            nonce: nonce.as_deref(),
+        },
         input.login_hint.as_deref(),
         step_up.is_some(),
     );
@@ -298,13 +321,21 @@ fn scopes<'a>(
     Ok(scopes)
 }
 
-/// Makes the URL of the authorization request with PKCE S256 (OAC-1, RFC 7636).
+/// The values of one flow in the authorization request.
+struct FlowValues<'a> {
+    state: &'a str,
+    code_challenge: &'a str,
+    /// The nonce of an `OpenID` Connect flow (OAC-12).
+    nonce: Option<&'a str>,
+}
+
+/// Makes the URL of the authorization request at `endpoint` with PKCE S256 (OAC-1, RFC 7636).
 fn authorization_url(
     provider: &ProviderConfig,
+    endpoint: &str,
     redirect_uri: &str,
     scope: &str,
-    state: &str,
-    code_challenge: &str,
+    values: &FlowValues<'_>,
     login_hint: Option<&str>,
     authenticate_again: bool,
 ) -> String {
@@ -313,10 +344,13 @@ fn authorization_url(
         ("response_type", "code"),
         ("client_id", provider.client_id.as_str()),
         ("redirect_uri", redirect_uri),
-        ("state", state),
-        ("code_challenge", code_challenge),
+        ("state", values.state),
+        ("code_challenge", values.code_challenge),
         ("code_challenge_method", "S256"),
     ];
+    if let Some(nonce) = values.nonce {
+        fields.push(("nonce", nonce));
+    }
     if !scope.is_empty() {
         fields.push(("scope", scope));
     }
@@ -330,14 +364,6 @@ fn authorization_url(
         // SES-5: the provider must ask the person again. Some providers ignore the parameter.
         fields.push(("max_age", "0"));
     }
-    let separator = if definition.authorization_url.contains('?') {
-        '&'
-    } else {
-        '?'
-    };
-    format!(
-        "{}{separator}{}",
-        definition.authorization_url,
-        encode_form(fields)
-    )
+    let separator = if endpoint.contains('?') { '&' } else { '?' };
+    format!("{endpoint}{separator}{}", encode_form(fields))
 }
