@@ -5,6 +5,7 @@ use pqauth_core::ConfigProblem;
 use pqauth_core::feature::FeatureId;
 use pqauth_types::Secret;
 
+use crate::discovery::ProviderCache;
 use crate::provider::ProviderDefinition;
 
 /// One provider with the data of the client registration (OAC-4, OAC-7).
@@ -128,6 +129,10 @@ pub struct OAuthClientConfig {
     /// The page of the application that asks for a second factor (API-7). The redirect adds
     /// the query `?challenge=`. The default is `/sign-in/challenge`.
     pub challenge_page: String,
+    /// The cache of the discovery documents and of the key sets (OAC-11). The default is a
+    /// new empty cache. An application that makes `Auth` again for each request, for example
+    /// on Workers, keeps one cache and gives a clone to each configuration.
+    pub provider_cache: ProviderCache,
 }
 
 impl OAuthClientConfig {
@@ -139,6 +144,7 @@ impl OAuthClientConfig {
             redirect_origins: TrustedOrigins::default(),
             error_page: String::from("/sign-in/error"),
             challenge_page: String::from("/sign-in/challenge"),
+            provider_cache: ProviderCache::default(),
         }
     }
 

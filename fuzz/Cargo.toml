@@ -150,3 +150,10 @@ path = "fuzz_targets/oauth_key_set.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "oauth_discovery_document"
+path = "fuzz_targets/oauth_discovery_document.rs"
+test = false
+doc = false
+bench = false

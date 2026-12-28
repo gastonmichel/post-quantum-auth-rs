@@ -213,6 +213,52 @@
   <p class="alt"><b>Rejected</b> To refuse a complete key set because of one unknown key: providers add keys of new types without a notice. To take the algorithm from the header alone.</p>
 </article>
 
+<article class="decision" id="OAC-11">
+  <header><span class="id">OAC-11</span><span class="chip agreed">Agreed</span><h3>The discovery document and the key set of a provider</h3></header>
+  <p>OAC-3 and OAC-4 give the rule: the discovery URL configures a provider, and pqauth caches the key set for a limited time. These details are from 2026-12-28.</p>
+  <p><strong>The discovery document:</strong></p>
+  <ul>
+    <li>The configuration has the issuer. It is an HTTPS URL with no query and no fragment. The builder refuses a different value.</li>
+    <li>The issuer also obeys the other rules for an endpoint below. Thus it has no user name. pqauth sends no request for an issuer that is not correct.</li>
+    <li>The address of the document is the issuer with no slash at its end, and then <code>/.well-known/openid-configuration</code> (OpenID Connect Discovery, section 4).</li>
+    <li>The <code>issuer</code> in the document must be exactly the issuer of the configuration.</li>
+    <li>pqauth reads <code>authorization_endpoint</code>, <code>token_endpoint</code>, <code>jwks_uri</code>, <code>userinfo_endpoint</code> and <code>authorization_response_iss_parameter_supported</code>. The first three are necessary.</li>
+    <li>A member of a different type, also <code>null</code>, makes the document not valid. pqauth ignores the other members.</li>
+    <li>The document does not change the algorithms of the provider definition. It also cannot turn off PKCE or the nonce.</li>
+  </ul>
+  <p><strong>The addresses in the document:</strong></p>
+  <ul>
+    <li>Each address obeys the rules for an endpoint in the configuration: HTTPS, no fragment and no user name. The host has only lowercase letters, and the default port <code>443</code> is not in the address.</li>
+    <li>An address with the origin of the issuer is a URL from the configuration. The definition of the provider can name more such origins, for example <code>https://oauth2.googleapis.com</code> for Google.</li>
+    <li>Each other address is a URL from outside the configuration (<a href="../08-adapters.html#ADP-7">ADP-7</a>). Thus a document cannot send a request of the server to a private address. On Workers, the client refuses such a URL, thus the definition must name its origin.</li>
+    <li>pqauth examines the origin again for each configuration that uses the document. Thus two configurations with one cache can name different origins.</li>
+  </ul>
+  <p><strong>The requests:</strong></p>
+  <ul>
+    <li><code>build</code> sends no request. The first sign-in fetches the document and the key set. Thus an application starts also when a provider is not in operation.</li>
+    <li>Only the status 200 is an answer. The body has 256 KiB or less, and it is one JSON object with no duplicate member name.</li>
+    <li>Each failure gives <code>unavailable</code>. The error has no text of the provider.</li>
+  </ul>
+  <p><strong>The cache:</strong></p>
+  <ul>
+    <li>The cache is in memory. It has one entry for each issuer in the configuration. It holds only public data.</li>
+    <li>The cache is a value that the application can make and give to more than one <code>Auth</code> value. This is necessary on Workers, because the application makes <code>Auth</code> again for each request. With no such value, the feature makes its own cache.</li>
+    <li>A document and a key set are valid for one hour after the fetch. pqauth never uses an older value, also when the provider does not answer. Thus a key that the provider removed is not valid for more than one hour.</li>
+    <li>The time of a value is the time immediately before its own request. An answer never replaces a value with a later time. At exactly one hour after this time, the value is not valid.</li>
+    <li>An entry with a time in the future is not valid. The time comes from the clock port.</li>
+    <li>A key set belongs to the <code>jwks_uri</code> that gave it. If a new document has a different <code>jwks_uri</code>, pqauth does not use the earlier key set. Thus pqauth always gets a valid document before it uses a key set.</li>
+    <li>When pqauth stores a value, it deletes the entries that have no valid value and no minute limit in effect. Thus issuers that no configuration uses do not fill the memory.</li>
+    <li>If no key fits a token, pqauth fetches the key set again one time and examines the token again (OAC-3).</li>
+    <li>For one issuer, this second fetch starts at most one time in each minute. The minute starts immediately before the request for the key set. Thus a person cannot use incorrect tokens to send many requests to the provider. During this minute, such a token gives <code>invalid_token</code>.</li>
+    <li>A time of the last second fetch in the future does not stop a second fetch, because a time in the future is not valid.</li>
+    <li>If the second fetch fails, the key set in the cache stays until its time ends, and the answer is <code>unavailable</code>.</li>
+    <li>Two requests can fetch the same missing entry at the same time. pqauth does not hold a lock during a request.</li>
+    <li>A request uses the document that was valid at its start, and the answer that it gets for this document. This applies also if a different request gets a new document in that time. The timeout of the HTTP client limits this time.</li>
+    <li>pqauth reads the clock again while it holds the lock, before it examines or changes an entry. Thus a time of a different request is not in the future because of a delay.</li>
+  </ul>
+  <p class="alt"><b>Rejected</b> The lifetime from the header <code>Cache-Control</code>, because the provider then controls how long a removed key is valid. A cache in the database, because it adds a table for public data. An old key set when the provider does not answer.</p>
+</article>
+
 <h2>Routes</h2>
 <div class="scroll"><table>
 <thead><tr><th>Method and path</th><th>Necessary access</th><th>Result</th></tr></thead>

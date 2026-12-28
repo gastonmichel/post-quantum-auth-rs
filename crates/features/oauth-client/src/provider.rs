@@ -150,12 +150,7 @@ impl ProviderDefinition {
         ]
         .into_iter()
         .flatten()
-        .all(|url| {
-            url.starts_with("https://")
-                && url.bytes().all(|byte| byte.is_ascii_graphic())
-                && !url.contains('#')
-                && origin_of(url).is_some()
-        })
+        .all(|url| is_endpoint(url))
     }
 
     /// Gives the origin that sends the form of a `form_post` provider (OAC-1, API-5).
@@ -166,8 +161,17 @@ impl ProviderDefinition {
     }
 }
 
+/// Gives `true` for an HTTPS URL of visible ASCII with no fragment and with an authority in the
+/// canonical form. Each endpoint of a provider obeys this rule (OAC-4, OAC-11).
+pub(crate) fn is_endpoint(url: &str) -> bool {
+    url.starts_with("https://")
+        && url.bytes().all(|byte| byte.is_ascii_graphic())
+        && !url.contains('#')
+        && origin_of(url).is_some()
+}
+
 /// Gives the origin of an HTTPS URL, if its authority is in the canonical form.
-fn origin_of(url: &str) -> Option<Origin> {
+pub(crate) fn origin_of(url: &str) -> Option<Origin> {
     let host = url.strip_prefix("https://")?.split(['/', '?']).next()?;
     Origin::parse(&format!("https://{host}")).ok()
 }

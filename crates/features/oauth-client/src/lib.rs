@@ -18,6 +18,7 @@
 mod callback;
 mod client;
 mod config;
+pub mod discovery;
 mod feature;
 pub mod id_token;
 pub mod identities;

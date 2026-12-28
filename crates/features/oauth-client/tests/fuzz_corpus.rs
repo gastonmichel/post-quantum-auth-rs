@@ -11,9 +11,10 @@ use std::path::PathBuf;
 type Oracle = fn(&[u8]);
 
 /// The fuzz targets, with the oracle of each target.
-const TARGETS: [(&str, Oracle); 2] = [
+const TARGETS: [(&str, Oracle); 3] = [
     ("oauth_id_token", oracles::id_token),
     ("oauth_key_set", oracles::key_set),
+    ("oauth_discovery_document", oracles::discovery_document),
 ];
 
 #[test]
@@ -62,4 +63,25 @@ fn qa_2_oac_10_the_corpus_has_a_token_and_a_key_set_that_the_oracles_accept() {
     }
     assert!(oracles::key_set_has_keys(&read("oauth_key_set/google")));
     assert!(oracles::key_set_has_keys(&read("oauth_key_set/microsoft")));
+}
+
+/// The corpus has discovery documents that the oracle accepts, with each source of an address.
+/// Thus the fuzzer starts from inputs that reach the checks of the addresses (OAC-11).
+#[test]
+fn qa_2_oac_11_the_corpus_has_discovery_documents_that_the_oracle_accepts() {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fuzz-corpus");
+    let read = |name: &str| std::fs::read(corpus.join(name)).expect("the seed must exist");
+    for name in ["standard", "google-like", "outside-origin", "other-port"] {
+        let data = read(&format!("oauth_discovery_document/{name}"));
+        assert!(oracles::discovery_document_is_accepted(&data), "{name}");
+    }
+    for name in [
+        "issuer-with-slash",
+        "duplicate-issuer",
+        "missing-jwks",
+        "user-name",
+    ] {
+        let data = read(&format!("oauth_discovery_document/{name}"));
+        assert!(!oracles::discovery_document_is_accepted(&data), "{name}");
+    }
 }

@@ -220,3 +220,70 @@ pub fn key_set_has_keys(data: &[u8]) -> bool {
     key_set(data);
     ProviderKeys::from_json(data).is_ok_and(|keys| !keys.is_empty())
 }
+
+/// The origin that the provider definition of the oracle names, in addition to the origin of
+/// [`ISSUER`] (OAC-11).
+pub const NAMED_ORIGIN: &str = "https://oauth2.example.com";
+
+/// Gives the origin of an HTTPS URL as a text: the scheme and the authority.
+fn origin_text(url: &str) -> String {
+    let rest = url.strip_prefix("https://").unwrap();
+    let authority = rest.split(['/', '?']).next().unwrap();
+    format!("https://{authority}")
+}
+
+/// Reads a discovery document of [`ISSUER`] with the named origin [`NAMED_ORIGIN`].
+fn discovery_document_of(data: &[u8]) -> Option<pqauth_oauth_client::discovery::ProviderMetadata> {
+    use pqauth_codec::origin::Origin;
+    use pqauth_oauth_client::discovery::ProviderMetadata;
+    let named = [Origin::parse(NAMED_ORIGIN).unwrap()];
+    ProviderMetadata::from_json(data, ISSUER, &named).ok()
+}
+
+/// An accepted discovery document is a JSON object of 256 KiB or less with the issuer of the
+/// configuration. Each address obeys the rules for an endpoint. Only an address on the origin
+/// of the issuer or on the named origin is from the configuration (OAC-11).
+pub fn discovery_document(data: &[u8]) {
+    use pqauth_core::ports::UrlSource;
+    use pqauth_oauth_client::discovery::{Endpoint, MAX_DOCUMENT_LEN};
+    let Some(metadata) = discovery_document_of(data) else {
+        return;
+    };
+    assert!(data.len() <= MAX_DOCUMENT_LEN);
+    let value: Value = serde_json::from_slice(data).expect("an accepted document must be JSON");
+    assert_eq!(value["issuer"], ISSUER);
+    let check = |name: &str, endpoint: &Endpoint| {
+        let url = endpoint.url();
+        assert_eq!(value[name], url, "{name}");
+        assert!(url.starts_with("https://"), "{url}");
+        assert!(!url.contains('#'), "{url}");
+        assert!(url.bytes().all(|byte| byte.is_ascii_graphic()), "{url}");
+        let origin = origin_text(url);
+        assert!(!origin.contains('@'), "{url}");
+        let trusted = origin == origin_text(ISSUER) || origin == NAMED_ORIGIN;
+        let expected = if trusted {
+            UrlSource::Configuration
+        } else {
+            UrlSource::Outside
+        };
+        assert_eq!(endpoint.source(), expected, "{url}");
+    };
+    check("authorization_endpoint", metadata.authorization_endpoint());
+    check("token_endpoint", metadata.token_endpoint());
+    check("jwks_uri", metadata.jwks_uri());
+    match metadata.userinfo_endpoint() {
+        Some(endpoint) => check("userinfo_endpoint", endpoint),
+        None => assert!(value.get("userinfo_endpoint").is_none()),
+    }
+    let iss = value.get("authorization_response_iss_parameter_supported");
+    assert_eq!(
+        metadata.iss_parameter_supported(),
+        iss.is_some_and(|iss| iss == true)
+    );
+}
+
+/// Gives `true` if the oracle accepts the discovery document. The corpus test uses it.
+pub fn discovery_document_is_accepted(data: &[u8]) -> bool {
+    discovery_document(data);
+    discovery_document_of(data).is_some()
+}

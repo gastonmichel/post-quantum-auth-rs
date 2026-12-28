@@ -1,0 +1,1 @@
+{"issuer":"https://accounts.example.com","issuer":"https://accounts.example.com","authorization_endpoint":"https://accounts.example.com/authorize","token_endpoint":"https://accounts.example.com/token","jwks_uri":"https://accounts.example.com/jwks"}
