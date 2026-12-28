@@ -390,11 +390,15 @@ impl ProviderCache {
         auth: &Auth,
         provider: Discovery<'_>,
     ) -> Result<ProviderMetadata, AuthError> {
-        let now = now(auth)?;
-        let cached = self
-            .lock()
-            .get(provider.issuer)
-            .and_then(|entry| entry.document.as_ref()?.valid_at(now));
+        // The clock is read while the lock is held (OAC-11).
+        let (now, cached) = {
+            let entries = self.lock();
+            let now = now(auth)?;
+            let cached = entries
+                .get(provider.issuer)
+                .and_then(|entry| entry.document.as_ref()?.valid_at(now));
+            (now, cached)
+        };
         if let Some(document) = cached {
             return document.for_provider(provider);
         }
@@ -415,8 +419,8 @@ impl ProviderCache {
             value: Arc::clone(&value),
             at: now,
         };
-        let present = support::now(auth)?;
         let mut entries = self.lock();
+        let present = support::now(auth)?;
         let entry = entries.entry(provider.issuer.to_owned()).or_default();
         Fetched::store(&mut entry.document, fetched, present);
         delete_old(&mut entries, present);
@@ -436,12 +440,15 @@ impl ProviderCache {
     ) -> Result<Arc<ProviderKeys>, AuthError> {
         // A key set belongs to the `jwks_uri` of the valid document (OAC-11).
         let document = self.document(auth, provider).await?;
-        let now = now(auth)?;
-        let cached = self
-            .lock()
-            .get(provider.issuer)
-            .and_then(|entry| entry.keys.as_ref()?.valid_at(now))
-            .filter(|set| set.uri == document.jwks_uri().url());
+        let (now, cached) = {
+            let entries = self.lock();
+            let now = now(auth)?;
+            let cached = entries
+                .get(provider.issuer)
+                .and_then(|entry| entry.keys.as_ref()?.valid_at(now))
+                .filter(|set| set.uri == document.jwks_uri().url());
+            (now, cached)
+        };
         match cached {
             Some(set) => Ok(Arc::clone(&set.keys)),
             None => self.fetch_keys(auth, provider, &document, now).await,
@@ -481,15 +488,15 @@ impl ProviderCache {
         // one issuer (OAC-3, OAC-11). The minute starts immediately before the request for the
         // key set, thus after the request for the document.
         let document = self.document(auth, provider).await?;
-        let now = now(auth)?;
-        let permitted = {
+        let (now, permitted) = {
             let mut entries = self.lock();
+            let now = now(auth)?;
             let entry = entries.entry(provider.issuer.to_owned()).or_default();
             let permitted = !entry.limited_at(now);
             if permitted {
                 entry.second_fetch = Some(now);
             }
-            permitted
+            (now, permitted)
         };
         if !permitted {
             return Err(IdTokenError::NoKeyFits.into());
@@ -499,7 +506,7 @@ impl ProviderCache {
     }
 
     /// Fetches the key set at the `jwks_uri` of `document` and keeps it with the time `now`.
-    /// The caller takes `now` immediately before this call. A failure does not change the
+    /// The caller reads `now` with the lock held, immediately before this call. A failure does not change the
     /// cache.
     async fn fetch_keys(
         &self,
@@ -518,8 +525,8 @@ impl ProviderCache {
             }),
             at: now,
         };
-        let present = support::now(auth)?;
         let mut entries = self.lock();
+        let present = support::now(auth)?;
         let entry = entries.entry(provider.issuer.to_owned()).or_default();
         Fetched::store(&mut entry.keys, fetched, present);
         delete_old(&mut entries, present);
