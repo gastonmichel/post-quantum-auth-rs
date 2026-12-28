@@ -56,7 +56,8 @@
   <tr><td>Bearer secrets</td><td>256 bits from the operating system</td></tr>
   </tbody></table></div>
   <p>A suite is a closed enum, not a configuration struct. Applications cannot mix parameters. Each stored artifact has a one-byte suite tag. Thus a later suite can identify the data that this suite wrote, and no format changes when a second suite comes.</p>
-  <p>The authenticator of the user selects the parameter set of a passkey, not pqauth. Thus pqauth also verifies ML-DSA-44 and ML-DSA-87, only for a passkey (<a href="features/passkeys.html#PKY-2">PKY-2</a>). It never signs with these two sets, and no suite contains them.</p>
+  <p>The authenticator of the user selects the parameter set of a passkey, not pqauth. Thus pqauth also verifies ML-DSA-44 and ML-DSA-87 for a passkey (<a href="features/passkeys.html#PKY-2">PKY-2</a>). It never signs with these two sets, and no suite contains them.</p>
+  <p>The same rule applies to the ID token of an OpenID Connect provider (you decided this on 2026-12-25). The provider selects the parameter set, not pqauth. Thus pqauth verifies the three sets for an ID token (<a href="features/oauth-client.html#OAC-10">OAC-10</a>). pqauth uses these two sets for nothing else.</p>
   <p><strong>No CNSA 2.0 build</strong> (decided on 2026-12-08). The earlier drafts had a second suite, <code>Suite::Cnsa2</code>, that a cargo feature selected: ML-DSA-87, SHA-384 and AES-256-GCM. You removed it from the scope. pqauth does not plan such a suite.</p>
   <p class="why"><b>Why</b> The CNSA parameters gave no compliance. Argon2id is not on the CNSA list, PKCE and the requests to AWS use SHA-256, and the backend has no validation. The second suite also had these costs:</p>
   <ul>
@@ -274,9 +275,9 @@ bytes 30..    ciphertext and tag</code></pre>
   <div class="scroll"><table>
   <thead><tr><th>Parameter set</th><th>Public key</th><th>Signature</th><th>Typical JWT</th><th>JWK <code>pub</code> field</th></tr></thead>
   <tbody>
-  <tr><td>ML-DSA-44 (only to verify passkeys)</td><td class="num">1,312 B</td><td class="num">2,420 B</td><td class="num">approximately 3.9 KB</td><td class="num">1,750 chars</td></tr>
+  <tr><td>ML-DSA-44 (only to verify passkeys and ID tokens)</td><td class="num">1,312 B</td><td class="num">2,420 B</td><td class="num">approximately 3.9 KB</td><td class="num">1,750 chars</td></tr>
   <tr><td>ML-DSA-65 (the suite)</td><td class="num">1,952 B</td><td class="num">3,309 B</td><td class="num">approximately 5.1 KB</td><td class="num">2,603 chars</td></tr>
-  <tr><td>ML-DSA-87 (only to verify passkeys)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
+  <tr><td>ML-DSA-87 (only to verify passkeys and ID tokens)</td><td class="num">2,592 B</td><td class="num">4,627 B</td><td class="num">approximately 6.9 KB</td><td class="num">3,456 chars</td></tr>
   </tbody></table></div>
   <p>Because of these sizes, sessions are opaque tokens. A signed session does not fit in a 4 KB cookie. JWTs go only in the <code>Authorization</code> header or in a response body.</p>
   <p>You confirmed this record on 2026-12-09. When JOSE registers an ML-KEM algorithm, a new record can add JWE (<a href="#CRY-11">CRY-11</a>).</p>
