@@ -77,7 +77,7 @@ fn requests(world: &World) -> Vec<String> {
 #[test]
 fn oac_12_oac_11_the_builder_sends_no_request() {
     let world = oidc_world();
-    assert!(world.idp.take_requests().is_empty());
+    assert_eq!(requests(&world), [""; 0]);
 }
 
 // The start.
