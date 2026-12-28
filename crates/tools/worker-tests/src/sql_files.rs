@@ -131,6 +131,7 @@ pub const SQL_FILES: &[(&str, &str)] = files![
     "kernel/user_purge_deleted_before.sql",
     "kernel/user_restore.sql",
     "kernel/users_list_deleted.sql",
+    "oauth_client/id_token_challenge_find.sql",
     "oauth_client/identities_count_purge.sql",
     "oauth_client/identities_erase_tokens.sql",
     "oauth_client/identities_list.sql",

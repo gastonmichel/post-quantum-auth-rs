@@ -548,6 +548,7 @@ pub(crate) const TESTS: &[(&str, Run)] = tests! {
         sto_14_deleting_the_principal_deletes_the_identities,
         sto_19_count_purge_counts_the_rows_of_the_provider_sign_in,
         sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge,
+        oac_14_find_id_token_challenge_gives_the_challenge_of_its_digest,
         oac_6_one_of_the_claims_of_a_refresh_at_the_same_time_wins,
         oac_6_one_of_the_refreshes_at_the_same_time_writes_its_tokens_and_its_scopes,
         oac_6_a_sign_in_keeps_its_tokens_when_refreshes_occur_at_the_same_time,

@@ -43,6 +43,18 @@ row! { FlowRow {
     link_session_id: Option<String>,
     scope: Option<String>,
 } }
+row! { ChallengeRow {
+    id: String,
+    purpose: String,
+    user_id: Option<String>,
+    secret_digest: Option<Vec<u8>>,
+    attempts: i64,
+    max_attempts: i64,
+    created_at: i64,
+    expires_at: i64,
+    consumed_at: Option<i64>,
+    denied_after_sign_in: Option<i64>,
+} }
 row! { IdentityRow {
     id: String,
     user_id: String,
@@ -166,6 +178,35 @@ pub async fn create_flow(
         ));
     }
     list.run(store, |_| Ok(())).await
+}
+
+pub async fn find_id_token_challenge(
+    store: &impl ListStore,
+    secret: &TokenDigest,
+) -> Result<Option<Challenge>, StoreError> {
+    let mut list = List::default();
+    let rows = list.read(statement!(
+        "sql/oauth_client/id_token_challenge_find.sql" => ChallengeRow,
+        secret.as_bytes().as_slice()
+    ));
+    list.run(store, |mut results| {
+        let Some(row) = results.first(&rows)? else {
+            return Ok(None);
+        };
+        Ok(Some(Challenge {
+            id: id(&row.id)?,
+            purpose: purpose_from_text(&row.purpose)?,
+            user_id: row.user_id.as_deref().map(id).transpose()?,
+            secret_digest: row.secret_digest.as_deref().map(digest).transpose()?,
+            attempts: count(row.attempts)?,
+            max_attempts: count(row.max_attempts)?,
+            created_at: timestamp(row.created_at)?,
+            expires_at: timestamp(row.expires_at)?,
+            consumed_at: optional_timestamp(row.consumed_at)?,
+            denied_after_sign_in: row.denied_after_sign_in.map(deny_mark),
+        }))
+    })
+    .await
 }
 
 pub async fn find_flow(
@@ -559,6 +600,13 @@ macro_rules! oauth_client_store {
                     state: &'a TokenDigest,
                 ) -> BoxFuture<'a, Result<Option<(Challenge, OAuthFlow)>, StoreError>> {
                     Box::pin(lists::find_flow(self, state))
+                }
+
+                fn find_id_token_challenge<'a>(
+                    &'a self,
+                    secret: &'a TokenDigest,
+                ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+                    Box::pin(lists::find_id_token_challenge(self, secret))
                 }
 
                 fn find_identity<'a>(

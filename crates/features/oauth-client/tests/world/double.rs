@@ -64,6 +64,14 @@ impl OAuthClientStore for Double {
         self.enter("find_flow").find_flow(digest)
     }
 
+    fn find_id_token_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> Reply<'a, Option<Challenge>> {
+        self.enter("find_id_token_challenge")
+            .find_id_token_challenge(digest)
+    }
+
     fn find_identity<'a>(
         &'a self,
         provider: &'a str,

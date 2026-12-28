@@ -115,6 +115,16 @@ pub trait OAuthClientStore: MaybeSend + MaybeSync {
         digest: &'a TokenDigest,
     ) -> BoxFuture<'a, Result<Option<(Challenge, OAuthFlow)>, StoreError>>;
 
+    /// Finds the challenge with the secret digest `digest` and the purpose `id_token_sign_in`
+    /// (OAC-14). One statement. Such a challenge has no user and no flow row.
+    ///
+    /// Gives the row also if it expired or a caller consumed it. The caller examines the expiry,
+    /// and the claim examines the expiry and the consumption again (ARC-6).
+    fn find_id_token_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>>;
+
     /// Finds the identity of `subject` at `provider`. One statement. Gives `None` for the
     /// identity of a deleted user (STO-19).
     fn find_identity<'a>(
