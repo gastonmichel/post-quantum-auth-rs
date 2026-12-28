@@ -58,6 +58,17 @@ pub struct ProviderConfig {
     /// also refuses `request`, `request_uri` and `claims`, an empty name and a name two times.
     /// The comparison of the names is exact.
     pub authorization_parameters: Vec<(String, String)>,
+    /// `true` to accept an ID token that the client sends, for example from Google One Tap or
+    /// from a native SDK (OAC-14). The default is `false`. Only an `OpenID` Connect provider
+    /// can have this setting.
+    pub id_token_sign_in: bool,
+    /// The other client identifiers of the application at the provider, for example the
+    /// client of an iOS application (OAC-14). The default is none.
+    ///
+    /// They apply only to a sign-in with an ID token from the client, and not to the redirect
+    /// flow. The builder refuses an empty identifier, an identifier two times, and this setting
+    /// without `id_token_sign_in`.
+    pub native_client_ids: Vec<String>,
 }
 
 impl ProviderConfig {
@@ -88,6 +99,8 @@ impl ProviderConfig {
             optional_scopes: Vec::new(),
             required_claims: Vec::new(),
             authorization_parameters: Vec::new(),
+            id_token_sign_in: false,
+            native_client_ids: Vec::new(),
         }
     }
 
@@ -144,6 +157,23 @@ impl ProviderConfig {
             })
     }
 
+    /// Gives `true` if the native client identifiers are correct (OAC-14): none without
+    /// `id_token_sign_in`, no empty identifier, and no identifier two times, also not the
+    /// client identifier.
+    fn has_valid_native_client_ids(&self) -> bool {
+        let ids = &self.native_client_ids;
+        (ids.is_empty() || self.id_token_sign_in)
+            && ids.iter().enumerate().all(|(index, id)| {
+                !id.is_empty() && *id != self.client_id && !ids.iter().take(index).any(|o| o == id)
+            })
+    }
+
+    /// Gives the client identifier and the native client identifiers (OAC-14).
+    pub(crate) fn client_ids(&self) -> impl Iterator<Item = &str> {
+        core::iter::once(self.client_id.as_str())
+            .chain(self.native_client_ids.iter().map(String::as_str))
+    }
+
     /// Gives the name of the first setting that is not correct.
     fn problem(&self, classical: Option<&dyn ForeignVerifier>) -> Option<&'static str> {
         let oidc = self.definition.oidc.as_ref();
@@ -178,6 +208,11 @@ impl ProviderConfig {
             Some("required_claims")
         } else if !self.has_valid_authorization_parameters() {
             Some("authorization_parameters")
+        } else if self.id_token_sign_in && oidc.is_none() {
+            // OAC-14: an OAuth 2 provider has no ID token.
+            Some("id_token_sign_in")
+        } else if !self.has_valid_native_client_ids() {
+            Some("native_client_ids")
         } else {
             oidc.and_then(|oidc| oidc_problem(oidc, classical))
                 // OAC-12: the support of `form_post` comes with Apple (OAC-7).
@@ -320,7 +355,8 @@ impl OAuthClientConfig {
             if let Some(this) = &provider.definition.oidc
                 && earlier.clone().any(|other| {
                     (other.definition.oidc.as_ref()).is_some_and(|other| other.shares_issuers(this))
-                        && other.client_id == provider.client_id
+                        // OAC-14: the native client identifiers also apply.
+                        && other.client_ids().any(|id| provider.client_ids().any(|own| own == id))
                 })
             {
                 settings.push("providers");
@@ -772,5 +808,71 @@ mod tests {
             with(|p| p.definition.response_mode = ResponseMode::FormPost),
             [""; 0]
         );
+    }
+
+    // OAC-14: the sign-in with an ID token from the client.
+
+    #[test]
+    fn oac_14_the_sign_in_with_an_id_token_is_off_by_default() {
+        let provider = oidc(IDP, "client-id");
+        assert!(!provider.id_token_sign_in);
+        assert!(provider.native_client_ids.is_empty());
+        let mut provider = oidc(IDP, "client-id");
+        provider.id_token_sign_in = true;
+        provider.native_client_ids = vec!["ios-client".into()];
+        let mut config = OAuthClientConfig::new([provider]);
+        config.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+        assert_eq!(settings(&config), [""; 0]);
+    }
+
+    #[test]
+    fn oac_14_the_builder_refuses_id_token_sign_in_for_an_oauth_2_provider() {
+        assert_eq!(with(|p| p.id_token_sign_in = true), ["id_token_sign_in"]);
+    }
+
+    #[test]
+    fn oac_14_the_builder_refuses_native_client_ids_without_id_token_sign_in() {
+        let refused = oidc_config(|config| {
+            config.providers[0].native_client_ids = vec!["ios-client".into()];
+        });
+        assert_eq!(refused, ["native_client_ids"]);
+    }
+
+    #[test]
+    fn oac_14_the_builder_refuses_an_empty_or_a_duplicate_native_client_identifier() {
+        for ids in [
+            vec![String::new()],
+            vec!["ios-client".into(), "ios-client".into()],
+            vec!["client-id".into()],
+        ] {
+            let refused = oidc_config(|config| {
+                config.providers[0].id_token_sign_in = true;
+                config.providers[0].native_client_ids = ids.clone();
+            });
+            assert_eq!(refused, ["native_client_ids"], "{ids:?}");
+        }
+    }
+
+    #[test]
+    fn oac_14_two_providers_of_one_issuer_cannot_share_a_native_client_identifier() {
+        let two = |first: &[&str], second_client: &str, second: &[&str]| {
+            let mut other = oidc(IDP, second_client);
+            other.definition.id = "idp-2".into();
+            other.id_token_sign_in = !second.is_empty();
+            other.native_client_ids = second.iter().map(|id| (*id).to_owned()).collect();
+            oidc_config(|config| {
+                config.providers[0].id_token_sign_in = true;
+                config.providers[0].native_client_ids =
+                    first.iter().map(|id| (*id).to_owned()).collect();
+                config.providers.push(other);
+            })
+        };
+        assert_eq!(two(&["ios-client"], "ios-client", &[]), ["providers"]);
+        assert_eq!(two(&[], "client-2", &["client-id"]), ["providers"]);
+        assert_eq!(
+            two(&["ios-client"], "client-2", &["ios-client"]),
+            ["providers"]
+        );
+        assert_eq!(two(&["ios-1"], "client-2", &["ios-2"]), [""; 0]);
     }
 }
