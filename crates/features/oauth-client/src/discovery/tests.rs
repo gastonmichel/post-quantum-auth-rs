@@ -1417,3 +1417,217 @@ fn oac_11_a_store_does_not_delete_a_minute_limit_that_is_in_effect() {
     assert!(run(cache.keys(&auth, other)).is_ok());
     assert_eq!(entries(&cache), 1);
 }
+
+// A different request between the read of the clock and the lock (OAC-11).
+
+use std::sync::TryLockError;
+
+use pqauth_core::Runtime;
+use pqauth_core::ports::{Blocking, Clock, Entropy, Spawner, Timer};
+
+type Race = Box<dyn FnOnce() + Send>;
+
+/// A clock that runs a different request `race` at the first read with a free lock of the
+/// cache. The different request has its own clock, one second later. Thus the time of this
+/// clock is older than each time of the different request.
+struct RacingClock {
+    cache: ProviderCache,
+    inner: pqauth_testkit::FakeClock,
+    race: Mutex<Option<Race>>,
+}
+
+impl RacingClock {
+    /// Runs the race if it did not run. With the lock held at each read, the different
+    /// request comes after the request of the test.
+    fn finish(&self) {
+        let race = self.race.lock().unwrap().take();
+        if let Some(race) = race {
+            race();
+        }
+    }
+}
+
+impl Clock for RacingClock {
+    fn now(&self) -> Duration {
+        let value = self.inner.now();
+        let free = match self.cache.entries.try_lock() {
+            Ok(_) | Err(TryLockError::Poisoned(_)) => true,
+            Err(TryLockError::WouldBlock) => false,
+        };
+        if free {
+            self.finish();
+        }
+        value
+    }
+}
+
+struct RacingRuntime {
+    clock: Arc<RacingClock>,
+    inner: pqauth_testkit::FakeRuntime,
+}
+
+impl Runtime for RacingRuntime {
+    fn clock(&self) -> Arc<dyn Clock> {
+        self.clock.clone()
+    }
+    fn timer(&self) -> Arc<dyn Timer> {
+        self.inner.timer()
+    }
+    fn spawner(&self) -> Arc<dyn Spawner> {
+        self.inner.spawner()
+    }
+    fn blocking(&self) -> Arc<dyn Blocking> {
+        self.inner.blocking()
+    }
+    fn entropy(&self) -> Arc<dyn Entropy> {
+        self.inner.entropy()
+    }
+}
+
+/// Gives an `Auth` value whose clock runs `race` at the first read with a free lock.
+fn racing_auth(
+    ports: &TestPorts,
+    idp: &Idp,
+    cache: &ProviderCache,
+    race: Race,
+) -> (Auth, Arc<RacingClock>) {
+    let clock = Arc::new(RacingClock {
+        cache: cache.clone(),
+        inner: ports.clock.clone(),
+        race: Mutex::new(Some(race)),
+    });
+    let runtime = RacingRuntime {
+        clock: Arc::clone(&clock),
+        inner: ports.runtime(),
+    };
+    let auth = pqauth_testkit::builder(ports)
+        .unwrap()
+        .runtime(runtime)
+        .http_client(idp.clone())
+        .build()
+        .unwrap();
+    (auth, clock)
+}
+
+#[test]
+fn oac_11_a_delayed_store_does_not_replace_the_newer_value_of_a_different_request() {
+    let idp = Idp::default();
+    idp.json(
+        DOCUMENT_URL,
+        &without("authorization_response_iss_parameter_supported"),
+    );
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let later = TestPorts::new();
+    later.clock.advance(SECOND);
+    let other = auth(&later, &idp);
+    let (shared, answers) = (cache.clone(), idp.clone());
+    // Request B gets a newer document one second later. Then the provider gives the earlier
+    // answer again.
+    let race: Race = Box::new(move || {
+        answers.json(DOCUMENT_URL, &document());
+        assert!(get_document(&shared, &other).is_ok());
+        let earlier = without("authorization_response_iss_parameter_supported");
+        answers.json(DOCUMENT_URL, &earlier);
+    });
+    let (auth, clock) = racing_auth(&ports, &idp, &cache, race);
+    assert!(get_document(&cache, &auth).is_ok());
+    clock.finish();
+    // If request B fetched a document, its newer document stays in the cache.
+    if idp.count(DOCUMENT_URL) == 2 {
+        ports.clock.advance(SECOND);
+        let plain = self::auth(&ports, &idp);
+        assert!(
+            get_document(&cache, &plain)
+                .unwrap()
+                .iss_parameter_supported()
+        );
+    }
+}
+
+#[test]
+fn oac_11_a_delayed_store_does_not_replace_the_newer_key_set_of_a_different_request() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    assert!(get_document(&cache, &auth(&ports, &idp)).is_ok());
+    let later = TestPorts::new();
+    later.clock.advance(SECOND);
+    let other = auth(&later, &idp);
+    let (shared, answers) = (cache.clone(), idp.clone());
+    // Request B gets a newer key set one second later. Then the provider gives the earlier
+    // answer again.
+    let race: Race = Box::new(move || {
+        answers.json(JWKS_URL, &key_set(&["k2"]));
+        assert!(get_keys(&shared, &other).is_ok());
+        answers.json(JWKS_URL, &key_set(&["k1"]));
+    });
+    let (auth, clock) = racing_auth(&ports, &idp, &cache, race);
+    assert!(get_keys(&cache, &auth).is_ok());
+    clock.finish();
+    // If request B fetched a key set, its newer key set stays in the cache.
+    if idp.count(JWKS_URL) == 2 {
+        ports.clock.advance(SECOND);
+        let k2 = ProviderKeys::from_json(key_set(&["k2"]).to_string().as_bytes()).unwrap();
+        assert_eq!(*get_keys(&cache, &self::auth(&ports, &idp)).unwrap(), k2);
+    }
+}
+
+#[test]
+fn oac_11_a_delayed_store_does_not_delete_the_minute_limit_of_a_different_issuer() {
+    let idp = Idp::standard();
+    let other = add_other(&idp);
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let plain = auth(&ports, &idp);
+    let later = TestPorts::new();
+    later.clock.advance(SECOND);
+    let (shared, token_b) = (cache.clone(), token(&later, "k9"));
+    let b_auth = auth(&later, &idp);
+    // Request B starts a second fetch for the first issuer one second later.
+    let race: Race = Box::new(move || {
+        assert_eq!(
+            verify(&shared, &b_auth, &token_b),
+            Err(ErrorCode::InvalidToken)
+        );
+    });
+    let (auth, clock) = racing_auth(&ports, &idp, &cache, race);
+    // Request A stores the document of the other issuer.
+    assert!(run(cache.document(&auth, other)).is_ok());
+    clock.finish();
+    assert_eq!(idp.count(JWKS_URL), 2);
+    // 30 seconds later, the minute limit of the first issuer is still in effect.
+    ports.clock.advance(SECOND * 30);
+    assert_eq!(
+        verify(&cache, &plain, &token(&ports, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+}
+
+#[test]
+fn oac_11_a_delayed_reservation_does_not_start_a_second_fetch_in_the_same_minute() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let plain = auth(&ports, &idp);
+    assert!(verify(&cache, &plain, &token(&ports, "k1")).is_ok());
+    let later = TestPorts::new();
+    later.clock.advance(SECOND);
+    let (shared, token_b) = (cache.clone(), token(&later, "k9"));
+    let b_auth = auth(&later, &idp);
+    // Request B starts a second fetch one second later.
+    let race: Race = Box::new(move || {
+        assert_eq!(
+            verify(&shared, &b_auth, &token_b),
+            Err(ErrorCode::InvalidToken)
+        );
+    });
+    let (auth, clock) = racing_auth(&ports, &idp, &cache, race);
+    let now = crate::support::now(&plain).unwrap();
+    let algorithms = [IdTokenAlg::Es256];
+    let expected = Expected::new(&algorithms, ISSUER, CLIENT, NONCE, MINUTE * 10, now);
+    let classical = FakeForeignVerifier::new();
+    let token_a = token(&ports, "k9");
+    let result = run(cache.verify(&auth, provider(), &token_a, Some(&classical), &expected));
+    assert_eq!(result.unwrap_err().code(), ErrorCode::InvalidToken);
+    clock.finish();
+    // The first key set and one second fetch in this minute.
+    assert_eq!(idp.count(JWKS_URL), 2);
+}

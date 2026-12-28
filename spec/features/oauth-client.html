@@ -247,12 +247,14 @@
     <li>The time of a value is the time immediately before its own request. An answer never replaces a value with a later time. At exactly one hour after this time, the value is not valid.</li>
     <li>An entry with a time in the future is not valid. The time comes from the clock port.</li>
     <li>A key set belongs to the <code>jwks_uri</code> that gave it. If a new document has a different <code>jwks_uri</code>, pqauth does not use the earlier key set. Thus pqauth always gets a valid document before it uses a key set.</li>
-    <li>When pqauth stores a value, it deletes the entries that have no valid value. Thus issuers that no configuration uses do not fill the memory.</li>
+    <li>When pqauth stores a value, it deletes the entries that have no valid value and no minute limit in effect. Thus issuers that no configuration uses do not fill the memory.</li>
     <li>If no key fits a token, pqauth fetches the key set again one time and examines the token again (OAC-3).</li>
     <li>For one issuer, this second fetch starts at most one time in each minute. The minute starts immediately before the request for the key set. Thus a person cannot use incorrect tokens to send many requests to the provider. During this minute, such a token gives <code>invalid_token</code>.</li>
     <li>A time of the last second fetch in the future does not stop a second fetch, because a time in the future is not valid.</li>
     <li>If the second fetch fails, the key set in the cache stays until its time ends, and the answer is <code>unavailable</code>.</li>
     <li>Two requests can fetch the same missing entry at the same time. pqauth does not hold a lock during a request.</li>
+    <li>A request uses the document that was valid at its start, and the answer that it gets for this document. This applies also if a different request gets a new document in that time. The timeout of the HTTP client limits this time.</li>
+    <li>pqauth reads the clock again while it holds the lock, before it examines or changes an entry. Thus a time of a different request is not in the future because of a delay.</li>
   </ul>
   <p class="alt"><b>Rejected</b> The lifetime from the header <code>Cache-Control</code>, because the provider then controls how long a removed key is valid. A cache in the database, because it adds a table for public data. An old key set when the provider does not answer.</p>
 </article>
