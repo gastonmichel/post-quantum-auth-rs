@@ -391,10 +391,17 @@ fn parse_key(item: &Value) -> Option<ProviderKey> {
     if object.contains_key("use") && text("use") != Some("sig") {
         return None;
     }
-    // A key with `key_ops` is only for these operations (RFC 7517, section 4.3).
+    // A key with `key_ops` is only for these operations (RFC 7517, section 4.3). The value is
+    // a list of different texts with `verify`, and `sign` is the only other text (OAC-10).
+    // Thus only three lists are correct.
     let for_verify = |ops: &Value| {
-        ops.as_array()
-            .is_some_and(|ops| ops.iter().any(|op| op == "verify"))
+        ops.as_array().is_some_and(|ops| {
+            let texts: Vec<Option<&str>> = ops.iter().map(Value::as_str).collect();
+            matches!(
+                texts.as_slice(),
+                [Some("verify")] | [Some("verify"), Some("sign")] | [Some("sign"), Some("verify")]
+            )
+        })
     };
     if object.get("key_ops").is_some_and(|ops| !for_verify(ops)) {
         return None;

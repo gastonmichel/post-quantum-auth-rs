@@ -1164,3 +1164,26 @@ fn oac_10_a_key_that_the_fake_verifier_refuses_does_not_fit() {
         Err(IdTokenError::NoKeyFits)
     );
 }
+
+#[test]
+fn oac_10_key_ops_is_a_list_of_different_texts_with_verify_and_only_sign_as_other_text() {
+    let with_ops = |ops: Value| {
+        let mut jwk = rsa_jwk("r1");
+        jwk["key_ops"] = ops;
+        keys(vec![jwk]).len()
+    };
+    for used in [json!(["verify"]), json!(["sign", "verify"])] {
+        assert_eq!(with_ops(used.clone()), 1, "{used}");
+    }
+    for ignored in [
+        json!(["verify", 42]),
+        json!(["verify", "verify"]),
+        json!(["verify", "encrypt"]),
+        json!(["sign"]),
+        json!([]),
+        json!("verify"),
+        json!(null),
+    ] {
+        assert_eq!(with_ops(ignored.clone()), 0, "{ignored}");
+    }
+}
