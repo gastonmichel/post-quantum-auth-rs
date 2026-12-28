@@ -129,6 +129,8 @@ pub enum MicrosoftAccounts {
 pub(crate) enum MicrosoftRule {
     /// One tenant. The issuer is exact.
     Tenant,
+    /// The personal accounts. The issuer is exactly the fixed tenant of Microsoft.
+    Consumers,
     /// The group `common`. The issuer of the document is the template.
     Common,
     /// The group `organizations`. The issuer of the document is the template, and the tenant
@@ -203,6 +205,7 @@ impl OidcDefinition {
             // The address of a group gives the template in the cache. Thus only a group has it.
             None => document_issuer(issuer) == issuer,
             Some(MicrosoftRule::Tenant) => microsoft_tenant(issuer).is_some(),
+            Some(MicrosoftRule::Consumers) => issuer == microsoft_issuer(MICROSOFT_CONSUMERS),
             Some(MicrosoftRule::Common) => issuer == MICROSOFT_COMMON,
             Some(MicrosoftRule::Organizations) => issuer == MICROSOFT_ORGANIZATIONS,
         }
@@ -282,11 +285,13 @@ pub const DISCORD: ProviderDefinition = ProviderDefinition {
 /// In the registration at Google, add the redirect URI of the provider `google` (the base URL,
 /// the mount point and `/v1/oauth/callback/google`).
 ///
-/// Google sets `email_verified` for an address of a personal account only after a check of the
-/// mailbox. The administrator of a Google Workspace domain controls each address of the domain
-/// and gives it the value `true`. Thus `trusted` lets such an administrator link to an account
-/// with an address of the domain (OAC-5). To permit only some domains, use the claim `hd` in
-/// [`crate::ProviderConfig::required_claims`].
+/// Google can set `email_verified` for an address that it does not control. Thus, with
+/// `trusted`, the server links an address only if it ends with `@gmail.com`, or if the source
+/// of the address has the claim `hd` (OAC-5, OAC-13). Each other address gets
+/// `account_link_required`. This rule applies to each definition with the issuer of Google.
+///
+/// The administrator of a Google Workspace domain controls each address of the domain. To
+/// permit only some domains, use the claim `hd` in [`crate::ProviderConfig::required_claims`].
 ///
 /// Google gives a refresh token only with `access_type=offline` in
 /// [`crate::ProviderConfig::authorization_parameters`].
@@ -515,14 +520,16 @@ impl ProviderDefinition {
     /// [`OidcDefinition::issuer`] of the definition is then the address of the group.
     ///
     /// The subject of the identity is `tid`, a colon and `sub`. An address is verified only if
-    /// the claim `xms_edov` is `true`. The userinfo endpoint is on the origin of Microsoft
+    /// the claim `xms_edov` is `true` and the address is the claim `email` of the same source.
+    /// This rule applies also with a different mapping of the profile. The userinfo endpoint is on the origin of Microsoft
     /// Graph.
     ///
     /// In the registration of the application at Microsoft, add the redirect URI of the
     /// provider `microsoft` (the base URL, the mount point and
     /// `/v1/oauth/callback/microsoft`) with the platform Web. Add the optional claims `email`
     /// and `xms_edov` to the ID token. Without them, a new person gets `email_not_verified` or
-    /// `email_required`. Add the scope `offline_access` to get a refresh token.
+    /// `email_required` if `require_email` is on. Add the scope `offline_access` to get a
+    /// refresh token.
     ///
     /// Microsoft verifies an address only when `xms_edov` is `true`. An administrator of a
     /// tenant can set the address of a person. Thus `trusted` lets each tenant with such an
@@ -535,9 +542,10 @@ impl ProviderDefinition {
                 String::from(MICROSOFT_ORGANIZATIONS),
                 MicrosoftRule::Organizations,
             ),
-            MicrosoftAccounts::Consumers => {
-                (microsoft_issuer(MICROSOFT_CONSUMERS), MicrosoftRule::Tenant)
-            }
+            MicrosoftAccounts::Consumers => (
+                microsoft_issuer(MICROSOFT_CONSUMERS),
+                MicrosoftRule::Consumers,
+            ),
         };
         Self::microsoft_with("microsoft", issuer, rule)
     }

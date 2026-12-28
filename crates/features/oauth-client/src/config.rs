@@ -27,6 +27,9 @@ pub struct ProviderConfig {
     ///
     /// Do not trust a provider that gives an address to a person before a check of the
     /// mailbox. That person can get the account of a different user.
+    ///
+    /// At Google, `trusted` links only an address that ends with `@gmail.com` or an address
+    /// with the claim `hd` (OAC-13). See [`crate::GOOGLE`].
     pub trusted: bool,
     /// `true` to store the sealed access and refresh tokens (OAC-6). The default is `true`.
     pub store_tokens: bool,

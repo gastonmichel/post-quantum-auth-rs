@@ -777,7 +777,9 @@ fn check_tenant(
         return Err(invalid(Check::Issuer));
     }
     match rule {
-        MicrosoftRule::Tenant if iss != Some(issuer) => Err(invalid(Check::Issuer)),
+        MicrosoftRule::Tenant | MicrosoftRule::Consumers if iss != Some(issuer) => {
+            Err(invalid(Check::Issuer))
+        }
         MicrosoftRule::Organizations if tenant == MICROSOFT_CONSUMERS => {
             Err(invalid(Check::Tenant))
         }

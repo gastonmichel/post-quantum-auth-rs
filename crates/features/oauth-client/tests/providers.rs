@@ -993,7 +993,33 @@ fn oac_13_a_sign_in_with_microsoft_common_gives_the_subject_with_the_tenant() {
             (fake.text("jwks_uri"), configuration),
         ]
     );
-    // The client secret goes in the form (OAC-7).
+}
+
+#[test]
+fn oac_13_microsoft_gets_the_client_secret_in_the_form() {
+    let fake = common();
+    let world = ms_world(&fake, Common);
+    world.idp.take_requests();
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        ms_claims(&world, TENANT_A, nonce)
+    });
+    assert_eq!(location(&response), WELCOME);
+    let requests = world.idp.take_requests();
+    let token = requests
+        .iter()
+        .find(|r| r.url == fake.text("token_endpoint"))
+        .unwrap();
+    let form = pqauth_codec::form::Form::parse(&token.body).unwrap();
+    assert_eq!(form.get("client_id"), Some(MS_CLIENT));
+    assert_eq!(form.get("client_secret"), Some("provider-secret"));
+    assert!(
+        !token
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization")),
+        "{:?}",
+        token.headers
+    );
 }
 
 #[test]
@@ -1909,5 +1935,531 @@ fn oac_13_the_builder_refuses_a_parameter_that_pqauth_sets_itself() {
     assert_eq!(
         with(pqauth_oauth_client::GOOGLE, &[("prompt", "")]),
         [""; 0]
+    );
+}
+
+// OAC-13: the rule of `xms_edov` with a different mapping of the profile.
+
+/// A mapping that takes the address from the claim `preferred_username`, and states that it
+/// is verified.
+fn username_profile(
+    value: &Value,
+    _emails: Option<&Value>,
+) -> Option<pqauth_oauth_client::Profile> {
+    Some(pqauth_oauth_client::Profile {
+        subject: value.get("sub")?.as_str()?.to_owned(),
+        email: value.get("preferred_username")?.as_str().map(str::to_owned),
+        email_verified: true,
+        name: None,
+        picture: None,
+    })
+}
+
+/// A Microsoft world with the mapping `mapping`. `trusted` sets the provider as trusted. The
+/// user 1 has a verified address.
+fn ms_mapping_world(
+    fake: &Fake,
+    mapping: pqauth_oauth_client::ProfileMapping,
+    trusted: bool,
+) -> (World, UserId) {
+    let mut definition = microsoft(Common);
+    definition.profile = mapping;
+    let world = world_with(fake, definition, |config| {
+        let provider = world::provider(config, "microsoft");
+        provider.trusted = trusted;
+    });
+    let user = world.user(1, true);
+    (world, user)
+}
+
+/// Does a Microsoft sign-in with the claims after `change`, and with the userinfo answer
+/// `userinfo`. Gives the redirect target and the identity of the person.
+fn ms_mapped_sign_in(
+    mapping: pqauth_oauth_client::ProfileMapping,
+    trusted: bool,
+    change: impl Fn(&mut Value),
+    userinfo: Option<Value>,
+) -> (String, Option<pqauth_oauth_client::store::Identity>, UserId) {
+    let fake = common();
+    let (world, user) = ms_mapping_world(&fake, mapping, trusted);
+    if let Some(userinfo) = userinfo {
+        world.idp.always(GRAPH_USERINFO, &userinfo);
+    }
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, TENANT_A, nonce);
+        claims["email"] = json!("user1@example.com");
+        change(&mut claims);
+        claims
+    });
+    let identity = world.identity("microsoft", &format!("{TENANT_A}:{MS_SUBJECT}"));
+    (location(&response), identity, user)
+}
+
+/// Asserts that the address of each case is not verified: no implicit link with `trusted`,
+/// and with no `require_email` the identity has an address that is not verified.
+fn assert_not_verified(
+    name: &str,
+    mapping: pqauth_oauth_client::ProfileMapping,
+    change: impl Fn(&mut Value) + Copy,
+    userinfo: Option<Value>,
+) {
+    let (target, identity, _) = ms_mapped_sign_in(mapping, true, change, userinfo.clone());
+    assert_eq!(target, world::oops("email_not_verified"), "{name}");
+    assert!(identity.is_none(), "{name}");
+    // With no `require_email`, the person signs up with an address that is not verified.
+    let fake = common();
+    let mut definition = microsoft(Common);
+    definition.profile = mapping;
+    let world = world_with(&fake, definition, |config| {
+        world::provider(config, "microsoft").require_email = false;
+    });
+    if let Some(userinfo) = userinfo {
+        world.idp.always(GRAPH_USERINFO, &userinfo);
+    }
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = ms_claims(&world, TENANT_A, nonce);
+        claims["email"] = json!("user1@example.com");
+        change(&mut claims);
+        claims
+    });
+    assert_eq!(location(&response), WELCOME, "{name}");
+    let row = world
+        .identity("microsoft", &format!("{TENANT_A}:{MS_SUBJECT}"))
+        .unwrap();
+    assert!(!row.email_verified, "{name}");
+}
+
+#[test]
+fn oac_13_the_standard_mapping_does_not_verify_an_address_of_microsoft_with_no_xms_edov() {
+    assert_not_verified(
+        "id token",
+        pqauth_oauth_client::standard_profile,
+        |c| {
+            c.as_object_mut().unwrap().remove("xms_edov");
+            c["email_verified"] = json!(true);
+        },
+        None,
+    );
+}
+
+#[test]
+fn oac_13_the_standard_mapping_does_not_verify_an_address_of_the_microsoft_userinfo() {
+    let userinfo = json!({
+        "sub": MS_SUBJECT, "email": "user1@example.com", "email_verified": true,
+    });
+    assert_not_verified(
+        "userinfo",
+        pqauth_oauth_client::standard_profile,
+        |c| {
+            c.as_object_mut().unwrap().remove("email");
+        },
+        Some(userinfo),
+    );
+}
+
+#[test]
+fn oac_13_an_address_of_microsoft_from_a_different_claim_is_not_verified() {
+    assert_not_verified(
+        "a different claim",
+        username_profile,
+        |c| {
+            c["email"] = json!("ada@example.com");
+            c["preferred_username"] = json!("user1@example.com");
+            c["xms_edov"] = json!(true);
+        },
+        None,
+    );
+}
+
+#[test]
+fn oac_13_a_different_mapping_with_xms_edov_true_links_to_the_user() {
+    let (target, identity, user) = ms_mapped_sign_in(
+        pqauth_oauth_client::standard_profile,
+        true,
+        |c| {
+            c["email_verified"] = json!(true);
+            c["xms_edov"] = json!(true);
+        },
+        None,
+    );
+    assert_eq!(target, WELCOME);
+    let identity = identity.unwrap();
+    assert_eq!(identity.user_id, user);
+    assert!(identity.email_verified);
+}
+
+#[test]
+fn oac_13_the_definition_for_personal_accounts_keeps_its_fixed_tenant() {
+    assert_eq!(refused(microsoft(Consumers)), [""; 0]);
+    for issuer in [
+        tenant_issuer(TENANT_A),
+        tenant_issuer(TENANT_B),
+        String::from("https://login.microsoftonline.com/common/v2.0"),
+    ] {
+        let mut definition = microsoft(Consumers);
+        definition.oidc.as_mut().unwrap().issuer = issuer.clone().into();
+        assert_eq!(refused(definition), ["issuer"], "{issuer}");
+    }
+    // A tenant definition can still have each tenant, also the fixed one.
+    assert_eq!(
+        refused(ProviderDefinition::entra_id("me", CONSUMERS)),
+        [""; 0]
+    );
+}
+
+// OAC-11: no dot segment in the path of an issuer.
+
+/// Paths with a segment `.` or `..`, also percent-encoded.
+const DOT_PATHS: [&str; 12] = [
+    "/.", "/..", "/./a", "/../a", "/a/./b", "/a/../b", "/%2e", "/%2E%2E", "/.%2e/a", "/%2e./a",
+    "/a/%2E/b", "/a/..",
+];
+
+/// Paths with a segment that has dots and other characters.
+const DOTTED_PATHS: [&str; 6] = ["/a..b", "/.well", "/..a", "/a.", "/...", "/%2e%2e%2e"];
+
+#[test]
+fn oac_11_the_builder_refuses_an_issuer_with_a_dot_segment() {
+    for path in DOT_PATHS {
+        let issuer = format!("https://idp.example{path}");
+        let generic = ProviderDefinition::oidc("idp", "IdP", issuer.clone());
+        assert_eq!(refused(generic), ["issuer"], "{issuer}");
+        let gitlab =
+            ProviderDefinition::gitlab_server(&format!("https://example.org/gitlab{path}"));
+        assert_eq!(refused(gitlab), ["issuer"], "{path}");
+        let base = format!("https://sso.example.com{path}");
+        assert_eq!(
+            refused(ProviderDefinition::keycloak("sso", &base, "staff")),
+            ["issuer"],
+            "{path}"
+        );
+    }
+    for path in DOTTED_PATHS {
+        let issuer = format!("https://idp.example{path}");
+        let generic = ProviderDefinition::oidc("idp", "IdP", issuer.clone());
+        assert_eq!(refused(generic), [""; 0], "{issuer}");
+        let gitlab =
+            ProviderDefinition::gitlab_server(&format!("https://example.org/gitlab{path}"));
+        assert_eq!(refused(gitlab), [""; 0], "{path}");
+        let base = format!("https://sso.example.com{path}");
+        assert_eq!(
+            refused(ProviderDefinition::keycloak("sso", &base, "staff")),
+            [""; 0],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn oac_13_gitlab_sends_no_login_hint() {
+    let cases = [
+        (gitlab_at("https://gitlab.com"), pqauth_oauth_client::GITLAB),
+        (
+            gitlab_at("https://example.org/gitlab"),
+            ProviderDefinition::gitlab_server("https://example.org/gitlab"),
+        ),
+    ];
+    for (fake, definition) in cases {
+        let world = world_with(&fake, definition, |_| {});
+        let mut browser = Browser::default();
+        let body = json!({
+            "redirect_to": "/welcome",
+            "error_redirect_to": "/oops",
+            "login_hint": "hintada",
+        });
+        let response = browser.call(
+            &world,
+            http::Method::POST,
+            "/v1/sign-in/oauth/gitlab",
+            &body.to_string(),
+        );
+        assert_eq!(response.status().as_u16(), 200);
+        let sent = world::sent(&response);
+        assert_eq!(sent.endpoint, fake.text("authorization_endpoint"));
+        // The hint is in no parameter, under no name.
+        assert!(!sent.url.contains("hintada"), "{}", sent.url);
+        assert!(!sent.has("login_hint"), "{}", sent.url);
+    }
+}
+
+// OAC-13: an address at Google.
+
+/// Writes the user `n` with the verified address `email`, and gives its identifier.
+fn user_with_email(world: &World, n: u8, email: &str) -> UserId {
+    let id = pqauth_testkit::fixtures::user_id(n);
+    world.ports.store.insert_user(pqauth_core::user::User {
+        id,
+        email: Some(Email::new(email)),
+        email_verified_at: Some(world.now()),
+        name: None,
+    });
+    id
+}
+
+/// Does a sign-in of a trusted Google definition `definition` with the identifier of `fake`.
+/// The user 1 has the verified address `existing`. The token has the address `email` and the
+/// change `change`, and `userinfo` is the answer of the userinfo endpoint. Gives the target,
+/// the identity of the person and the user 1.
+fn google_link(
+    fake: &Fake,
+    definition: ProviderDefinition,
+    existing: &str,
+    email: &str,
+    change: impl Fn(&mut Value),
+    userinfo: Option<Value>,
+) -> (String, Option<pqauth_oauth_client::store::Identity>, UserId) {
+    let id = fake.id;
+    let world = world_with(fake, definition, |config| {
+        world::provider(config, id).trusted = true;
+    });
+    let user = user_with_email(&world, 1, existing);
+    if let Some(userinfo) = userinfo {
+        world.idp.always(&fake.text("userinfo_endpoint"), &userinfo);
+    }
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims.as_object_mut().unwrap().remove("hd");
+        claims["email"] = json!(email);
+        change(&mut claims);
+        claims
+    });
+    (
+        location(&response),
+        world.identity(id, GOOGLE_SUBJECT),
+        user,
+    )
+}
+
+fn assert_no_link(
+    name: &str,
+    result: &(String, Option<pqauth_oauth_client::store::Identity>, UserId),
+) {
+    assert_eq!(result.0, world::oops("account_link_required"), "{name}");
+    assert!(result.1.is_none(), "{name}");
+}
+
+fn assert_link(
+    name: &str,
+    result: &(String, Option<pqauth_oauth_client::store::Identity>, UserId),
+) {
+    assert_eq!(result.0, WELCOME, "{name}");
+    assert_eq!(
+        result.1.as_ref().map(|row| row.user_id),
+        Some(result.2),
+        "{name}"
+    );
+}
+
+/// A change to the claims of a test.
+type ClaimChange = fn(&mut Value);
+
+fn google_def() -> ProviderDefinition {
+    pqauth_oauth_client::GOOGLE
+}
+
+#[test]
+fn oac_13_google_does_not_link_an_address_that_it_does_not_control() {
+    let other = "user1@example.com";
+    let cases: [(&str, ClaimChange); 3] = [
+        ("no hd", |_| {}),
+        ("an empty hd", |c| c["hd"] = json!("")),
+        ("an hd that is a number", |c| c["hd"] = json!(1)),
+    ];
+    for (name, change) in cases {
+        let result = google_link(&google(), google_def(), other, other, change, None);
+        assert_no_link(name, &result);
+    }
+    for email in [
+        "user@notgmail.com",
+        "user@gmail.com.example",
+        "user@gmail.co",
+    ] {
+        let result = google_link(&google(), google_def(), email, email, |_| {}, None);
+        assert_no_link(email, &result);
+    }
+}
+
+#[test]
+fn oac_13_google_links_a_gmail_address_or_an_address_with_hd() {
+    for email in ["ada@gmail.com", "ada@GMAIL.COM", "ada@Gmail.com"] {
+        let result = google_link(&google(), google_def(), email, email, |_| {}, None);
+        assert_link(email, &result);
+    }
+    let other = "user1@example.com";
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        |c| {
+            c["hd"] = json!("example.com");
+        },
+        None,
+    );
+    assert_link("hd", &result);
+    // email_verified must also be true.
+    let result = google_link(
+        &google(),
+        google_def(),
+        "ada@gmail.com",
+        "ada@gmail.com",
+        |c| {
+            c["email_verified"] = json!(false);
+        },
+        None,
+    );
+    assert_ne!(result.0, WELCOME);
+    assert!(result.1.is_none());
+}
+
+#[test]
+fn oac_13_the_rule_of_google_uses_the_source_of_the_address() {
+    let other = "user1@example.com";
+    let profile = |hd: Option<&str>| {
+        let mut value = json!({
+            "sub": GOOGLE_SUBJECT, "email": other, "email_verified": true,
+        });
+        if let Some(hd) = hd {
+            value["hd"] = json!(hd);
+        }
+        value
+    };
+    let no_email = |c: &mut Value| {
+        c.as_object_mut().unwrap().remove("email");
+    };
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        no_email,
+        Some(profile(None)),
+    );
+    assert_no_link("userinfo with no hd", &result);
+    // The hd of the ID token is not the source of the address.
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        |c| {
+            c.as_object_mut().unwrap().remove("email");
+            c["hd"] = json!("example.com");
+        },
+        Some(profile(None)),
+    );
+    assert_no_link("hd only in the ID token", &result);
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        no_email,
+        Some(profile(Some("example.com"))),
+    );
+    assert_link("userinfo with hd", &result);
+}
+
+#[test]
+fn oac_13_the_rule_of_google_applies_to_each_definition_with_its_issuer() {
+    let mut fake = google();
+    fake.id = "g";
+    let mut definition = ProviderDefinition::oidc("g", "G", "https://accounts.google.com");
+    definition.oidc.as_mut().unwrap().additional_origins =
+        pqauth_oauth_client::GOOGLE.oidc.unwrap().additional_origins;
+    let other = "user1@example.com";
+    let result = google_link(&fake, definition.clone(), other, other, |_| {}, None);
+    assert_no_link("ProviderDefinition::oidc", &result);
+    // Also with a different mapping of the profile.
+    definition.profile = username_profile;
+    let result = google_link(
+        &fake,
+        definition,
+        other,
+        other,
+        |c| {
+            c["preferred_username"] = json!("user1@example.com");
+        },
+        None,
+    );
+    assert_no_link("a different mapping", &result);
+}
+
+#[test]
+fn oac_13_a_new_person_at_google_signs_up_with_a_verified_address() {
+    let fake = google();
+    let world = world_with(&fake, google_def(), |config| {
+        world::provider(config, "google").trusted = true;
+    });
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims.as_object_mut().unwrap().remove("hd");
+        claims["email"] = json!("new@example.net");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    let user = world.find_user("new@example.net").unwrap();
+    assert!(user.email_verified_at.is_some());
+    assert!(
+        world
+            .identity("google", GOOGLE_SUBJECT)
+            .unwrap()
+            .email_verified
+    );
+}
+
+#[test]
+fn oac_13_a_provider_that_is_not_google_links_as_before() {
+    let fake = helper_at(
+        "auth0",
+        "https://example.eu.auth0.com/",
+        "https://example.eu.auth0.com/oauth",
+    );
+    let world = world_with(
+        &fake,
+        ProviderDefinition::auth0("auth0", "example.eu.auth0.com"),
+        |config| {
+            world::provider(config, "auth0").trusted = true;
+        },
+    );
+    let user = world.user(1, true);
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = helper_claims(&world, &fake, nonce);
+        claims["email"] = json!("user1@example.com");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    let identity = world
+        .identity("auth0", "auth0|5f7c8ec7c33c6c004bbafe82")
+        .unwrap();
+    assert_eq!(identity.user_id, user);
+}
+
+#[test]
+fn oac_13_an_identity_that_exists_at_google_signs_in_as_before() {
+    let fake = google();
+    let world = world_with(&fake, google_def(), |config| {
+        world::provider(config, "google").trusted = true;
+    });
+    let sign_in = || {
+        fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            let mut claims = google_claims(&world, nonce);
+            claims.as_object_mut().unwrap().remove("hd");
+            claims["email"] = json!("new@example.net");
+            claims
+        })
+    };
+    assert_eq!(location(&sign_in()), WELCOME);
+    let mut browser = Browser::default();
+    let response = fake.sign_in(&world, &mut browser, |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims.as_object_mut().unwrap().remove("hd");
+        claims["email"] = json!("new@example.net");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(
+        world.signed_in(&browser),
+        Some(user_of(&world, "new@example.net"))
     );
 }

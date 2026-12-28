@@ -30,10 +30,24 @@ pub const MAX_DOCUMENT_LEN: usize = 256 * 1024;
 /// The path of the discovery document after the issuer (`OpenID` Connect Discovery, section 4).
 const WELL_KNOWN: &str = "/.well-known/openid-configuration";
 
-/// Gives `true` for an issuer that pqauth accepts: an HTTPS URL with no query and no fragment
-/// that also obeys the rules for an endpoint (OAC-11).
+/// Gives `true` for an issuer that pqauth accepts: an HTTPS URL with no query, no fragment and
+/// no dot segment that also obeys the rules for an endpoint (OAC-11).
 pub(crate) fn is_issuer(issuer: &str) -> bool {
-    is_endpoint(issuer) && !issuer.contains('?')
+    is_endpoint(issuer) && !issuer.contains('?') && !has_dot_segment(issuer)
+}
+
+/// Gives `true` if the path of `url` has a segment `.` or `..`, also percent-encoded (OAC-11).
+/// An HTTP client changes such a path. Then the address is not the address of the
+/// configuration.
+fn has_dot_segment(url: &str) -> bool {
+    let path = url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split_once('/'))
+        .map_or("", |(_, path)| path);
+    path.split('/').any(|segment| {
+        let decoded = segment.replace("%2e", ".").replace("%2E", ".");
+        decoded == "." || decoded == ".."
+    })
 }
 
 /// Gives the address of the discovery document of `issuer` (OAC-11).
