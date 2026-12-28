@@ -285,11 +285,13 @@ pub const DISCORD: ProviderDefinition = ProviderDefinition {
 /// In the registration at Google, add the redirect URI of the provider `google` (the base URL,
 /// the mount point and `/v1/oauth/callback/google`).
 ///
-/// Google sets `email_verified` for an address of a personal account only after a check of the
-/// mailbox. The administrator of a Google Workspace domain controls each address of the domain
-/// and gives it the value `true`. Thus `trusted` lets such an administrator link to an account
-/// with an address of the domain (OAC-5). To permit only some domains, use the claim `hd` in
-/// [`crate::ProviderConfig::required_claims`].
+/// Google can set `email_verified` for an address that it does not control. Thus, with
+/// `trusted`, the server links an address only if it ends with `@gmail.com`, or if the source
+/// of the address has the claim `hd` (OAC-5, OAC-13). Each other address gets
+/// `account_link_required`. This rule applies to each definition with the issuer of Google.
+///
+/// The administrator of a Google Workspace domain controls each address of the domain. To
+/// permit only some domains, use the claim `hd` in [`crate::ProviderConfig::required_claims`].
 ///
 /// Google gives a refresh token only with `access_type=offline` in
 /// [`crate::ProviderConfig::authorization_parameters`].

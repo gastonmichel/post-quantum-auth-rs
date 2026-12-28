@@ -2181,3 +2181,285 @@ fn oac_13_gitlab_sends_no_login_hint() {
         assert!(!sent.has("login_hint"), "{}", sent.url);
     }
 }
+
+// OAC-13: an address at Google.
+
+/// Writes the user `n` with the verified address `email`, and gives its identifier.
+fn user_with_email(world: &World, n: u8, email: &str) -> UserId {
+    let id = pqauth_testkit::fixtures::user_id(n);
+    world.ports.store.insert_user(pqauth_core::user::User {
+        id,
+        email: Some(Email::new(email)),
+        email_verified_at: Some(world.now()),
+        name: None,
+    });
+    id
+}
+
+/// Does a sign-in of a trusted Google definition `definition` with the identifier of `fake`.
+/// The user 1 has the verified address `existing`. The token has the address `email` and the
+/// change `change`, and `userinfo` is the answer of the userinfo endpoint. Gives the target,
+/// the identity of the person and the user 1.
+fn google_link(
+    fake: &Fake,
+    definition: ProviderDefinition,
+    existing: &str,
+    email: &str,
+    change: impl Fn(&mut Value),
+    userinfo: Option<Value>,
+) -> (String, Option<pqauth_oauth_client::store::Identity>, UserId) {
+    let id = fake.id;
+    let world = world_with(fake, definition, |config| {
+        world::provider(config, id).trusted = true;
+    });
+    let user = user_with_email(&world, 1, existing);
+    if let Some(userinfo) = userinfo {
+        world.idp.always(&fake.text("userinfo_endpoint"), &userinfo);
+    }
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims.as_object_mut().unwrap().remove("hd");
+        claims["email"] = json!(email);
+        change(&mut claims);
+        claims
+    });
+    (
+        location(&response),
+        world.identity(id, GOOGLE_SUBJECT),
+        user,
+    )
+}
+
+fn assert_no_link(
+    name: &str,
+    result: &(String, Option<pqauth_oauth_client::store::Identity>, UserId),
+) {
+    assert_eq!(result.0, world::oops("account_link_required"), "{name}");
+    assert!(result.1.is_none(), "{name}");
+}
+
+fn assert_link(
+    name: &str,
+    result: &(String, Option<pqauth_oauth_client::store::Identity>, UserId),
+) {
+    assert_eq!(result.0, WELCOME, "{name}");
+    assert_eq!(
+        result.1.as_ref().map(|row| row.user_id),
+        Some(result.2),
+        "{name}"
+    );
+}
+
+/// A change to the claims of a test.
+type ClaimChange = fn(&mut Value);
+
+fn google_def() -> ProviderDefinition {
+    pqauth_oauth_client::GOOGLE
+}
+
+#[test]
+fn oac_13_google_does_not_link_an_address_that_it_does_not_control() {
+    let other = "user1@example.com";
+    let cases: [(&str, ClaimChange); 3] = [
+        ("no hd", |_| {}),
+        ("an empty hd", |c| c["hd"] = json!("")),
+        ("an hd that is a number", |c| c["hd"] = json!(1)),
+    ];
+    for (name, change) in cases {
+        let result = google_link(&google(), google_def(), other, other, change, None);
+        assert_no_link(name, &result);
+    }
+    for email in [
+        "user@notgmail.com",
+        "user@gmail.com.example",
+        "user@gmail.co",
+    ] {
+        let result = google_link(&google(), google_def(), email, email, |_| {}, None);
+        assert_no_link(email, &result);
+    }
+}
+
+#[test]
+fn oac_13_google_links_a_gmail_address_or_an_address_with_hd() {
+    for email in ["ada@gmail.com", "ada@GMAIL.COM", "ada@Gmail.com"] {
+        let result = google_link(&google(), google_def(), email, email, |_| {}, None);
+        assert_link(email, &result);
+    }
+    let other = "user1@example.com";
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        |c| {
+            c["hd"] = json!("example.com");
+        },
+        None,
+    );
+    assert_link("hd", &result);
+    // email_verified must also be true.
+    let result = google_link(
+        &google(),
+        google_def(),
+        "ada@gmail.com",
+        "ada@gmail.com",
+        |c| {
+            c["email_verified"] = json!(false);
+        },
+        None,
+    );
+    assert_ne!(result.0, WELCOME);
+    assert!(result.1.is_none());
+}
+
+#[test]
+fn oac_13_the_rule_of_google_uses_the_source_of_the_address() {
+    let other = "user1@example.com";
+    let profile = |hd: Option<&str>| {
+        let mut value = json!({
+            "sub": GOOGLE_SUBJECT, "email": other, "email_verified": true,
+        });
+        if let Some(hd) = hd {
+            value["hd"] = json!(hd);
+        }
+        value
+    };
+    let no_email = |c: &mut Value| {
+        c.as_object_mut().unwrap().remove("email");
+    };
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        no_email,
+        Some(profile(None)),
+    );
+    assert_no_link("userinfo with no hd", &result);
+    // The hd of the ID token is not the source of the address.
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        |c| {
+            c.as_object_mut().unwrap().remove("email");
+            c["hd"] = json!("example.com");
+        },
+        Some(profile(None)),
+    );
+    assert_no_link("hd only in the ID token", &result);
+    let result = google_link(
+        &google(),
+        google_def(),
+        other,
+        other,
+        no_email,
+        Some(profile(Some("example.com"))),
+    );
+    assert_link("userinfo with hd", &result);
+}
+
+#[test]
+fn oac_13_the_rule_of_google_applies_to_each_definition_with_its_issuer() {
+    let mut fake = google();
+    fake.id = "g";
+    let mut definition = ProviderDefinition::oidc("g", "G", "https://accounts.google.com");
+    definition.oidc.as_mut().unwrap().additional_origins =
+        pqauth_oauth_client::GOOGLE.oidc.unwrap().additional_origins;
+    let other = "user1@example.com";
+    let result = google_link(&fake, definition.clone(), other, other, |_| {}, None);
+    assert_no_link("ProviderDefinition::oidc", &result);
+    // Also with a different mapping of the profile.
+    definition.profile = username_profile;
+    let result = google_link(
+        &fake,
+        definition,
+        other,
+        other,
+        |c| {
+            c["preferred_username"] = json!("user1@example.com");
+        },
+        None,
+    );
+    assert_no_link("a different mapping", &result);
+}
+
+#[test]
+fn oac_13_a_new_person_at_google_signs_up_with_a_verified_address() {
+    let fake = google();
+    let world = world_with(&fake, google_def(), |config| {
+        world::provider(config, "google").trusted = true;
+    });
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims.as_object_mut().unwrap().remove("hd");
+        claims["email"] = json!("new@example.net");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    let user = world.find_user("new@example.net").unwrap();
+    assert!(user.email_verified_at.is_some());
+    assert!(
+        world
+            .identity("google", GOOGLE_SUBJECT)
+            .unwrap()
+            .email_verified
+    );
+}
+
+#[test]
+fn oac_13_a_provider_that_is_not_google_links_as_before() {
+    let fake = helper_at(
+        "auth0",
+        "https://example.eu.auth0.com/",
+        "https://example.eu.auth0.com/oauth",
+    );
+    let world = world_with(
+        &fake,
+        ProviderDefinition::auth0("auth0", "example.eu.auth0.com"),
+        |config| {
+            world::provider(config, "auth0").trusted = true;
+        },
+    );
+    let user = world.user(1, true);
+    let response = fake.sign_in(&world, &mut Browser::default(), |nonce| {
+        let mut claims = helper_claims(&world, &fake, nonce);
+        claims["email"] = json!("user1@example.com");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    let identity = world
+        .identity("auth0", "auth0|5f7c8ec7c33c6c004bbafe82")
+        .unwrap();
+    assert_eq!(identity.user_id, user);
+}
+
+#[test]
+fn oac_13_an_identity_that_exists_at_google_signs_in_as_before() {
+    let fake = google();
+    let world = world_with(&fake, google_def(), |config| {
+        world::provider(config, "google").trusted = true;
+    });
+    let sign_in = || {
+        fake.sign_in(&world, &mut Browser::default(), |nonce| {
+            let mut claims = google_claims(&world, nonce);
+            claims.as_object_mut().unwrap().remove("hd");
+            claims["email"] = json!("new@example.net");
+            claims
+        })
+    };
+    assert_eq!(location(&sign_in()), WELCOME);
+    let mut browser = Browser::default();
+    let response = fake.sign_in(&world, &mut browser, |nonce| {
+        let mut claims = google_claims(&world, nonce);
+        claims.as_object_mut().unwrap().remove("hd");
+        claims["email"] = json!("new@example.net");
+        claims
+    });
+    assert_eq!(location(&response), WELCOME);
+    assert_eq!(
+        world.signed_in(&browser),
+        Some(user_of(&world, "new@example.net"))
+    );
+}

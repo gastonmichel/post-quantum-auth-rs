@@ -179,6 +179,8 @@ struct Person {
     /// The scopes that the provider granted. With no list in the answer, the provider granted
     /// the scopes of the request (OAC-6, RFC 6749, section 5.1).
     scopes: Vec<String>,
+    /// `false` if a rule of the provider stops an implicit link of the address (OAC-13).
+    implicit_link: bool,
 }
 
 struct Flow<'a> {
@@ -355,10 +357,10 @@ impl Flow<'_> {
             &redirect_uri,
         )
         .await?;
-        let (profile, strength) = match &provider.definition.oidc {
+        let (profile, strength, implicit_link) = match &provider.definition.oidc {
             None => {
                 let profile = fetch_profile(auth, provider, endpoints, &tokens.access).await?;
-                (profile, Strength::Classical)
+                (profile, Strength::Classical, true)
             }
             Some(oidc) => {
                 let id_token = self
@@ -378,7 +380,7 @@ impl Flow<'_> {
                 if flow.step_up.is_some() {
                     check_auth_time(&id_token, challenge.created_at)?;
                 }
-                let mut profile = self
+                let (mut profile, implicit_link) = self
                     .oidc_profile(provider, endpoints, &tokens, &id_token)
                     .await?;
                 // OAC-13: at Microsoft, the same `sub` in two tenants is two persons. The
@@ -388,7 +390,7 @@ impl Flow<'_> {
                     let tenant = tenant.ok_or_else(invalid_token)?;
                     profile.subject = format!("{tenant}:{}", profile.subject);
                 }
-                (profile, id_token.strength())
+                (profile, id_token.strength(), implicit_link)
             }
         };
         // OAC-8, CRD-1: a text that is not an address is the same as no address.
@@ -402,6 +404,7 @@ impl Flow<'_> {
             scopes: tokens.scopes.clone().unwrap_or_else(|| flow.scopes.clone()),
             tokens,
             strength,
+            implicit_link,
         })
     }
 
@@ -439,14 +442,15 @@ impl Flow<'_> {
 
     /// Gives the profile of a verified ID token (OAC-12). The subject always comes from the
     /// token. If the token has no address, the profile of the userinfo endpoint gives the
-    /// address, its verified state, the name and the picture.
+    /// address, its verified state, the name and the picture. The flag is `false` if the rule
+    /// of Google stops an implicit link of the address (OAC-13).
     async fn oidc_profile(
         &self,
         provider: &ProviderConfig,
         endpoints: &Endpoints,
         tokens: &TokenAnswer,
         verified: &VerifiedIdToken,
-    ) -> Result<Profile, AuthError> {
+    ) -> Result<(Profile, bool), AuthError> {
         let mapping = provider.definition.profile;
         let claims = Value::Object(verified.claims().clone());
         let microsoft = provider
@@ -456,13 +460,19 @@ impl Flow<'_> {
             .is_some_and(|oidc| oidc.microsoft.is_some());
         let mut profile = mapping(&claims, None).ok_or_else(unavailable)?;
         profile.email_verified &= !microsoft || microsoft_verified(&claims, &profile);
+        let google = provider
+            .definition
+            .oidc
+            .as_ref()
+            .is_some_and(|oidc| oidc.issuer == GOOGLE_ISSUER);
         profile.subject = verified.subject().to_owned();
         let Some(userinfo) = endpoints
             .profile
             .as_ref()
             .filter(|_| profile.email.is_none())
         else {
-            return Ok(profile);
+            let implicit_link = !google || google_controls(&claims, &profile);
+            return Ok((profile, implicit_link));
         };
         let value = get_json(self.cx.auth(), userinfo, &tokens.access).await?;
         // OpenID Connect Core, section 5.3.2: the `sub` of the profile is exactly the subject.
@@ -471,15 +481,17 @@ impl Flow<'_> {
         }
         let mut other = mapping(&value, None).ok_or_else(unavailable)?;
         other.email_verified &= !microsoft || microsoft_verified(&value, &other);
+        let implicit_link = !google || google_controls(&value, &other);
         // A field of the ID token comes first. The address and its verified state always come
         // from the same source.
-        Ok(Profile {
+        let profile = Profile {
             email: other.email,
             email_verified: other.email_verified,
             name: profile.name.or(other.name),
             picture: profile.picture.or(other.picture),
             ..profile
-        })
+        };
+        Ok((profile, implicit_link))
     }
 
     /// Makes the identity row `id` of `user`, with the sealed tokens (OAC-6).
@@ -573,7 +585,8 @@ impl Flow<'_> {
                 }
                 // OAC-5: the three conditions of an implicit link. Without them, a person
                 // with a false address could get the account of a different user.
-                if !(provider.trusted && user.email_verified_at.is_some()) {
+                // OAC-13: at Google, only an address that Google controls links.
+                if !(provider.trusted && user.email_verified_at.is_some() && person.implicit_link) {
                     return Err(self
                         .refuse(ErrorCode::AccountLinkRequired, Some(user.id))
                         .await);
@@ -864,6 +877,24 @@ fn check_auth_time(verified: &VerifiedIdToken, started: Timestamp) -> Result<(),
         return Err(invalid_token());
     }
     Ok(())
+}
+
+/// The issuer of Google (OAC-13).
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+
+/// Gives `true` if Google controls the address of `profile` (OAC-13). The address ends with
+/// `@gmail.com`, with no difference between uppercase and lowercase letters, or `source` has
+/// the claim `hd` as a text that is not empty.
+fn google_controls(source: &Value, profile: &Profile) -> bool {
+    let gmail = profile
+        .email
+        .as_deref()
+        .is_some_and(|email| email.to_ascii_lowercase().ends_with("@gmail.com"));
+    gmail
+        || source
+            .get("hd")
+            .and_then(Value::as_str)
+            .is_some_and(|hd| !hd.is_empty())
 }
 
 /// Gives `true` if `source` states that the address of `profile` is verified by the rule of
