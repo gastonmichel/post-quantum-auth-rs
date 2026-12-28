@@ -91,7 +91,8 @@ pub enum Check {
     Claims,
     /// The `iss` claim is not the issuer of the provider.
     Issuer,
-    /// The `aud` claim does not contain the client identifier.
+    /// The `aud` claim is not one text or a list of texts, does not contain the client
+    /// identifier, or contains a client identifier that the application does not permit.
     Audience,
     /// The `azp` claim is missing for an `aud` with more than one value, or it is not a
     /// permitted client identifier.
@@ -128,7 +129,7 @@ impl Check {
             Self::Signature => "the signature of the ID token is not correct",
             Self::Claims => "the payload of the ID token is not a JSON object",
             Self::Issuer => "the iss of the ID token is not the issuer of the provider",
-            Self::Audience => "the aud of the ID token does not contain the client identifier",
+            Self::Audience => "the aud of the ID token is not the client or a permitted client",
             Self::AuthorizedParty => "the azp of the ID token is missing or not permitted",
             Self::Time => "a time of the ID token is missing or is not correct",
             Self::Expired => "the ID token is expired",
@@ -184,9 +185,9 @@ pub struct Expected<'a> {
     pub issuer: &'a str,
     /// The client identifier. The `aud` claim contains it.
     pub client_id: &'a str,
-    /// The other client identifiers that the application permits in `azp`, for example the
-    /// client of a native application. The client identifier is always permitted.
-    pub authorized_parties: &'a [&'a str],
+    /// The other client identifiers that the application permits in `aud` and in `azp`, for
+    /// example the client of a native application. The client identifier is always permitted.
+    pub permitted_clients: &'a [&'a str],
     /// The nonce of the flow.
     pub nonce: &'a str,
     /// The maximum age of `iat`. It is 10 minutes in the redirect flow.
@@ -196,7 +197,7 @@ pub struct Expected<'a> {
 }
 
 impl<'a> Expected<'a> {
-    /// Makes the expected values. No other client identifier is permitted in `azp`.
+    /// Makes the expected values. No other client identifier is permitted in `aud` or in `azp`.
     #[must_use]
     pub fn new(
         algorithms: &'a [IdTokenAlg],
@@ -210,17 +211,17 @@ impl<'a> Expected<'a> {
             algorithms,
             issuer,
             client_id,
-            authorized_parties: &[],
+            permitted_clients: &[],
             nonce,
             max_age,
             now,
         }
     }
 
-    /// Sets the other client identifiers that the application permits in `azp`.
+    /// Sets the other client identifiers that the application permits in `aud` and in `azp`.
     #[must_use]
-    pub fn with_authorized_parties(mut self, authorized_parties: &'a [&'a str]) -> Self {
-        self.authorized_parties = authorized_parties;
+    pub fn with_permitted_clients(mut self, permitted_clients: &'a [&'a str]) -> Self {
+        self.permitted_clients = permitted_clients;
         self
     }
 }
@@ -231,7 +232,7 @@ impl fmt::Debug for Expected<'_> {
             .field("algorithms", &self.algorithms)
             .field("issuer", &self.issuer)
             .field("client_id", &self.client_id)
-            .field("authorized_parties", &self.authorized_parties)
+            .field("permitted_clients", &self.permitted_clients)
             .field("nonce", &"[REDACTED]")
             .field("max_age", &self.max_age)
             .field("now", &self.now)
@@ -607,22 +608,25 @@ fn check_claims(claims: &Map<String, Value>, expected: &Expected<'_>) -> Result<
     if text("iss") != Some(expected.issuer) {
         return Err(invalid(Check::Issuer));
     }
-    let audiences: Vec<&Value> = match claims.get("aud") {
-        Some(Value::Array(items)) => items.iter().collect(),
-        Some(item) => vec![item],
+    // `aud` is one text or a list of texts. It contains the client identifier, and each other
+    // value is a permitted client identifier (OpenID Connect Core, section 3.1.3.7).
+    let audiences: Vec<Option<&str>> = match claims.get("aud") {
+        Some(Value::Array(items)) => items.iter().map(Value::as_str).collect(),
+        Some(item) => vec![item.as_str()],
         None => Vec::new(),
     };
-    if !audiences.iter().any(|aud| *aud == expected.client_id) {
+    let permitted =
+        |aud: &str| aud == expected.client_id || expected.permitted_clients.contains(&aud);
+    if !audiences.contains(&Some(expected.client_id))
+        || !audiences.iter().all(|aud| aud.is_some_and(permitted))
+    {
         return Err(invalid(Check::Audience));
     }
     match claims.get("azp") {
         None if audiences.len() > 1 => return Err(invalid(Check::AuthorizedParty)),
         None => {}
         Some(azp) => {
-            let permitted = azp.as_str().is_some_and(|azp| {
-                azp == expected.client_id || expected.authorized_parties.contains(&azp)
-            });
-            if !permitted {
+            if !azp.as_str().is_some_and(permitted) {
                 return Err(invalid(Check::AuthorizedParty));
             }
         }

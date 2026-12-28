@@ -825,17 +825,61 @@ fn oac_10_aud_contains_the_client_identifier() {
 
 #[test]
 fn oac_10_aud_with_more_than_one_value_and_no_azp_is_refused() {
+    let permitted = ["android-client"];
+    let expected = expected().with_permitted_clients(&permitted);
     assert_eq!(
-        with_claims(|c| c["aud"] = json!([CLIENT, "https://api.example.com"])),
+        with_claims_and(&expected, |c| c["aud"] = json!([CLIENT, "android-client"])),
         invalid(Check::AuthorizedParty)
     );
+    assert_eq!(
+        with_claims_and(&expected, |c| {
+            c["aud"] = json!([CLIENT, "android-client"]);
+            c["azp"] = json!(CLIENT);
+        }),
+        Ok(())
+    );
+}
+
+#[test]
+fn oac_10_each_other_aud_value_is_a_client_identifier_that_the_application_permits() {
+    // An audience that the application does not permit is refused, also with a correct azp.
     assert_eq!(
         with_claims(|c| {
             c["aud"] = json!([CLIENT, "https://api.example.com"]);
             c["azp"] = json!(CLIENT);
         }),
-        Ok(())
+        invalid(Check::Audience)
     );
+    let permitted = ["android-client"];
+    let expected = expected().with_permitted_clients(&permitted);
+    assert_eq!(
+        with_claims_and(&expected, |c| {
+            c["aud"] = json!([CLIENT, "android-client", "https://api.example.com"]);
+            c["azp"] = json!(CLIENT);
+        }),
+        invalid(Check::Audience)
+    );
+}
+
+#[test]
+fn oac_10_aud_is_one_text_or_a_list_of_texts() {
+    let permitted = ["android-client"];
+    let expected = expected().with_permitted_clients(&permitted);
+    for aud in [
+        json!([CLIENT, 42]),
+        json!([CLIENT, null]),
+        json!([CLIENT, [CLIENT]]),
+        json!([CLIENT, { "a": 1 }]),
+    ] {
+        assert_eq!(
+            with_claims_and(&expected, |c| {
+                c["aud"] = aud.clone();
+                c["azp"] = json!(CLIENT);
+            }),
+            invalid(Check::Audience),
+            "{aud}"
+        );
+    }
 }
 
 #[test]
@@ -850,7 +894,7 @@ fn oac_10_azp_is_a_client_identifier_that_the_application_permits() {
         invalid(Check::AuthorizedParty)
     );
     let permitted = ["android-client", "ios-client"];
-    let expected = expected().with_authorized_parties(&permitted);
+    let expected = expected().with_permitted_clients(&permitted);
     assert_eq!(
         with_claims_and(&expected, |c| c["azp"] = json!("ios-client")),
         Ok(())
@@ -999,7 +1043,7 @@ fn oac_10_the_debug_form_shows_no_token_and_no_nonce() {
     let verified = verify(&token, &set).unwrap();
     let parts: Vec<&str> = token.split('.').collect();
     let permitted = ["android-client"];
-    let expected = expected().with_authorized_parties(&permitted);
+    let expected = expected().with_permitted_clients(&permitted);
     for text in [
         format!("{verified:?}"),
         format!("{expected:?}"),
