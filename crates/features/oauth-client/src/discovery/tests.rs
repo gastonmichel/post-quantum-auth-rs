@@ -255,7 +255,7 @@ fn oac_11_the_document_has_256_kib_or_less() {
 }
 
 #[test]
-fn oac_11_the_document_does_not_change_the_algorithms_pkce_or_the_nonce() {
+fn oac_11_pqauth_ignores_the_members_that_it_does_not_read() {
     let mut value = document();
     value["id_token_signing_alg_values_supported"] = json!(["none", "HS256"]);
     value["code_challenge_methods_supported"] = json!([]);
@@ -677,13 +677,37 @@ fn oac_11_no_error_and_no_debug_form_shows_a_text_of_the_provider() {
 }
 
 #[test]
-fn oac_11_a_new_cache_sends_no_request() {
+fn oac_11_the_cache_sends_a_request_only_when_a_value_is_necessary() {
     let idp = Idp::standard();
     let ports = TestPorts::new();
-    let _auth = auth(&ports, &idp);
+    let auth = auth(&ports, &idp);
+    // A new cache and its clone send no request, also with an `Auth` value with the client.
     let cache = ProviderCache::default();
-    let _clone = cache.clone();
+    let clone = cache.clone();
     assert_eq!(idp.requests(), []);
+    // The same client gets the request of the first use.
+    assert!(get_document(&clone, &auth).is_ok());
+    assert_eq!(
+        idp.requests(),
+        [(DOCUMENT_URL.to_owned(), UrlSource::Configuration)]
+    );
+    assert!(get_document(&cache, &auth).is_ok());
+    assert_eq!(idp.requests().len(), 1);
+}
+
+#[test]
+fn oac_11_with_no_cache_of_the_application_each_configuration_makes_its_own() {
+    let idp = Idp::standard();
+    let ports = TestPorts::new();
+    let auth = auth(&ports, &idp);
+    let first = crate::OAuthClientConfig::new([]);
+    let second = crate::OAuthClientConfig::new([]);
+    assert!(get_document(&first.provider_cache, &auth).is_ok());
+    assert_eq!(entries(&first.provider_cache), 1);
+    assert_eq!(entries(&second.provider_cache), 0);
+    // The second configuration fetches its own document.
+    assert!(get_document(&second.provider_cache, &auth).is_ok());
+    assert_eq!(idp.count(DOCUMENT_URL), 2);
 }
 
 #[test]
