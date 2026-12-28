@@ -79,8 +79,9 @@ pub mod sig {                                     // ML-DSA only
     pub fn generate(entropy: &amp;dyn Entropy) -&gt; Result&lt;SigningKey, EntropyError&gt;;
     pub fn sign(key: &amp;SigningKey, ctx: SigContext, msg: &amp;[u8], entropy: &amp;dyn Entropy) -&gt; Result&lt;Signature, EntropyError&gt;;
     pub fn verify(key: &amp;VerifyingKey, ctx: SigContext, msg: &amp;[u8], sig: &amp;Signature) -&gt; Result&lt;(), Invalid&gt;;
-    pub enum PasskeyAlgorithm { MlDsa44, MlDsa65, MlDsa87 } // closed: only to verify a passkey (PKY-2)
+    pub enum PasskeyAlgorithm { MlDsa44, MlDsa65, MlDsa87 } // closed: only to verify a passkey (PKY-2) or an ID token (OAC-10)
     pub fn verify_passkey(alg: PasskeyAlgorithm, public_key: &amp;[u8], msg: &amp;[u8], sig: &amp;[u8]) -&gt; Result&lt;(), Invalid&gt;;
+    pub fn verify_jws(alg: PasskeyAlgorithm, public_key: &amp;[u8], msg: &amp;[u8], sig: &amp;[u8]) -&gt; Result&lt;(), Invalid&gt;; // OAC-10
 }
 pub mod seal {                                    // authenticated encryption at rest
     pub fn seal(ring: &amp;Keyring, purpose: SealPurpose, aad: &amp;[u8], plaintext: &amp;[u8]) -&gt; Sealed;
