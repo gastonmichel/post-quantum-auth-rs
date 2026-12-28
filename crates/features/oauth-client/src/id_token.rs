@@ -622,14 +622,12 @@ fn check_claims(claims: &Map<String, Value>, expected: &Expected<'_>) -> Result<
     {
         return Err(invalid(Check::Audience));
     }
-    match claims.get("azp") {
-        None if audiences.len() > 1 => return Err(invalid(Check::AuthorizedParty)),
-        None => {}
-        Some(azp) => {
-            if !azp.as_str().is_some_and(permitted) {
-                return Err(invalid(Check::AuthorizedParty));
-            }
-        }
+    let azp_correct = match claims.get("azp") {
+        None => audiences.len() <= 1,
+        Some(azp) => azp.as_str().is_some_and(permitted),
+    };
+    if !azp_correct {
+        return Err(invalid(Check::AuthorizedParty));
     }
 
     // The times are in seconds. A time before the Unix epoch is zero.
