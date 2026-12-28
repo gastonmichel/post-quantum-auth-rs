@@ -38,8 +38,8 @@ pub use config::{OAuthClientConfig, ProviderConfig};
 pub use feature::OAuthClient;
 pub use profile::{Profile, standard_profile, subject};
 pub use provider::{
-    ClientAuthentication, DISCORD, GITHUB, OidcDefinition, ProfileMapping, ProviderDefinition,
-    ResponseMode,
+    ClientAuthentication, DISCORD, GITHUB, GITLAB, GOOGLE, OidcDefinition, ProfileMapping,
+    ProviderDefinition, ResponseMode,
 };
 pub use tokens::{ProviderToken, ProviderTokens};
 

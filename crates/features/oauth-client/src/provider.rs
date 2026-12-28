@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use pqauth_codec::origin::Origin;
 use serde_json::Value;
 
+use crate::discovery::is_issuer;
 use crate::id_token::IdTokenAlg;
 use crate::profile::{Profile, discord_profile, github_profile, standard_profile};
 
@@ -153,6 +154,71 @@ pub const DISCORD: ProviderDefinition = ProviderDefinition {
     oidc: None,
 };
 
+/// Google (OAC-13). The issuer is `https://accounts.google.com`. The token endpoint, the key
+/// set and the userinfo endpoint are on the three additional origins of Google.
+///
+/// In the registration at Google, add the redirect URI of the provider `google` (the base URL,
+/// the mount point and `/v1/oauth/callback/google`). Google gives the `sub` and an address
+/// that it verified. Each address of a Google account, also an address of a different domain,
+/// has `email_verified` only after Google verified the mailbox. Thus `trusted` lets a person
+/// with a verified address at Google link to the account with this address (OAC-5).
+pub const GOOGLE: ProviderDefinition = ProviderDefinition {
+    id: Cow::Borrowed("google"),
+    name: Cow::Borrowed("Google"),
+    default_scopes: &["openid", "email", "profile"],
+    oidc: Some(OidcDefinition {
+        issuer: Cow::Borrowed("https://accounts.google.com"),
+        additional_origins: Cow::Borrowed(&[
+            Cow::Borrowed("https://oauth2.googleapis.com"),
+            Cow::Borrowed("https://www.googleapis.com"),
+            Cow::Borrowed("https://openidconnect.googleapis.com"),
+        ]),
+        algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+    }),
+    ..OIDC
+};
+
+/// GitLab.com (OAC-13). The issuer is `https://gitlab.com`. For a GitLab server of your
+/// organization, use [`ProviderDefinition::gitlab_server`].
+///
+/// In the registration of the application at GitLab, add the redirect URI of the provider
+/// `gitlab` (the base URL, the mount point and `/v1/oauth/callback/gitlab`), and select the
+/// scopes `openid`, `email` and `profile`. GitLab gives a refresh token with no more scope.
+///
+/// GitLab sets `email_verified` only for an address that the person confirmed. On a GitLab
+/// server, an administrator can confirm an address with no check of the mailbox. Set
+/// `trusted` only for a server whose administrators you trust (OAC-5).
+pub const GITLAB: ProviderDefinition = ProviderDefinition {
+    id: Cow::Borrowed("gitlab"),
+    name: Cow::Borrowed("GitLab"),
+    // GitLab does not document a parameter for the login hint.
+    login_hint_parameter: None,
+    oidc: Some(OidcDefinition {
+        issuer: Cow::Borrowed("https://gitlab.com"),
+        additional_origins: Cow::Borrowed(&[]),
+        algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+    }),
+    ..OIDC
+};
+
+/// The fields of each `OpenID` Connect definition that are not data of the provider (OAC-12).
+/// The endpoints come from the discovery document.
+const OIDC: ProviderDefinition = ProviderDefinition {
+    id: Cow::Borrowed(""),
+    name: Cow::Borrowed(""),
+    authorization_url: Cow::Borrowed(""),
+    token_url: Cow::Borrowed(""),
+    profile_url: Cow::Borrowed(""),
+    emails_url: None,
+    default_scopes: &["openid", "email", "profile"],
+    client_authentication: ClientAuthentication::SecretBasic,
+    response_mode: ResponseMode::Query,
+    issuer: None,
+    login_hint_parameter: Some(Cow::Borrowed("login_hint")),
+    profile: standard_profile,
+    oidc: None,
+};
+
 impl ProviderDefinition {
     /// Makes the definition of a generic OAuth 2 provider (OAC-4).
     ///
@@ -202,6 +268,27 @@ impl ProviderDefinition {
             }),
             ..Self::new(id, name, "", "", "")
         }
+    }
+
+    /// Makes the definition of the GitLab server at `address`, for example
+    /// `https://example.org/gitlab` (OAC-13). The identifier is `gitlab`, and the issuer is
+    /// exactly `address`. The other values and the rules for the registration are the values
+    /// of [`GITLAB`].
+    ///
+    /// The address is an HTTPS URL with no slash at its end, no query and no fragment, with a
+    /// host in lowercase letters. For a different value, the builder refuses the definition.
+    #[must_use]
+    pub fn gitlab_server(address: &str) -> Self {
+        let issuer = if is_issuer(address) && !address.ends_with('/') {
+            address.to_owned()
+        } else {
+            String::new()
+        };
+        let mut definition = GITLAB;
+        if let Some(oidc) = definition.oidc.as_mut() {
+            oidc.issuer = Cow::Owned(issuer);
+        }
+        definition
     }
 
     /// Gives `true` for an identifier that is correct in a path and in the database.
