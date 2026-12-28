@@ -80,6 +80,7 @@ export type CallbackInput = {
   error?: string | null;
   iss?: string | null;
   state?: string | null;
+  user?: string | null;
 };
 
 export type Capabilities = {

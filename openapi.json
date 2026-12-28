@@ -577,6 +577,16 @@
                 "type": "null"
               }
             ]
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -14313,6 +14323,21 @@
           {
             "in": "query",
             "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "user",
             "required": false,
             "schema": {
               "anyOf": [
