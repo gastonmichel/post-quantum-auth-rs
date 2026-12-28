@@ -10,7 +10,7 @@ use core::time::Duration;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pqauth_core::ports::{OutboundMethod, OutboundRequest};
+use pqauth_core::ports::{ForeignVerifier, OutboundMethod, OutboundRequest};
 use pqauth_core::{Auth, AuthError};
 use pqauth_types::Timestamp;
 
@@ -20,7 +20,7 @@ use pqauth_jose::parse_object;
 use serde_json::{Map, Value};
 
 use crate::client::{headers, send, unavailable};
-use crate::id_token::ProviderKeys;
+use crate::id_token::{self, Expected, IdTokenError, ProviderKeys, VerifiedIdToken};
 use crate::provider::{is_endpoint, origin_of};
 use crate::support::now;
 
@@ -235,6 +235,10 @@ impl std::error::Error for DocumentError {}
 /// The time that a document and a key set are valid after the fetch: one hour (OAC-11).
 pub const LIFETIME: Duration = Duration::from_hours(1);
 
+/// The shortest time between two second fetches of the key set of one issuer: one minute
+/// (OAC-11).
+pub const SECOND_FETCH_INTERVAL: Duration = Duration::from_mins(1);
+
 /// A value of the cache with the time of its fetch.
 #[derive(Clone)]
 struct Fetched<T> {
@@ -259,6 +263,8 @@ impl<T> Fetched<T> {
 struct Entry {
     document: Option<Fetched<ProviderMetadata>>,
     keys: Option<Fetched<ProviderKeys>>,
+    /// The start of the last second fetch of the key set.
+    second_fetch: Option<Timestamp>,
 }
 
 /// The cache of the discovery documents and of the key sets (OAC-11).
@@ -310,6 +316,10 @@ impl ProviderCache {
         if let Some(document) = cached {
             return Ok(document);
         }
+        // The builder refuses such an issuer. This check sends no request for it.
+        if !is_issuer(provider.issuer) {
+            return Err(unavailable());
+        }
         let body = get(
             auth,
             &document_url(provider.issuer),
@@ -337,13 +347,6 @@ impl ProviderCache {
     /// # Errors
     ///
     /// `unavailable` for each failure of a fetch.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the routes of an OpenID Connect provider use it (OAC-11)"
-        )
-    )]
     pub(crate) async fn keys(
         &self,
         auth: &Auth,
@@ -358,6 +361,60 @@ impl ProviderCache {
             Some(keys) => Ok(keys),
             None => self.fetch_keys(auth, provider, now).await,
         }
+    }
+
+    /// Verifies an ID token with the key set of `provider` (OAC-10, OAC-11).
+    ///
+    /// If no key fits the token, the cache fetches the key set again one time. For one
+    /// issuer, this second fetch starts at most one time in each minute.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_token` for a token that is not correct, also when no key fits during the
+    /// minute. `unavailable` for each failure of a fetch.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the routes of an OpenID Connect provider use it (OAC-11)"
+        )
+    )]
+    pub(crate) async fn verify(
+        &self,
+        auth: &Auth,
+        provider: Discovery<'_>,
+        token: &str,
+        classical: Option<&dyn ForeignVerifier>,
+        expected: &Expected<'_>,
+    ) -> Result<VerifiedIdToken, AuthError> {
+        let keys = self.keys(auth, provider).await?;
+        match id_token::verify(token, &keys, classical, expected) {
+            Err(IdTokenError::NoKeyFits) => {}
+            result => return result.map_err(AuthError::from),
+        }
+        // No key fits: fetch the key set again one time, at most one time in each minute for
+        // one issuer (OAC-3, OAC-11).
+        let now = now(auth)?;
+        let permitted = {
+            let mut entries = self.lock();
+            let entry = entries.entry(provider.issuer.to_owned()).or_default();
+            let permitted = entry.second_fetch.is_none_or(|at| {
+                let age = now.unix_micros().checked_sub(at.unix_micros());
+                let interval = i64::try_from(SECOND_FETCH_INTERVAL.as_micros()).ok();
+                // A time in the future is not valid. Thus it does not stop the fetch.
+                age.zip(interval)
+                    .is_none_or(|(age, interval)| !(0..interval).contains(&age))
+            });
+            if permitted {
+                entry.second_fetch = Some(now);
+            }
+            permitted
+        };
+        if !permitted {
+            return Err(IdTokenError::NoKeyFits.into());
+        }
+        let keys = self.fetch_keys(auth, provider, now).await?;
+        id_token::verify(token, &keys, classical, expected).map_err(AuthError::from)
     }
 
     /// Fetches the key set of `provider` and keeps it with the time `now`. A failure does not

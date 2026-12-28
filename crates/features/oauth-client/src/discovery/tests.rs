@@ -795,3 +795,276 @@ fn oac_11_two_requests_can_fetch_the_same_missing_entry_at_the_same_time() {
     assert!(get_document(&cache, &auth).is_ok());
     assert_eq!(idp.count(DOCUMENT_URL), 2);
 }
+
+// The verification of an ID token with the keys of the provider.
+
+use pqauth_core::ports::{ForeignAlg, ForeignKey};
+use pqauth_testkit::FakeForeignVerifier;
+
+use crate::id_token::{Expected, IdTokenAlg};
+
+const CLIENT: &str = "client-1";
+const NONCE: &str = "n-0S6_WzA2Mj";
+const MINUTE: Duration = Duration::from_mins(1);
+
+/// Gives an ES256 token of the key `kid` of [`jwk`], with the fake signature of the testkit.
+fn token(ports: &TestPorts, kid: &str) -> String {
+    let now = ports.clock.now_secs();
+    let header = json!({ "alg": "ES256", "kid": kid, "typ": "JWT" });
+    let claims = json!({
+        "iss": ISSUER, "aud": CLIENT, "sub": "248289761001", "nonce": NONCE,
+        "iat": now, "exp": now + 600,
+    });
+    let encode = |value: &Value| pqauth_codec::base64url::encode(value.to_string().as_bytes());
+    let input = format!("{}.{}", encode(&header), encode(&claims));
+    let x = [kid.bytes().last().unwrap_or(1); 32];
+    let key = ForeignKey::P256 { x: &x, y: &[2; 32] };
+    let signature = FakeForeignVerifier::signature(ForeignAlg::Es256Jose, &key, input.as_bytes());
+    format!("{input}.{}", pqauth_codec::base64url::encode(&signature))
+}
+
+trait Seconds {
+    fn now_secs(&self) -> u64;
+}
+
+impl Seconds for pqauth_testkit::FakeClock {
+    fn now_secs(&self) -> u64 {
+        pqauth_core::ports::Clock::now(self).as_secs()
+    }
+}
+
+fn verify_for(
+    cache: &ProviderCache,
+    auth: &Auth,
+    provider: Discovery<'_>,
+    token: &str,
+) -> Result<String, ErrorCode> {
+    let now = crate::support::now(auth).unwrap();
+    let algorithms = [IdTokenAlg::Es256];
+    let expected = Expected::new(
+        &algorithms,
+        provider.issuer,
+        CLIENT,
+        NONCE,
+        MINUTE * 10,
+        now,
+    );
+    let classical = FakeForeignVerifier::new();
+    let verified = run(cache.verify(auth, provider, token, Some(&classical), &expected));
+    verified
+        .map(|token| token.subject().to_owned())
+        .map_err(|error| error.code())
+}
+
+fn verify(cache: &ProviderCache, auth: &Auth, token: &str) -> Result<String, ErrorCode> {
+    verify_for(cache, auth, provider(), token)
+}
+
+#[test]
+fn oac_11_a_token_of_a_known_key_needs_no_second_fetch() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    for _ in 0..3 {
+        assert_eq!(
+            verify(&cache, &auth, &token(&ports, "k1")).unwrap(),
+            "248289761001"
+        );
+    }
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 1));
+}
+
+#[test]
+fn oac_11_a_rotation_of_keys_fetches_the_key_set_again_one_time() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(verify(&cache, &auth, &token(&ports, "k1")).is_ok());
+    // The provider rotates its keys. The first verification of a k2 token finds no key.
+    idp.json(JWKS_URL, &key_set(&["k2"]));
+    assert!(verify(&cache, &auth, &token(&ports, "k2")).is_ok());
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 2));
+    // The new key set is in the cache.
+    assert!(verify(&cache, &auth, &token(&ports, "k2")).is_ok());
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k1")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+}
+
+#[test]
+fn oac_11_a_token_that_fails_a_different_check_gives_no_second_fetch() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    let good = token(&ports, "k1");
+    let (head, _) = good.rsplit_once('.').unwrap();
+    let forged = format!("{head}.{}", pqauth_codec::base64url::encode(&[0; 32]));
+    assert_eq!(verify(&cache, &auth, &forged), Err(ErrorCode::InvalidToken));
+    assert_eq!(
+        verify(&cache, &auth, "not-a-token"),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 1);
+}
+
+#[test]
+fn oac_11_one_hundred_tokens_of_an_unknown_key_in_one_minute_give_one_second_fetch() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(verify(&cache, &auth, &token(&ports, "k1")).is_ok());
+    for _ in 0..100 {
+        let result = verify(&cache, &auth, &token(&ports, "k9"));
+        assert_eq!(result, Err(ErrorCode::InvalidToken));
+        ports.clock.advance(Duration::from_millis(500));
+    }
+    // 50 seconds passed. The first unknown token fetched the key set again, the others not.
+    assert_eq!((idp.count(DOCUMENT_URL), idp.count(JWKS_URL)), (1, 2));
+}
+
+#[test]
+fn oac_11_the_second_fetch_starts_at_most_one_time_in_each_minute() {
+    for (wait, fetches) in [
+        (MINUTE.checked_sub(SECOND).unwrap(), 2),
+        (MINUTE, 3),
+        (MINUTE + SECOND, 3),
+    ] {
+        let idp = Idp::standard();
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let auth = auth(&ports, &idp);
+        assert_eq!(
+            verify(&cache, &auth, &token(&ports, "k9")),
+            Err(ErrorCode::InvalidToken)
+        );
+        assert_eq!(idp.count(JWKS_URL), 2);
+        ports.clock.advance(wait);
+        // During the minute, the token of a new key also gives invalid_token.
+        idp.json(JWKS_URL, &key_set(&["k1", "k9"]));
+        let result = verify(&cache, &auth, &token(&ports, "k9"));
+        assert_eq!(result.is_ok(), fetches == 3, "{wait:?}");
+        assert_eq!(idp.count(JWKS_URL), fetches, "{wait:?}");
+    }
+}
+
+#[test]
+fn oac_11_the_minute_limit_is_for_each_issuer_separately() {
+    let other = "https://other.example";
+    let other_document = "https://other.example/.well-known/openid-configuration";
+    let other_jwks = "https://other.example/jwks";
+    let idp = Idp::standard();
+    let mut value = with("issuer", json!(other));
+    value["jwks_uri"] = json!(other_jwks);
+    idp.json(other_document, &value);
+    idp.json(other_jwks, &key_set(&["k1"]));
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    let other_provider = Discovery {
+        issuer: other,
+        origins: &[],
+    };
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+    // The limit of the first issuer does not stop the second fetch of a different issuer.
+    let result = verify_for(&cache, &auth, other_provider, &token(&ports, "k9"));
+    assert_eq!(result, Err(ErrorCode::InvalidToken));
+    assert_eq!(idp.count(other_jwks), 2);
+    let result = verify_for(&cache, &auth, other_provider, &token(&ports, "k9"));
+    assert_eq!(result, Err(ErrorCode::InvalidToken));
+    assert_eq!((idp.count(JWKS_URL), idp.count(other_jwks)), (2, 2));
+}
+
+#[test]
+fn oac_11_a_failed_second_fetch_gives_unavailable_and_the_old_keys_stay() {
+    let idp = Idp::standard();
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    assert!(verify(&cache, &auth, &token(&ports, "k1")).is_ok());
+    idp.raw(JWKS_URL, 500, "text-of-the-idp");
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k2")),
+        Err(ErrorCode::Unavailable)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+    // The old key set stays until its time ends.
+    ports.clock.advance(HOUR.checked_sub(SECOND).unwrap());
+    assert!(verify(&cache, &auth, &token(&ports, "k1")).is_ok());
+    assert_eq!(idp.count(JWKS_URL), 2);
+    ports.clock.advance(SECOND);
+    assert_eq!(
+        verify(&cache, &auth, &token(&ports, "k1")),
+        Err(ErrorCode::Unavailable)
+    );
+}
+
+#[test]
+fn oac_11_the_document_does_not_change_the_algorithms_of_the_definition() {
+    let idp = Idp::standard();
+    idp.json(
+        DOCUMENT_URL,
+        &with("id_token_signing_alg_values_supported", json!(["ES256"])),
+    );
+    let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+    let auth = auth(&ports, &idp);
+    let now = crate::support::now(&auth).unwrap();
+    let algorithms = [IdTokenAlg::MlDsa65];
+    let expected = Expected::new(&algorithms, ISSUER, CLIENT, NONCE, MINUTE * 10, now);
+    let classical = FakeForeignVerifier::new();
+    let token = token(&ports, "k1");
+    let result = run(cache.verify(&auth, provider(), &token, Some(&classical), &expected));
+    assert_eq!(result.unwrap_err().code(), ErrorCode::InvalidToken);
+}
+
+#[test]
+fn oac_11_a_second_fetch_with_a_time_in_the_future_does_not_stop_a_second_fetch() {
+    let idp = Idp::standard();
+    let cache = ProviderCache::new();
+    let (late, early) = (TestPorts::new(), TestPorts::new());
+    late.clock.advance(MINUTE / 2);
+    early
+        .clock
+        .advance((MINUTE / 2).checked_sub(SECOND).unwrap());
+    let (late_auth, early_auth) = (auth(&late, &idp), auth(&early, &idp));
+    // The two clocks give the same key set time: the fetch of `late` is in the future for
+    // `early`. Thus each clock fetches its own key set before the token.
+    assert!(verify(&cache, &late_auth, &token(&late, "k1")).is_ok());
+    assert_eq!(
+        verify(&cache, &late_auth, &token(&late, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    assert_eq!(idp.count(JWKS_URL), 2);
+    assert_eq!(
+        verify(&cache, &early_auth, &token(&early, "k9")),
+        Err(ErrorCode::InvalidToken)
+    );
+    // The key set of `late` is in the future: `early` fetches it. Then the time of the second
+    // fetch of `late` is in the future, and it does not stop the second fetch of `early`.
+    assert_eq!(idp.count(JWKS_URL), 4);
+}
+
+#[test]
+fn oac_11_an_issuer_that_is_not_correct_sends_no_request() {
+    for issuer in [
+        "http://issuer.example",
+        "https://issuer.example?x",
+        "https://u@issuer.example",
+    ] {
+        let idp = Idp::standard();
+        let (ports, cache) = (TestPorts::new(), ProviderCache::new());
+        let provider = Discovery {
+            issuer,
+            origins: &[],
+        };
+        let result = run(cache.document(&auth(&ports, &idp), provider));
+        assert_eq!(
+            result.unwrap_err().code(),
+            ErrorCode::Unavailable,
+            "{issuer}"
+        );
+        assert_eq!(idp.requests(), [], "{issuer}");
+    }
+}
