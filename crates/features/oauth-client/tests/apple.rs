@@ -373,3 +373,45 @@ fn oac_15_an_oauth_2_provider_with_form_post_operates_as_before() {
     let response = browser.post_form(&world, path, "https://forms.example", &form);
     assert_eq!(location(&response), WELCOME);
 }
+
+#[test]
+fn oac_15_apple_states_a_verified_address_with_true_or_the_text_true() {
+    for (value, verified) in [
+        (Some(json!(true)), true),
+        (Some(json!("true")), true),
+        (Some(json!("TRUE")), false),
+        (Some(json!("yes")), false),
+        (Some(json!(1)), false),
+        (Some(json!(false)), false),
+        (Some(json!("false")), false),
+        (Some(Value::Null), false),
+        (None, false),
+    ] {
+        let world = apple_world(|_| {});
+        let mut browser = Browser::default();
+        let response = sign_in(&world, &mut browser, "", |claims| match &value {
+            Some(value) => claims["email_verified"] = value.clone(),
+            None => {
+                claims.as_object_mut().unwrap().remove("email_verified");
+            }
+        });
+        let expected = if verified {
+            WELCOME.to_owned()
+        } else {
+            oops("email_not_verified")
+        };
+        assert_eq!(location(&response), expected, "{value:?}");
+    }
+}
+
+#[test]
+fn oac_15_the_text_true_is_not_verified_for_a_generic_provider() {
+    use world::oidc;
+    let world = World::configured(oidc::add);
+    oidc::serve(&world);
+    let response = oidc::sign_in_with(&world, &mut Browser::default(), |claims| {
+        claims["email_verified"] = json!("true");
+    });
+    assert_eq!(location(&response), oops("email_not_verified"));
+    assert!(world.find_user(oidc::EMAIL).is_none());
+}

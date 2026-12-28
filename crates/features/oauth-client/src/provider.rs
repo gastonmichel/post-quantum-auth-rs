@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::discovery::is_issuer;
 use crate::id_token::IdTokenAlg;
 use crate::profile::{
-    Profile, discord_profile, github_profile, microsoft_profile, standard_profile,
+    Profile, apple_profile, discord_profile, github_profile, microsoft_profile, standard_profile,
 };
 
 /// How the server sends the client secret to the token endpoint (OAC-7).
@@ -387,6 +387,7 @@ pub const APPLE: ProviderDefinition = ProviderDefinition {
     client_authentication: ClientAuthentication::SecretPost,
     response_mode: ResponseMode::FormPost,
     login_hint_parameter: None,
+    profile: apple_profile,
     oidc: Some(OidcDefinition {
         issuer: Cow::Borrowed(APPLE_ISSUER),
         additional_origins: Cow::Borrowed(&[]),

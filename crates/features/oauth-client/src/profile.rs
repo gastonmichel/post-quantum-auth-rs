@@ -86,6 +86,16 @@ pub(crate) fn microsoft_profile(profile: &Value, _emails: Option<&Value>) -> Opt
     })
 }
 
+/// The mapping of Apple (OAC-15). Apple states a verified address with `email_verified` as the
+/// JSON value `true` or exactly the text `"true"`. Each other value is not a statement. The other
+/// fields are the fields of [`standard_profile`].
+pub(crate) fn apple_profile(profile: &Value, emails: Option<&Value>) -> Option<Profile> {
+    let mut mapped = standard_profile(profile, emails)?;
+    let text = profile.get("email_verified").and_then(Value::as_str) == Some("true");
+    mapped.email_verified |= mapped.email.is_some() && text;
+    Some(mapped)
+}
+
 /// The mapping of GitHub. Only the emails endpoint gives the address, because the address
 /// of the profile is a public text and has no verified state (OAC-4).
 pub(crate) fn github_profile(user: &Value, emails: Option<&Value>) -> Option<Profile> {
@@ -198,6 +208,42 @@ mod tests {
             standard_profile(&json!({ "email": "a@example.com" }), None),
             None
         );
+    }
+
+    #[test]
+    fn oac_15_apple_states_a_verified_address_with_true_or_the_text_true() {
+        let verified = |value: Option<Value>| {
+            let mut profile = json!({ "sub": "1", "email": "a@privaterelay.appleid.com" });
+            if let Some(value) = value {
+                profile["email_verified"] = value;
+            }
+            apple_profile(&profile, None).unwrap().email_verified
+        };
+        assert!(verified(Some(json!(true))));
+        assert!(verified(Some(json!("true"))));
+        for value in [
+            json!("TRUE"),
+            json!("True"),
+            json!(" true"),
+            json!("yes"),
+            json!(1),
+            json!("1"),
+            json!(false),
+            json!("false"),
+            json!(null),
+            json!(["true"]),
+        ] {
+            assert!(!verified(Some(value.clone())), "{value}");
+        }
+        assert!(!verified(None));
+        let no_address = json!({ "sub": "1", "email_verified": "true" });
+        assert!(!apple_profile(&no_address, None).unwrap().email_verified);
+        // The rule is only for the mapping of Apple.
+        let text = json!({ "sub": "1", "email": "a@example.com", "email_verified": "true" });
+        assert!(!standard_profile(&text, None).unwrap().email_verified);
+        let profile = apple_profile(&text, None).unwrap();
+        assert_eq!(profile.subject, "1");
+        assert_eq!(profile.email.as_deref(), Some("a@example.com"));
     }
 
     #[test]
