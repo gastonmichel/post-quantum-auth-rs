@@ -8,9 +8,10 @@ use pqauth_core::feature::FeatureId;
 use pqauth_core::ports::ForeignVerifier;
 use pqauth_types::Secret;
 
+use crate::apple::AppleClientSecret;
 use crate::discovery::{ProviderCache, is_issuer};
 use crate::id_token::foreign_alg;
-use crate::provider::{OidcDefinition, ProviderDefinition};
+use crate::provider::{APPLE_ISSUER, OidcDefinition, ProviderDefinition};
 
 /// One provider with the data of the client registration (OAC-4, OAC-7).
 // Each flag is an independent setting of the application (OAC-5, OAC-6, OAC-8, OAC-14).
@@ -23,6 +24,9 @@ pub struct ProviderConfig {
     /// The client identifier that the provider gave.
     pub client_id: String,
     /// The client secret. `None` for a public client with PKCE (OAC-7).
+    ///
+    /// For a definition with the issuer of Apple, it is the ES256 JWT of [`crate::APPLE`]. The
+    /// builder refuses a different text (OAC-15).
     pub client_secret: Option<Secret<String>>,
     /// `true` to let this provider link to an account that exists through a verified
     /// address (OAC-5). The default is `false`.
@@ -210,6 +214,21 @@ impl ProviderConfig {
             })
     }
 
+    /// Gives `false` for a definition with the issuer of Apple and a client secret that is not
+    /// a client secret of Apple for the client identifier (OAC-15). An expired secret is correct.
+    fn has_valid_apple_secret(&self) -> bool {
+        let apple = self
+            .definition
+            .oidc
+            .as_ref()
+            .is_some_and(|oidc| oidc.issuer == APPLE_ISSUER);
+        match (&self.client_secret, apple) {
+            (Some(secret), true) => AppleClientSecret::parse(secret.expose_secret())
+                .is_ok_and(|secret| secret.subject() == self.client_id),
+            _ => true,
+        }
+    }
+
     /// Gives the client identifier and the native client identifiers (OAC-14).
     pub(crate) fn client_ids(&self) -> impl Iterator<Item = &str> {
         core::iter::once(self.client_id.as_str())
@@ -236,6 +255,9 @@ impl ProviderConfig {
             .as_ref()
             .is_some_and(|s| s.expose_secret().is_empty())
         {
+            Some("client_secret")
+        } else if !self.has_valid_apple_secret() {
+            // OAC-15: the client secret of Apple is a JWT that the application makes.
             Some("client_secret")
         } else if !scopes {
             Some("scopes")

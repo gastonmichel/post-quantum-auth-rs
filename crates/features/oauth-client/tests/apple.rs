@@ -601,3 +601,123 @@ fn oac_15_a_cancel_at_apple_gives_permission_denied() {
         assert_eq!(world.signed_in(&browser), None);
     }
 }
+
+// The client secret.
+
+/// Gives the settings that the builder refuses for Apple with the client secret `secret`, and
+/// the text of the build error.
+fn refused_secret(
+    definition: pqauth_oauth_client::ProviderDefinition,
+    secret: &str,
+) -> (Vec<&'static str>, String) {
+    use pqauth_core::ConfigProblem;
+    let ports = pqauth_testkit::TestPorts::new();
+    let provider = ProviderConfig::new(definition, SERVICES_ID, Secret::new(secret.to_owned()));
+    let mut config = OAuthClientConfig::new([provider]);
+    config.classical_verifier = Some(Arc::new(FakeForeignVerifier::new()));
+    let result = pqauth_testkit::builder(&ports)
+        .unwrap()
+        .http_client(world::Idp::default())
+        .feature(pqauth_oauth_client::OAuthClient::new(
+            config,
+            ports.store.clone(),
+        ))
+        .build();
+    let Err(error) = result else {
+        return (Vec::new(), String::new());
+    };
+    let text = format!("{error} {error:?}");
+    let settings = error
+        .problems()
+        .iter()
+        .filter_map(|problem| match problem {
+            ConfigProblem::SettingOutOfRange { setting, .. } => Some(*setting),
+            _ => None,
+        })
+        .collect();
+    (settings, text)
+}
+
+/// The header of the test client secret.
+fn es256() -> Value {
+    json!({ "alg": "ES256", "kid": "TESTKEY123" })
+}
+
+#[test]
+fn oac_15_the_builder_refuses_a_client_secret_of_apple_that_is_not_correct() {
+    let claims = secret_claims(4_102_444_800);
+    let with = |name: &str, value: Option<Value>| {
+        let mut claims = claims.clone();
+        match value {
+            Some(value) => claims[name] = value,
+            None => {
+                claims.as_object_mut().unwrap().remove(name);
+            }
+        }
+        test_jwt(&es256(), &claims)
+    };
+    let header = |value: Value| test_jwt(&value, &claims);
+    let good = client_secret();
+    let (head, rest) = good.split_once('.').unwrap();
+    let signature = good.rsplit('.').next().unwrap();
+    let cases = [
+        String::from("not-a-jwt"),
+        String::from("a.b"),
+        format!("{good}.x"),
+        good.rsplit_once('.').unwrap().0.to_owned() + ".",
+        format!("{head}x!.{rest}"),
+        format!(
+            "{}.{}.{signature}",
+            base64url::encode(b"not json"),
+            encode(&claims)
+        ),
+        format!("{head}.{}.{signature}", base64url::encode(b"not json")),
+        format!("{good}\n"),
+        header(json!({ "alg": "RS256", "kid": "TESTKEY123" })),
+        header(json!({ "alg": "es256", "kid": "TESTKEY123" })),
+        header(json!({ "alg": "none" })),
+        header(json!({ "kid": "TESTKEY123" })),
+        with("sub", Some(json!("com.example.other"))),
+        with("sub", Some(json!(["com.example.web"]))),
+        with("sub", None),
+        with("aud", Some(json!("https://appleid.apple.com/"))),
+        with("aud", Some(json!([ISSUER]))),
+        with("aud", None),
+        with("exp", Some(json!("4102444800"))),
+        with("exp", Some(json!(4.1e9))),
+        with("exp", None),
+        format!("{}.{}.{signature}", encode(&es256()), "A".repeat(5000)),
+    ];
+    for secret in cases {
+        let (settings, text) = refused_secret(APPLE, &secret);
+        assert_eq!(settings, ["client_secret"], "{secret}");
+        // The problem never contains the secret.
+        assert!(!text.contains(&secret), "{text}");
+        assert!(!text.contains(signature), "{text}");
+    }
+    // The rule applies to each definition with the issuer of Apple.
+    let other = pqauth_oauth_client::ProviderDefinition::oidc("apple-2", "Apple", ISSUER);
+    assert_eq!(refused_secret(other, "not-a-jwt").0, ["client_secret"]);
+    // A different provider can have a client secret that is not a JWT.
+    let generic =
+        pqauth_oauth_client::ProviderDefinition::oidc("idp", "IdP", "https://idp.example");
+    assert_eq!(refused_secret(generic, "not-a-jwt").0, [""; 0]);
+}
+
+#[test]
+fn oac_15_the_builder_accepts_an_expired_client_secret_of_apple() {
+    let expired = test_jwt(&es256(), &secret_claims(1_000_000_000));
+    assert_eq!(refused_secret(APPLE, &expired).0, [""; 0]);
+    assert_eq!(refused_secret(APPLE, &client_secret()).0, [""; 0]);
+}
+
+#[test]
+fn oac_15_the_client_secret_reader_gives_the_subject_and_the_end_time() {
+    use pqauth_oauth_client::apple::AppleClientSecret;
+    let secret = AppleClientSecret::parse(&client_secret()).unwrap();
+    assert_eq!(secret.subject(), SERVICES_ID);
+    assert_eq!(secret.expires_at(), 4_102_444_800);
+    assert!(AppleClientSecret::parse("not-a-jwt").is_err());
+    let text = format!("{secret:?} {:?}", AppleClientSecret::parse("a.b.c"));
+    assert!(!text.contains(&client_secret()), "{text}");
+}

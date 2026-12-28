@@ -30,6 +30,7 @@
     )
 )]
 
+pub mod apple;
 mod callback;
 mod client;
 mod config;
