@@ -645,3 +645,142 @@ fn oac_12_oac_8_require_email_applies_to_an_openid_connect_provider() {
     assert_eq!(row.email, None);
     assert_eq!(world.signed_in(&browser), Some(row.user_id));
 }
+
+// The step-up (SES-5).
+
+const STEP_UP: &str = "/v1/reauthenticate/oauth/oidc";
+
+/// Signs up the person of the provider with an ML-DSA token, and waits until the session is
+/// not fresh. The clock is then at a whole second.
+fn signed_in(world: &World) -> (UserId, Browser) {
+    let mut browser = Browser::default();
+    assert_eq!(
+        location(&sign_in_with(world, &mut browser, |_| {})),
+        WELCOME
+    );
+    let user = user_of(world);
+    world.ports.clock.advance(20 * MINUTE);
+    let fraction = world.now().unix_micros() % 1_000_000;
+    if fraction != 0 {
+        let rest = u64::try_from(1_000_000 - fraction).unwrap();
+        world.ports.clock.advance(Duration::from_micros(rest));
+    }
+    world.idp.take_requests();
+    (user, browser)
+}
+
+/// Does a step-up with the ID token of `token` for the nonce of the flow.
+fn step_up(
+    world: &World,
+    browser: &mut Browser,
+    token: impl FnOnce(&str) -> Option<String>,
+) -> String {
+    location(&oidc::round_trip_at(world, browser, STEP_UP, token, ""))
+}
+
+/// Does a step-up with an ML-DSA token with `auth_time` set to `value`, or with no
+/// `auth_time` for `None`.
+fn step_up_at(world: &World, browser: &mut Browser, value: Option<Value>) -> String {
+    step_up(world, browser, |nonce| {
+        let mut claims = claims(world, nonce);
+        if let Some(value) = value {
+            claims["auth_time"] = value;
+        }
+        Some(ml_token(&claims))
+    })
+}
+
+#[test]
+fn oac_12_ses_5_a_step_up_sends_max_age_0_and_a_nonce() {
+    let world = oidc_world();
+    let (_, mut browser) = signed_in(&world);
+    let sent = browser.start_path(&world, STEP_UP);
+    assert_eq!(sent.endpoint, AUTHORIZE);
+    assert_eq!(sent.get("max_age"), "0");
+    assert_eq!(base64url::decode(sent.get("nonce")).unwrap().len(), 32);
+}
+
+#[test]
+fn oac_12_ses_5_a_step_up_with_an_ml_dsa_token_keeps_the_session_post_quantum() {
+    let world = oidc_world();
+    let (user, mut browser) = signed_in(&world);
+    let before = sessions(&world, user)[0].0.authenticated_at;
+    let now = oidc::seconds(&world);
+    assert_eq!(step_up_at(&world, &mut browser, Some(json!(now))), WELCOME);
+    let after = sessions(&world, user);
+    assert_eq!(after.len(), 1);
+    assert!(after[0].0.authenticated_at > before);
+    assert!(!after[0].0.classical);
+    assert!(
+        after[0]
+            .1
+            .iter()
+            .all(|method| *method == (AuthMethod::Provider, Strength::PostQuantum))
+    );
+    assert_eq!(world.signed_in(&browser), Some(user));
+}
+
+#[test]
+fn oac_12_ses_5_a_step_up_with_an_rs256_token_marks_the_session_as_classical() {
+    let world = oidc_world();
+    let (user, mut browser) = signed_in(&world);
+    assert!(!sessions(&world, user)[0].0.classical);
+    let target = step_up(&world, &mut browser, |nonce| {
+        Some(rs_token(&claims(&world, nonce)))
+    });
+    assert_eq!(target, WELCOME);
+    let after = sessions(&world, user);
+    assert!(after[0].0.classical);
+    assert!(
+        after[0]
+            .1
+            .contains(&(AuthMethod::Provider, Strength::Classical))
+    );
+}
+
+#[test]
+fn oac_12_ses_5_the_auth_time_of_a_step_up_is_not_before_the_start() {
+    let cases = |start: u64| {
+        [
+            (Some(json!(start - 61)), false),
+            (Some(json!(start - 60)), true),
+            (Some(json!(start)), true),
+            (Some(json!(start + 5)), true),
+            (None, true),
+            (Some(json!(start.to_string())), false),
+            (Some(json!(start as f64 + 0.5)), false),
+            (Some(json!(-1)), false),
+            (Some(json!(null)), false),
+        ]
+    };
+    for index in 0..cases(1_000).len() {
+        let world = oidc_world();
+        let (user, mut browser) = signed_in(&world);
+        let before = sessions(&world, user)[0].0.authenticated_at;
+        let (value, accepted) = cases(oidc::seconds(&world))[index].clone();
+        let target = step_up_at(&world, &mut browser, value.clone());
+        let after = sessions(&world, user)[0].0.authenticated_at;
+        if accepted {
+            assert_eq!(target, WELCOME, "{value:?}");
+            assert!(after > before);
+        } else {
+            assert_eq!(target, oops("invalid_token"), "{value:?}");
+            assert_eq!(after, before);
+        }
+    }
+}
+
+#[test]
+fn oac_12_ses_5_a_step_up_accepts_only_the_linked_identity() {
+    let world = oidc_world();
+    let (user, mut browser) = signed_in(&world);
+    let before = sessions(&world, user)[0].0.authenticated_at;
+    let target = step_up(&world, &mut browser, |nonce| {
+        let mut claims = claims(&world, nonce);
+        claims["sub"] = json!("a-different-person");
+        Some(ml_token(&claims))
+    });
+    assert_eq!(target, oops("invalid_credentials"));
+    assert_eq!(sessions(&world, user)[0].0.authenticated_at, before);
+    assert!(world.identity("oidc", "a-different-person").is_none());
+}
