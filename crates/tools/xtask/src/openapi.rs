@@ -235,6 +235,21 @@ mod tests {
     }
 
     #[test]
+    fn api_10_an_options_operation_shows_the_token_transport_and_no_session_token() {
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        for path in [
+            "/v1/sign-in/passkey/options",
+            "/v1/sign-in/oauth/{provider}/id-token/options",
+        ] {
+            let operation = &document["paths"][path]["post"];
+            let input = operation["requestBody"]["content"]["application/json"].to_string();
+            assert!(input.contains("token_transport"), "{path}: {input}");
+            let responses = operation["responses"].to_string();
+            assert!(!responses.contains("session_token"), "{path}: {responses}");
+        }
+    }
+
+    #[test]
     fn api_9_the_capabilities_document_has_the_settings_of_each_feature() {
         let auth = auth().unwrap();
         let document = serde_json::to_value(pqauth_core::deployment::capabilities(&auth)).unwrap();

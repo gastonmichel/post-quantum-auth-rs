@@ -259,7 +259,8 @@ fn api_11_one_input_has_the_fields_of_the_path_the_query_and_the_body() {
         &text,
         "const testChange: Operation<TestChangeCode> = {\n  id: \"test.change\",\n  method: \"PATCH\",\n  \
          path: \"/v1/items/{id}\",\n  query: [\"dry_run\"],\n  body: [\"email\", \"remember\"],\n  \
-         answer: \"json\",\n  codes: [],\n  issuesSession: false,\n  changesSession: false,\n};\n",
+         answer: \"json\",\n  codes: [],\n  selectsTransport: false,\n  issuesSession: false,\n  \
+         changesSession: false,\n};\n",
     );
 }
 
@@ -415,6 +416,20 @@ fn api_11_api_4_the_transport_selects_the_token_transport_and_not_the_input() {
         &text,
         "export type TestSignInOutput = SignOutput & {\n  session_token?: string;\n};\n",
     );
+}
+
+#[test]
+fn api_11_api_10_an_operation_with_only_the_token_transport_issues_no_session() {
+    let mut operation = issuing("test.options");
+    operation["responses"] = json!({ "2XX": json_answer(&reference("SignOutput")) });
+    let doc = document(&[("/v1/options", "post", operation)]);
+    let text = render(&doc, &[]).unwrap();
+    assert!(!text.contains("token_transport"), "{text}");
+    assert_has(
+        &text,
+        "  selectsTransport: true,\n  issuesSession: false,\n  changesSession: false,\n",
+    );
+    assert_has(&text, "export type TestOptionsOutput = SignOutput;\n");
 }
 
 #[test]

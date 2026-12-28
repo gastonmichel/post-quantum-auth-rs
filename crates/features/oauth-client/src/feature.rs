@@ -177,6 +177,8 @@ static ROUTES: [Route; 9] = [
                 "Gives a nonce for a sign-in with an ID token from the client. A browser also gets the nonce in a cookie.",
                 &[ErrorCode::NotFound, ErrorCode::ValidationFailed],
             )
+            // API-10: the route sets the cookie only for the cookie transport.
+            .selects_transport()
         },
     },
     Route {

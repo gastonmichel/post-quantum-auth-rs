@@ -24560,7 +24560,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IdTokenOptionsInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/IdTokenOptionsInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -24698,7 +24714,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasskeySignInOptionsInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PasskeySignInOptionsInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },

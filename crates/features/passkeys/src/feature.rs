@@ -225,6 +225,8 @@ static ROUTES: [Route; 11] = [
                 "Gives the request options of a passkey sign-in. A browser also gets the challenge in a cookie.",
                 &[ErrorCode::MalformedRequest, ErrorCode::ValidationFailed],
             )
+            // API-10: the route sets the cookie only for the cookie transport.
+            .selects_transport()
         },
     },
     Route {

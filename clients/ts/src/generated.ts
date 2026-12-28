@@ -953,6 +953,7 @@ const adminBanUser: Operation<AdminBanUserCode> = {
   body: ["expires_at", "reason"],
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -975,6 +976,7 @@ const adminChangeUser: Operation<AdminChangeUserCode> = {
   body: ["email", "name"],
   answer: "none",
   codes: ["account_disabled", "already_exists", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -998,6 +1000,7 @@ const adminCountUsers: Operation<AdminCountUsersCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1021,6 +1024,7 @@ const adminCreateUser: Operation<AdminCreateUserCode> = {
   body: ["email", "name", "roles", "send_link"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "conflict", "hook_unavailable", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "sign_up_not_permitted", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1041,6 +1045,7 @@ const adminDeleteUser: Operation<AdminDeleteUserCode> = {
   body: null,
   answer: "none",
   codes: ["account_disabled", "conflict", "hook_unavailable", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "sign_up_not_permitted", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1061,6 +1066,7 @@ const adminGetUser: Operation<AdminGetUserCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1081,6 +1087,7 @@ const adminListUserSessions: Operation<AdminListUserSessionsCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1106,6 +1113,7 @@ const adminListUsers: Operation<AdminListUsersCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1126,6 +1134,7 @@ const adminPlanOrganizationPurge: Operation<AdminPlanOrganizationPurgeCode> = {
   body: [],
   answer: "json",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1146,6 +1155,7 @@ const adminPlanUserPurge: Operation<AdminPlanUserPurgeCode> = {
   body: [],
   answer: "json",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1168,6 +1178,7 @@ const adminPurgeOrganization: Operation<AdminPurgeOrganizationCode> = {
   body: ["made_at", "rows"],
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1190,6 +1201,7 @@ const adminPurgeUser: Operation<AdminPurgeUserCode> = {
   body: ["made_at", "rows"],
   answer: "none",
   codes: ["account_disabled", "conflict", "hook_unavailable", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "sign_up_not_permitted", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1210,6 +1222,7 @@ const adminResetFactors: Operation<AdminResetFactorsCode> = {
   body: null,
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1230,6 +1243,7 @@ const adminResetPassword: Operation<AdminResetPasswordCode> = {
   body: [],
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1250,6 +1264,7 @@ const adminRestoreOrganization: Operation<AdminRestoreOrganizationCode> = {
   body: [],
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1270,6 +1285,7 @@ const adminRestoreUser: Operation<AdminRestoreUserCode> = {
   body: [],
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1290,6 +1306,7 @@ const adminRevokeUserSessions: Operation<AdminRevokeUserSessionsCode> = {
   body: null,
   answer: "none",
   codes: ["account_disabled", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1311,6 +1328,7 @@ const adminSetGlobalRoles: Operation<AdminSetGlobalRolesCode> = {
   body: ["roles"],
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1331,6 +1349,7 @@ const adminUnbanUser: Operation<AdminUnbanUserCode> = {
   body: null,
   answer: "none",
   codes: ["account_disabled", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1355,6 +1374,7 @@ const apiKeysChange: Operation<ApiKeysChangeCode> = {
   body: ["expires_at", "name", "rate_limit", "scopes"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1380,6 +1400,7 @@ const apiKeysChangeForPrincipal: Operation<ApiKeysChangeForPrincipalCode> = {
   body: ["expires_at", "name", "rate_limit", "scopes"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1404,6 +1425,7 @@ const apiKeysCreate: Operation<ApiKeysCreateCode> = {
   body: ["expires_at", "name", "no_expiry", "rate_limit", "scopes"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1429,6 +1451,7 @@ const apiKeysCreateForPrincipal: Operation<ApiKeysCreateForPrincipalCode> = {
   body: ["expires_at", "name", "no_expiry", "rate_limit", "scopes"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1449,6 +1472,7 @@ const apiKeysGet: Operation<ApiKeysGetCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1470,6 +1494,7 @@ const apiKeysGetForPrincipal: Operation<ApiKeysGetForPrincipalCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1486,6 +1511,7 @@ const apiKeysIdentity: Operation<ApiKeysIdentityCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1502,6 +1528,7 @@ const apiKeysList: Operation<ApiKeysListCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1522,6 +1549,7 @@ const apiKeysListForPrincipal: Operation<ApiKeysListForPrincipalCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1542,6 +1570,7 @@ const apiKeysRevoke: Operation<ApiKeysRevokeCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1563,6 +1592,7 @@ const apiKeysRevokeForPrincipal: Operation<ApiKeysRevokeForPrincipalCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1579,6 +1609,7 @@ const credentialsCancelEmailChange: Operation<CredentialsCancelEmailChangeCode> 
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1602,6 +1633,7 @@ const credentialsChangePassword: Operation<CredentialsChangePasswordCode> = {
   body: ["current_password", "new_password"],
   answer: "json_or_none",
   codes: ["internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -1622,6 +1654,7 @@ const credentialsCheckReset: Operation<CredentialsCheckResetCode> = {
   body: ["token"],
   answer: "json",
   codes: ["challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1642,6 +1675,7 @@ const credentialsConfirmEmailChange: Operation<CredentialsConfirmEmailChangeCode
   body: ["token"],
   answer: "json",
   codes: ["already_exists", "challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1662,6 +1696,7 @@ const credentialsRequestEmailChange: Operation<CredentialsRequestEmailChangeCode
   body: ["email"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1682,6 +1717,7 @@ const credentialsRequestReset: Operation<CredentialsRequestResetCode> = {
   body: ["email"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1702,6 +1738,7 @@ const credentialsRequestVerification: Operation<CredentialsRequestVerificationCo
   body: ["email"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1723,6 +1760,7 @@ const credentialsResetPassword: Operation<CredentialsResetPasswordCode> = {
   body: ["password", "token"],
   answer: "none",
   codes: ["challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1743,6 +1781,7 @@ const credentialsSetPassword: Operation<CredentialsSetPasswordCode> = {
   body: ["password"],
   answer: "none",
   codes: ["already_exists", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1767,6 +1806,7 @@ const credentialsSignIn: Operation<CredentialsSignInCode> = {
   body: ["email", "password", "remember_me"],
   answer: "json",
   codes: ["account_disabled", "email_not_verified", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -1789,6 +1829,7 @@ const credentialsSignUp: Operation<CredentialsSignUpCode> = {
   body: ["email", "invitation", "name"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1810,6 +1851,7 @@ const credentialsVerifyEmail: Operation<CredentialsVerifyEmailCode> = {
   body: ["password", "token"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1831,6 +1873,7 @@ const kernelChangeUser: Operation<KernelChangeUserCode> = {
   body: ["image_url", "name"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1852,6 +1895,7 @@ const kernelDenySignIn: Operation<KernelDenySignInCode> = {
   body: ["token"],
   answer: "none",
   codes: ["challenge_expired", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -1868,6 +1912,7 @@ const kernelGetCapabilities: Operation<KernelGetCapabilitiesCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1884,6 +1929,7 @@ const kernelGetHealth: Operation<KernelGetHealthCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1900,6 +1946,7 @@ const kernelGetOpenapi: Operation<KernelGetOpenapiCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1916,6 +1963,7 @@ const kernelGetSession: Operation<KernelGetSessionCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1932,6 +1980,7 @@ const kernelGetSignInMethods: Operation<KernelGetSignInMethodsCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1948,6 +1997,7 @@ const kernelGetUser: Operation<KernelGetUserCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1964,6 +2014,7 @@ const kernelListDevices: Operation<KernelListDevicesCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -1980,6 +2031,7 @@ const kernelListSessions: Operation<KernelListSessionsCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2005,6 +2057,7 @@ const kernelReauthenticate: Operation<KernelReauthenticateCode> = {
   body: ["code", "credential", "method", "password"],
   answer: "json",
   codes: ["account_disabled", "internal", "invalid_credentials", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -2025,6 +2078,7 @@ const kernelRevokeDevice: Operation<KernelRevokeDeviceCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2045,6 +2099,7 @@ const kernelRevokeSession: Operation<KernelRevokeSessionCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2065,6 +2120,7 @@ const kernelRevokeSessions: Operation<KernelRevokeSessionsCode> = {
   body: ["keep_current"],
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2081,6 +2137,7 @@ const kernelSignOut: Operation<KernelSignOutCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2108,6 +2165,7 @@ const kernelVerifyChallenge: Operation<KernelVerifyChallengeCode> = {
   body: ["code", "credential", "method", "token", "trust_device"],
   answer: "json",
   codes: ["account_disabled", "challenge_consumed", "challenge_expired", "handoff_required", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -2128,6 +2186,7 @@ const oauthClientIdTokenOptions: Operation<OauthClientIdTokenOptionsCode> = {
   body: [],
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: false,
   changesSession: false,
 };
@@ -2152,6 +2211,7 @@ const oauthClientIdTokenSignIn: Operation<OauthClientIdTokenSignInCode> = {
   body: ["id_token", "nonce"],
   answer: "json",
   codes: ["account_disabled", "account_link_required", "email_not_verified", "email_required", "hook_unavailable", "internal", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -2176,6 +2236,7 @@ const oauthClientLinkIdentity: Operation<OauthClientLinkIdentityCode> = {
   body: ["error_redirect_to", "login_hint", "redirect_to", "scopes"],
   answer: "json",
   codes: ["handoff_required", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2192,6 +2253,7 @@ const oauthClientListIdentities: Operation<OauthClientListIdentitiesCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2216,6 +2278,7 @@ const oauthClientStartSignIn: Operation<OauthClientStartSignInCode> = {
   body: ["error_redirect_to", "login_hint", "redirect_to", "scopes"],
   answer: "json",
   codes: ["handoff_required", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2238,6 +2301,7 @@ const oauthClientStartStepUp: Operation<OauthClientStartStepUpCode> = {
   body: ["error_redirect_to", "redirect_to"],
   answer: "json",
   codes: ["handoff_required", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2258,6 +2322,7 @@ const oauthClientUnlinkIdentity: Operation<OauthClientUnlinkIdentityCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "last_sign_in_method", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2289,6 +2354,7 @@ const oauthProviderChangeClient: Operation<OauthProviderChangeClientCode> = {
   body: ["consent_policy", "grant_types", "name", "post_logout_redirect_uris", "redirect_uris", "resources", "scopes", "subject_type", "token_endpoint_auth_method", "token_format", "token_lifetime"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2314,6 +2380,7 @@ const oauthProviderChangeResource: Operation<OauthProviderChangeResourceCode> = 
   body: ["identifier", "name", "scopes", "token_format", "token_lifetime"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2334,6 +2401,7 @@ const oauthProviderConfirmLogoutRequest: Operation<OauthProviderConfirmLogoutReq
   body: [],
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2354,6 +2422,7 @@ const oauthProviderContinueRequest: Operation<OauthProviderContinueRequestCode> 
   body: [],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2384,6 +2453,7 @@ const oauthProviderCreateClient: Operation<OauthProviderCreateClientCode> = {
   body: ["consent_policy", "grant_types", "name", "post_logout_redirect_uris", "redirect_uris", "resources", "scopes", "subject_type", "token_endpoint_auth_method", "token_format", "token_lifetime"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2408,6 +2478,7 @@ const oauthProviderCreateResource: Operation<OauthProviderCreateResourceCode> = 
   body: ["identifier", "name", "scopes", "token_format", "token_lifetime"],
   answer: "json",
   codes: ["already_exists", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2429,6 +2500,7 @@ const oauthProviderDecideRequest: Operation<OauthProviderDecideRequestCode> = {
   body: ["approve"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2449,6 +2521,7 @@ const oauthProviderDeleteClient: Operation<OauthProviderDeleteClientCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2469,6 +2542,7 @@ const oauthProviderDeleteConsent: Operation<OauthProviderDeleteConsentCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2489,6 +2563,7 @@ const oauthProviderDeleteResource: Operation<OauthProviderDeleteResourceCode> = 
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2509,6 +2584,7 @@ const oauthProviderGetClient: Operation<OauthProviderGetClientCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2529,6 +2605,7 @@ const oauthProviderGetLogoutRequest: Operation<OauthProviderGetLogoutRequestCode
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2549,6 +2626,7 @@ const oauthProviderGetRequest: Operation<OauthProviderGetRequestCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2569,6 +2647,7 @@ const oauthProviderGetResource: Operation<OauthProviderGetResourceCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2590,6 +2669,7 @@ const oauthProviderListClients: Operation<OauthProviderListClientsCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2611,6 +2691,7 @@ const oauthProviderListConsents: Operation<OauthProviderListConsentsCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2632,6 +2713,7 @@ const oauthProviderListResources: Operation<OauthProviderListResourcesCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2652,6 +2734,7 @@ const oauthProviderRotateClientSecret: Operation<OauthProviderRotateClientSecret
   body: [],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2673,6 +2756,7 @@ const organizationsAcceptInvitation: Operation<OrganizationsAcceptInvitationCode
   body: ["id", "token"],
   answer: "json",
   codes: ["already_exists", "conflict", "email_not_verified", "internal", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2694,6 +2778,7 @@ const organizationsCancelInvitation: Operation<OrganizationsCancelInvitationCode
   body: null,
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2717,6 +2802,7 @@ const organizationsChange: Operation<OrganizationsChangeCode> = {
   body: ["logo_url", "name", "slug"],
   answer: "json",
   codes: ["already_exists", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2739,6 +2825,7 @@ const organizationsChangeMember: Operation<OrganizationsChangeMemberCode> = {
   body: ["roles"],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2760,6 +2847,7 @@ const organizationsCheckPermissions: Operation<OrganizationsCheckPermissionsCode
   body: ["permissions"],
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2780,6 +2868,7 @@ const organizationsCheckSlug: Operation<OrganizationsCheckSlugCode> = {
   body: ["slug"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2800,6 +2889,7 @@ const organizationsCountMembers: Operation<OrganizationsCountMembersCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2822,6 +2912,7 @@ const organizationsCreate: Operation<OrganizationsCreateCode> = {
   body: ["logo_url", "name", "slug"],
   answer: "json",
   codes: ["already_exists", "conflict", "email_not_verified", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2844,6 +2935,7 @@ const organizationsCreateInvitation: Operation<OrganizationsCreateInvitationCode
   body: ["email", "roles"],
   answer: "json",
   codes: ["already_exists", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2864,6 +2956,7 @@ const organizationsDelete: Operation<OrganizationsDeleteCode> = {
   body: null,
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2884,6 +2977,7 @@ const organizationsGet: Operation<OrganizationsGetCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2905,6 +2999,7 @@ const organizationsGetInvitation: Operation<OrganizationsGetInvitationCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2926,6 +3021,7 @@ const organizationsGetMember: Operation<OrganizationsGetMemberCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2946,6 +3042,7 @@ const organizationsLeave: Operation<OrganizationsLeaveCode> = {
   body: [],
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -2967,6 +3064,7 @@ const organizationsList: Operation<OrganizationsListCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -2989,6 +3087,7 @@ const organizationsListInvitations: Operation<OrganizationsListInvitationsCode> 
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3011,6 +3110,7 @@ const organizationsListMembers: Operation<OrganizationsListMembersCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3032,6 +3132,7 @@ const organizationsListReceivedInvitations: Operation<OrganizationsListReceivedI
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3052,6 +3153,7 @@ const organizationsPrefer: Operation<OrganizationsPreferCode> = {
   body: ["organization_id"],
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -3068,6 +3170,7 @@ const organizationsPreferNone: Operation<OrganizationsPreferNoneCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -3089,6 +3192,7 @@ const organizationsRejectInvitation: Operation<OrganizationsRejectInvitationCode
   body: ["id", "token"],
   answer: "none",
   codes: ["email_not_verified", "internal", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3110,6 +3214,7 @@ const organizationsRemoveMember: Operation<OrganizationsRemoveMemberCode> = {
   body: null,
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -3130,6 +3235,7 @@ const passkeysDelete: Operation<PasskeysDeleteCode> = {
   body: null,
   answer: "none",
   codes: ["internal", "last_sign_in_method", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3150,6 +3256,7 @@ const passkeysFactorOptions: Operation<PasskeysFactorOptionsCode> = {
   body: [],
   answer: "json",
   codes: ["challenge_consumed", "challenge_expired", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3166,6 +3273,7 @@ const passkeysList: Operation<PasskeysListCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3182,6 +3290,7 @@ const passkeysRegistrationOptions: Operation<PasskeysRegistrationOptionsCode> = 
   body: [],
   answer: "json",
   codes: ["conflict", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3203,6 +3312,7 @@ const passkeysRegistrationVerify: Operation<PasskeysRegistrationVerifyCode> = {
   body: ["credential", "name"],
   answer: "json",
   codes: ["already_exists", "conflict", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3224,6 +3334,7 @@ const passkeysRename: Operation<PasskeysRenameCode> = {
   body: ["name"],
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3240,6 +3351,7 @@ const passkeysSignInOptions: Operation<PasskeysSignInOptionsCode> = {
   body: [],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: false,
   changesSession: false,
 };
@@ -3263,6 +3375,7 @@ const passkeysSignInVerify: Operation<PasskeysSignInVerifyCode> = {
   body: ["credential", "remember_me"],
   answer: "json",
   codes: ["account_disabled", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "second_factor_only", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -3283,6 +3396,7 @@ const passkeysSignUpOptions: Operation<PasskeysSignUpOptionsCode> = {
   body: ["token"],
   answer: "json",
   codes: ["challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3305,6 +3419,7 @@ const passkeysSignUpVerify: Operation<PasskeysSignUpVerifyCode> = {
   body: ["credential", "name", "token"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: true,
 };
@@ -3321,6 +3436,7 @@ const passkeysStepUpOptions: Operation<PasskeysStepUpOptionsCode> = {
   body: [],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3345,6 +3461,7 @@ const passwordlessCompleteEmailSignIn: Operation<PasswordlessCompleteEmailSignIn
   body: ["challenge_id", "code", "token"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_credentials", "invalid_token", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed", "wrong_browser"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -3367,6 +3484,7 @@ const passwordlessCompleteEmailStepUp: Operation<PasswordlessCompleteEmailStepUp
   body: ["token"],
   answer: "json",
   codes: ["account_disabled", "challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed", "wrong_browser"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -3390,6 +3508,7 @@ const passwordlessExchangeHandoff: Operation<PasswordlessExchangeHandoffCode> = 
   body: ["code", "code_verifier"],
   answer: "json",
   codes: ["account_disabled", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -3412,6 +3531,7 @@ const passwordlessRequestEmailSignIn: Operation<PasswordlessRequestEmailSignInCo
   body: ["email", "name", "remember_me"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3428,6 +3548,7 @@ const passwordlessRequestEmailStepUp: Operation<PasswordlessRequestEmailStepUpCo
   body: [],
   answer: "json",
   codes: ["email_not_verified", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3448,6 +3569,7 @@ const passwordlessRequestSignInCode: Operation<PasswordlessRequestSignInCodeCode
   body: [],
   answer: "json",
   codes: ["challenge_consumed", "challenge_expired", "email_not_verified", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3464,6 +3586,7 @@ const passwordlessRequestStepUpCode: Operation<PasswordlessRequestStepUpCodeCode
   body: [],
   answer: "json",
   codes: ["email_not_verified", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3484,6 +3607,7 @@ const passwordlessStartHandoff: Operation<PasswordlessStartHandoffCode> = {
   body: ["code_challenge"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3504,6 +3628,7 @@ const tokensCreate: Operation<TokensCreateCode> = {
   body: ["audience"],
   answer: "json",
   codes: ["hook_unavailable", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3520,6 +3645,7 @@ const tokensJwks: Operation<TokensJwksCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3540,6 +3666,7 @@ const twoFactorClearTrustedDevice: Operation<TwoFactorClearTrustedDeviceCode> = 
   body: null,
   answer: "none",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3563,6 +3690,7 @@ const twoFactorConfirmEnrollment: Operation<TwoFactorConfirmEnrollmentCode> = {
   body: ["code"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_credentials", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
+  selectsTransport: true,
   issuesSession: true,
   changesSession: true,
 };
@@ -3583,6 +3711,7 @@ const twoFactorConfirmTotp: Operation<TwoFactorConfirmTotpCode> = {
   body: ["code"],
   answer: "json",
   codes: ["challenge_expired", "internal", "invalid_credentials", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3599,6 +3728,7 @@ const twoFactorDeleteTotp: Operation<TwoFactorDeleteTotpCode> = {
   body: null,
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3615,6 +3745,7 @@ const twoFactorDisablePasskey: Operation<TwoFactorDisablePasskeyCode> = {
   body: null,
   answer: "none",
   codes: ["conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3631,6 +3762,7 @@ const twoFactorEnablePasskey: Operation<TwoFactorEnablePasskeyCode> = {
   body: [],
   answer: "json",
   codes: ["already_exists", "conflict", "internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3647,6 +3779,7 @@ const twoFactorEnrollTotp: Operation<TwoFactorEnrollTotpCode> = {
   body: [],
   answer: "json",
   codes: ["already_exists", "internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3663,6 +3796,7 @@ const twoFactorReplaceRecoveryCodes: Operation<TwoFactorReplaceRecoveryCodesCode
   body: [],
   answer: "json",
   codes: ["internal", "malformed_request", "not_found", "origin_not_allowed", "permission_denied", "rate_limited", "reauthentication_required", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3683,6 +3817,7 @@ const twoFactorStartEnrollment: Operation<TwoFactorStartEnrollmentCode> = {
   body: [],
   answer: "json",
   codes: ["already_exists", "challenge_consumed", "challenge_expired", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };
@@ -3699,6 +3834,7 @@ const twoFactorStatus: Operation<TwoFactorStatusCode> = {
   body: null,
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "unauthenticated", "unavailable", "validation_failed"],
+  selectsTransport: false,
   issuesSession: false,
   changesSession: false,
 };

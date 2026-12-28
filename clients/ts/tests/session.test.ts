@@ -231,6 +231,15 @@ test("api_11_the_store_does_not_read_again_if_the_session_cannot_be_different", 
   equal(reads(), 1);
 });
 
+test("api_10_the_store_does_not_read_again_after_an_options_operation", async () => {
+  const { client, reads } = store(json(signedIn("ada")), json({ nonce: "n" }), json({}));
+  await settled();
+  await client.oauthClient.idTokenOptions({ provider: "google" });
+  await client.passkeys.signInOptions();
+  await settled();
+  equal(reads(), 1);
+});
+
 test("api_11_the_code_unauthenticated_does_not_make_an_endless_loop", async () => {
   const unauthenticated = () => problem("unauthenticated", 401);
   // The read itself gives the code. It must not start a new read.
