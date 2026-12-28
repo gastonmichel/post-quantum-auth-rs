@@ -129,6 +129,8 @@ pub enum MicrosoftAccounts {
 pub(crate) enum MicrosoftRule {
     /// One tenant. The issuer is exact.
     Tenant,
+    /// The personal accounts. The issuer is exactly the fixed tenant of Microsoft.
+    Consumers,
     /// The group `common`. The issuer of the document is the template.
     Common,
     /// The group `organizations`. The issuer of the document is the template, and the tenant
@@ -203,6 +205,7 @@ impl OidcDefinition {
             // The address of a group gives the template in the cache. Thus only a group has it.
             None => document_issuer(issuer) == issuer,
             Some(MicrosoftRule::Tenant) => microsoft_tenant(issuer).is_some(),
+            Some(MicrosoftRule::Consumers) => issuer == microsoft_issuer(MICROSOFT_CONSUMERS),
             Some(MicrosoftRule::Common) => issuer == MICROSOFT_COMMON,
             Some(MicrosoftRule::Organizations) => issuer == MICROSOFT_ORGANIZATIONS,
         }
@@ -537,9 +540,10 @@ impl ProviderDefinition {
                 String::from(MICROSOFT_ORGANIZATIONS),
                 MicrosoftRule::Organizations,
             ),
-            MicrosoftAccounts::Consumers => {
-                (microsoft_issuer(MICROSOFT_CONSUMERS), MicrosoftRule::Tenant)
-            }
+            MicrosoftAccounts::Consumers => (
+                microsoft_issuer(MICROSOFT_CONSUMERS),
+                MicrosoftRule::Consumers,
+            ),
         };
         Self::microsoft_with("microsoft", issuer, rule)
     }

@@ -2061,3 +2061,22 @@ fn oac_13_a_different_mapping_with_xms_edov_true_links_to_the_user() {
     assert_eq!(identity.user_id, user);
     assert!(identity.email_verified);
 }
+
+#[test]
+fn oac_13_the_definition_for_personal_accounts_keeps_its_fixed_tenant() {
+    assert_eq!(refused(microsoft(Consumers)), [""; 0]);
+    for issuer in [
+        tenant_issuer(TENANT_A),
+        tenant_issuer(TENANT_B),
+        String::from("https://login.microsoftonline.com/common/v2.0"),
+    ] {
+        let mut definition = microsoft(Consumers);
+        definition.oidc.as_mut().unwrap().issuer = issuer.clone().into();
+        assert_eq!(refused(definition), ["issuer"], "{issuer}");
+    }
+    // A tenant definition can still have each tenant, also the fixed one.
+    assert_eq!(
+        refused(ProviderDefinition::entra_id("me", CONSUMERS)),
+        [""; 0]
+    );
+}
