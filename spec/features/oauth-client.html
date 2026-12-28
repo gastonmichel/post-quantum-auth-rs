@@ -45,7 +45,7 @@
     <li>The four codes of a hook refusal and <code>hook_unavailable</code> (<a href="../05-architecture.html#ARC-8">ARC-8</a>, recorded on 2026-12-22). The redirect does not contain the detail text. Thus <code>permission_denied</code> can also be a refusal of the application.</li>
   </ul>
   <p>The redirect goes to the error target of the flow only after the browser showed the flow cookie. Before that, it goes to the error page of the configuration. The server never shows a text of the provider. A refusal before the operation, for example <code>429</code>, is a problem response and not a redirect.</p>
-  <p>If the definition of a provider has an issuer, an answer with no <code>iss</code> fails. When one browser starts two flows, only the newest flow can complete. A client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>).</p>
+  <p>If the definition of an OAuth 2 provider has an issuer, an answer with no <code>iss</code> fails. For an OpenID Connect provider, the discovery document gives this rule (<a href="#OAC-12">OAC-12</a>). When one browser starts two flows, only the newest flow can complete. A client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>).</p>
   <p>The start of a flow clears the flow cookie of the other answer mode, if the browser sent this cookie (decided on 2026-12-15). Thus a new flow ends the earlier flow. If a browser starts two flows of different modes at the same time, the two flows can complete. This is permitted, because the same browser started the two flows.</p>
   <p>When a sign-in through a provider gives a challenge, the redirect to the challenge page has the parameters <code>challenge</code> and <code>methods</code> (decided on 2026-12-15). The second parameter has the methods of the challenge, with a comma between two methods. Thus the page knows if it must ask for a code, tell the user to open the email, or send the request of <a href="sessions.html#SES-12">SES-12</a>.</p>
   </article>
@@ -271,6 +271,8 @@
     <li>The builder refuses an OpenID Connect definition with an endpoint or an RFC 9207 issuer of the OAuth 2 engine. Each additional origin is an HTTPS origin in its exact text form.</li>
     <li>The default scopes are <code>openid</code>, <code>email</code> and <code>profile</code>. pqauth always asks for <code>openid</code>. The OAuth 2 engine still refuses this scope.</li>
   </ul>
+  <p>The builder refuses an OpenID Connect provider that answers with <code>form_post</code>. The support comes with Apple (<a href="#OAC-7">OAC-7</a>).</p>
+  <p><strong>Do not change the issuer of a provider identifier that has identities.</strong> The identities belong to the identifier and the subject. A person with the same subject at the new issuer can then sign in to the account of a different user. Use a new identifier for a new issuer. pqauth does not store the issuer, thus it cannot find this error.</p>
   <p><strong>The start of the flow:</strong></p>
   <ul>
     <li>pqauth gets the discovery document before it stores the flow. If this fails, the answer is <code>unavailable</code>, and no flow exists.</li>
@@ -284,6 +286,7 @@
     <li>The subject always comes from the ID token. The mapping of the provider reads the other fields from the claims.</li>
     <li>If the ID token has no <code>email</code> and the document has a userinfo endpoint, pqauth fetches the profile with the access token. Its <code>sub</code> must be exactly the subject of the ID token (OpenID Connect Core, section 5.3.2). If not, the answer is <code>invalid_token</code>.</li>
     <li>From that profile, pqauth uses only the address, its verified state, the name and the picture. A field of the ID token comes first, but the address and its verified state always come from the same source.</li>
+    <li>Only TLS protects the profile request, also for a provider that signs with ML-DSA. The strength of the session is about the subject, not about the address. The application decides if it trusts the addresses of the provider (<a href="#OAC-5">OAC-5</a>).</li>
     <li>An ID token in the answer of a refresh is ignored (OAC-6).</li>
   </ul>
   <p><strong>The session:</strong></p>
