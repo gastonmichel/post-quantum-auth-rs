@@ -1905,6 +1905,8 @@ dependencies = [
  "pqauth-credentials",
  "pqauth-crypto",
  "pqauth-http",
+ "pqauth-interop-classical-jose",
+ "pqauth-jose",
  "pqauth-organizations",
  "pqauth-passwordless",
  "pqauth-testkit",

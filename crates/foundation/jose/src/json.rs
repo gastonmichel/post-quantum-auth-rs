@@ -14,7 +14,15 @@ use serde_json::{Map, Number, Value};
 use crate::JoseError;
 
 /// Reads `bytes` as one JSON object with no duplicate member name.
-pub(crate) fn parse_object(bytes: &[u8]) -> Result<Map<String, Value>, JoseError> {
+///
+/// A feature that reads a JOSE object of a different algorithm uses this reader, for example
+/// an ID token (OAC-10). Thus the two readers refuse the same duplicates.
+///
+/// # Errors
+///
+/// Returns `JoseError::MalformedJson` if the text is not one JSON object, or if an object at
+/// any depth has a duplicate member name.
+pub fn parse_object(bytes: &[u8]) -> Result<Map<String, Value>, JoseError> {
     match serde_json::from_slice::<Strict>(bytes) {
         Ok(Strict(Value::Object(map))) => Ok(map),
         _ => Err(JoseError::MalformedJson),

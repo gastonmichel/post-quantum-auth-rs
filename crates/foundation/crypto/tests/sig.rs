@@ -522,3 +522,74 @@ fn pky_1_a_passkey_key_or_signature_of_the_wrong_length_is_refused() {
         }
     }
 }
+
+/// OAC-10: an ID token can use ML-DSA-44, ML-DSA-65 or ML-DSA-87. `verify_jws` verifies each
+/// Wycheproof test with an empty context, the context of a JWS (RFC 9964).
+#[test]
+fn oac_10_ml_dsa_44_65_87_wycheproof_verify_of_a_jws() {
+    for (algorithm, file, expected) in [
+        (
+            PasskeyAlgorithm::MlDsa44,
+            include_str!("vectors/wycheproof/mldsa_44_verify_test.json"),
+            173,
+        ),
+        (
+            PasskeyAlgorithm::MlDsa65,
+            include_str!("vectors/wycheproof/mldsa_65_verify_test.json"),
+            203,
+        ),
+        (
+            PasskeyAlgorithm::MlDsa87,
+            include_str!("vectors/wycheproof/mldsa_87_verify_test.json"),
+            234,
+        ),
+    ] {
+        let file = parse(file);
+        let mut count = 0;
+        for (group, test) in tests(&file) {
+            if test.get("ctx").is_some_and(|ctx| ctx != "") {
+                continue;
+            }
+            let result = sig::verify_jws(
+                algorithm,
+                &bytes(group, "publicKey"),
+                &bytes(test, "msg"),
+                &bytes(test, "sig"),
+            );
+            assert_eq!(
+                result.is_ok(),
+                test["result"] == "valid",
+                "tcId {}",
+                id(test)
+            );
+            count += 1;
+        }
+        assert_eq!(count, expected, "{algorithm:?}");
+    }
+}
+
+/// OAC-10: a JWS signature of the workspace signer verifies through `verify_jws`.
+#[test]
+fn oac_10_a_jws_signature_of_ml_dsa_65_verifies_through_verify_jws() {
+    let key = sig::generate(&FixedEntropy::new(&[7; 32])).unwrap();
+    let signature = sig::sign(&key, SigContext::Jws, b"a.b", &FixedEntropy::new(&[9; 32])).unwrap();
+    let public_key = key.verifying_key();
+    assert_eq!(
+        sig::verify_jws(
+            PasskeyAlgorithm::MlDsa65,
+            public_key.as_bytes(),
+            b"a.b",
+            signature.as_bytes()
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        sig::verify_jws(
+            PasskeyAlgorithm::MlDsa65,
+            public_key.as_bytes(),
+            b"a.c",
+            signature.as_bytes()
+        ),
+        Err(Invalid)
+    );
+}

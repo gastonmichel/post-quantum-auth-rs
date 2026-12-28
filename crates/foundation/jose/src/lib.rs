@@ -33,6 +33,7 @@ mod test_support;
 
 pub use alg::Alg;
 pub use error::JoseError;
+pub use json::parse_object;
 pub use jwk::{KeySet, PublicJwk};
 pub use jwt::{Claims, DEFAULT_CLOCK_SKEW, MAX_CLOCK_SKEW, Verifier, VerifierBuilder};
 /// The clock port. A resource server implements it, thus it uses only this crate.

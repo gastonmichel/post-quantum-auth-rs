@@ -504,8 +504,10 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "pqauth-codec",
+ "pqauth-core",
  "pqauth-crypto",
  "pqauth-jose",
+ "pqauth-oauth-client",
  "pqauth-passkeys",
  "pqauth-rt",
  "pqauth-types",
@@ -520,6 +522,19 @@ dependencies = [
  "pqauth-codec",
  "pqauth-crypto",
  "pqauth-rt",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pqauth-oauth-client"
+version = "0.0.0"
+dependencies = [
+ "pqauth-codec",
+ "pqauth-core",
+ "pqauth-crypto",
+ "pqauth-jose",
+ "pqauth-types",
  "serde",
  "serde_json",
 ]

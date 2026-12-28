@@ -3,7 +3,8 @@
 # The corpus of a codec target is in crates/foundation/codec/fuzz-corpus/<target>, and the corpus of a
 # jose_* target is in crates/foundation/jose/fuzz-corpus/<target>. The corpus of the timestamp target is in
 # crates/foundation/types/fuzz-corpus/timestamp. The corpus of a passkey_* target is in
-# crates/features/passkeys/fuzz-corpus/<target>. Give it to each run:
+# crates/features/passkeys/fuzz-corpus/<target>. The corpus of an oauth_* target is in
+# crates/features/oauth-client/fuzz-corpus/<target>. Give it to each run:
 #   cargo +nightly fuzz run <target> <new-input directory> ../crates/foundation/codec/fuzz-corpus/<target> -- -max_total_time=60
 [package]
 name = "pqauth-fuzz"
@@ -18,8 +19,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.13"
 pqauth-codec = { path = "../crates/foundation/codec" }
+pqauth-core = { path = "../crates/kernel/core" }
 pqauth-crypto = { path = "../crates/foundation/crypto" }
 pqauth-jose = { path = "../crates/foundation/jose" }
+pqauth-oauth-client = { path = "../crates/features/oauth-client" }
 pqauth-passkeys = { path = "../crates/features/passkeys" }
 pqauth-rt = { path = "../crates/foundation/rt" }
 pqauth-types = { path = "../crates/foundation/types" }
@@ -130,6 +133,20 @@ bench = false
 [[bin]]
 name = "passkey_attestation_object"
 path = "fuzz_targets/passkey_attestation_object.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oauth_id_token"
+path = "fuzz_targets/oauth_id_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oauth_key_set"
+path = "fuzz_targets/oauth_key_set.rs"
 test = false
 doc = false
 bench = false

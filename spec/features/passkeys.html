@@ -60,7 +60,7 @@
 <p>The records below are the design for milestone 2. Read them together with the restriction in <a href="#PKY-8">PKY-8</a>.</p>
 
 <article class="decision" id="PKY-1">
-  <header><span class="id">PKY-1</span><span class="chip later">Milestone 2</span><h3>We write our own relying party, with an intentionally small scope</h3></header>
+  <header><span class="id">PKY-1</span><span class="chip agreed">Agreed</span><h3>We write our own relying party, with an intentionally small scope</h3></header>
   <p>We write the two ceremonies ourselves. No crate that exists verifies ML-DSA, and the crates that exist add classical cryptography to the default tree. We keep the scope small, to make this work reasonable:</p>
   <ul>
     <li>Registration with attestation conveyance <code>none</code>. The server ignores each attestation statement that an authenticator sends, and it does not verify the statement.</li>
@@ -73,7 +73,7 @@
 </article>
 
 <article class="decision" id="PKY-2">
-  <header><span class="id">PKY-2</span><span class="chip later">Milestone 2</span><h3>Order of preference for algorithms</h3></header>
+  <header><span class="id">PKY-2</span><span class="chip agreed">Agreed</span><h3>Order of preference for algorithms</h3></header>
   <div class="scroll"><table>
   <thead><tr><th>Order</th><th>COSE id</th><th>Algorithm</th><th>When the server offers it</th><th>Recorded strength</th></tr></thead>
   <tbody>
@@ -88,7 +88,7 @@
 </article>
 
 <article class="decision" id="PKY-3">
-  <header><span class="id">PKY-3</span><span class="chip later">Milestone 2</span><h3>Classical passkeys have a label, and a policy can refuse them</h3></header>
+  <header><span class="id">PKY-3</span><span class="chip agreed">Agreed</span><h3>Classical passkeys have a label, and a policy can refuse them</h3></header>
   <ul>
     <li>Each credential stores its algorithm. A sign-in with the credential records <code>strength: classical</code> or <code>post_quantum</code> on the session (<a href="sessions.html#SES-4">SES-4</a>).</li>
     <li>The rules of <a href="sessions.html#SES-4">SES-4</a> let an application refuse a session with a classical method. The admin routes refuse it by default. Thus the passkeys feature has no setting of its own for this (changed on 2026-12-24).</li>
@@ -98,7 +98,7 @@
 </article>
 
 <article class="decision" id="PKY-4">
-  <header><span class="id">PKY-4</span><span class="chip later">Milestone 2</span><h3>Ceremony rules</h3></header>
+  <header><span class="id">PKY-4</span><span class="chip agreed">Agreed</span><h3>Ceremony rules</h3></header>
   <ul>
     <li>A challenge is 32 random bytes in the challenge store of the kernel. Each challenge has a purpose tag, thus an assertion cannot answer a registration challenge. A challenge has a lifetime of five minutes. A <code>__Host-</code> cookie binds the challenge of a sign-in to the browser. The session binds the challenge of a registration (<a href="#PKY-9">PKY-9</a>).</li>
     <li>The relying-party id and the permitted origins come from the configuration, never from the request.</li>
@@ -413,7 +413,7 @@
 </article>
 
 <article class="decision" id="PKY-6">
-  <header><span class="id">PKY-6</span><span class="chip later">Milestone 2</span><h3>The client uses the JSON helpers of the browser</h3></header>
+  <header><span class="id">PKY-6</span><span class="chip agreed">Agreed</span><h3>The client uses the JSON helpers of the browser</h3></header>
   <p>The server sends and receives the standard JSON forms of the WebAuthn options and responses. The TypeScript client uses <code>PublicKeyCredential.parseCreationOptionsFromJSON</code>, <code>parseRequestOptionsFromJSON</code> and <code>credential.toJSON()</code>. It has a small fallback for browsers that do not have these helpers. The server and the client have no SimpleWebAuthn dependency.</p>
   <p><strong>Details of the helpers</strong> (2026-12-24). We found these details during the work, and you did not decide them.</p>
   <ul>

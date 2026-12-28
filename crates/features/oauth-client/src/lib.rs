@@ -3,7 +3,8 @@
 //! Add the feature to the builder with [`OAuthClient::new`]. The crate has the generic
 //! OAuth 2 engine and two built-in providers: [`GITHUB`] and [`DISCORD`]. A provider is a
 //! constant [`ProviderDefinition`] (OAC-4). The engine does not ask for the `openid` scope,
-//! and it ignores an ID token (OAC-2).
+//! and it ignores an ID token (OAC-2). The module [`id_token`] verifies an ID token and reads
+//! the key set of a provider (OAC-10).
 #![cfg_attr(
     test,
     allow(
@@ -18,6 +19,7 @@ mod callback;
 mod client;
 mod config;
 mod feature;
+pub mod id_token;
 pub mod identities;
 mod profile;
 mod provider;
