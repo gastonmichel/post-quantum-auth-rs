@@ -419,13 +419,15 @@
     <li>The claim <code>email_verified</code> of Apple is <code>true</code> or the text <code>"true"</code>. The two values mean that the address is verified. This rule is only for the mapping of Apple.</li>
     <li>An address of the private relay of Apple is a usual address.</li>
     <li>Apple gives the name only at the first sign-in, in the field <code>user</code> of the form. It is JSON with no signature, and it comes through the browser. Thus pqauth reads only the first name and the last name from it, and only for a new user.</li>
-    <li>pqauth never reads an address from this field. A field <code>user</code> that is not correct has no effect. The usual limits of a display name apply.</li>
+    <li>pqauth never reads an address from this field. The field has 1024 bytes or less. A field <code>user</code> that is not correct has no effect. The usual limits of a display name apply.</li>
     <li>pqauth reads this field only for a definition with the issuer of Apple.</li>
   </ul>
   <p><strong>The client secret:</strong></p>
   <ul>
     <li>The client secret is an ES256 JWT that the application makes. It is valid for six months or less. pqauth does not sign it and does not verify its signature (OAC-7).</li>
     <li>The builder reads the JWT. It refuses a text that is not a JWT. It also refuses a different <code>alg</code>, a <code>sub</code> that is not the client identifier and an <code>aud</code> that is not the issuer.</li>
+    <li>It also refuses a JWT with no integer <code>exp</code>, because the reminder must know the end time. The JWT has 4096 bytes or less.</li>
+    <li>The builder accepts Apple with no client secret, because an application with only native clients does not use one. The redirect flow then gives <code>unavailable</code>.</li>
     <li>The builder does not refuse an expired JWT, because one expired secret must not stop the other sign-in methods. Each sign-in with Apple then gives <code>unavailable</code>.</li>
     <li>The reminder is a command of the CLI. It reads the JWT from the standard input and shows the end time. It fails if the JWT ends in less than 30 days. It never shows the JWT.</li>
   </ul>
