@@ -66,6 +66,9 @@ static ROUTES: [Route; 9] = [
                 "Starts a sign-in with a provider and gives the URL of the provider.",
                 START_ERRORS,
             )
+            // API-10, OAC-1: only the cookie transport gets the flow cookie. A different client
+            // gets `handoff_required`.
+            .selects_transport()
         },
     },
     Route {

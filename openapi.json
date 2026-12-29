@@ -12937,7 +12937,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VerifyEmailInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/VerifyEmailInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -20482,7 +20498,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ResetPasswordInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ResetPasswordInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -23777,7 +23809,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RequestEmailSignInInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/RequestEmailSignInInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -24163,7 +24211,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/StartInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/StartInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -25393,7 +25457,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SignUpVerifyInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SignUpVerifyInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -25602,7 +25682,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SignUpInput"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SignUpInput"
+                  },
+                  {
+                    "properties": {
+                      "token_transport": {
+                        "default": "cookie",
+                        "enum": [
+                          "cookie",
+                          "body"
+                        ],
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           },

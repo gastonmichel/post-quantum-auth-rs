@@ -343,6 +343,8 @@ static ROUTES: [Route; 11] = [
                 ],
             )
             .runs_hooks()
+            // API-10, PKY-13: only the cookie transport can get a session.
+            .selects_transport()
         },
     },
 ];
