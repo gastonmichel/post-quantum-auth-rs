@@ -962,7 +962,13 @@ fn oac_15_api_10_only_the_form_callback_documents_the_field_user() {
         path["get"].is_object() && !get.contains("\"user\""),
         "{get}"
     );
-    assert!(document.to_string().contains("\"user\""));
+    let content = &path["post"]["requestBody"]["content"];
+    let mut schema = &content["application/x-www-form-urlencoded"]["schema"];
+    if let Some(reference) = schema["$ref"].as_str() {
+        let name = reference.strip_prefix("#/components/schemas/").unwrap();
+        schema = &document["components"]["schemas"][name];
+    }
+    assert!(schema["properties"]["user"].is_object(), "{schema}");
 }
 
 #[test]
