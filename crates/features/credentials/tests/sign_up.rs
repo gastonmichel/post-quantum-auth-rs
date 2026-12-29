@@ -118,6 +118,31 @@ fn crd_4_sign_up_sets_the_challenge_cookie_that_binds_the_browser() {
 }
 
 #[test]
+fn crd_4_crd_1_a_sign_up_with_the_body_transport_sets_no_cookie_and_gives_the_same_response() {
+    // A native client sends no `Origin` and no fetch metadata (API-5).
+    let native = |world: &World| {
+        let body = r#"{"email":"user1@example.com","token_transport":"body"}"#;
+        let request = http::Request::builder()
+            .method(http::Method::POST)
+            .uri(SIGN_UP)
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(pqauth_http::Buffered::from(body.as_bytes().to_vec()))
+            .unwrap();
+        world.send(request)
+    };
+    let new = World::new();
+    let registered = World::new();
+    registered.user(1);
+    let first = native(&new);
+    let second = native(&registered);
+    assert_eq!(first.status(), 202, "{}", world::text(&first));
+    assert!(first.headers().get(http::header::SET_COOKIE).is_none());
+    assert_eq!(json(&first), json!({"status": "verification_required"}));
+    // QA-4: the two responses are the same byte for byte: status, headers and body.
+    assert_eq!(wire(&first), wire(&second));
+}
+
+#[test]
 fn arc_13_sign_up_in_the_closed_mode_gives_the_same_202_and_sends_no_message() {
     let world = World::with(
         |config| config,
