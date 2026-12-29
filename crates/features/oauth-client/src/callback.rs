@@ -65,7 +65,7 @@ pub(crate) struct FormCallback;
 
 impl Operation for FormCallback {
     const ID: OperationId = OperationId::new("oauth_client.form_callback");
-    type Input = CallbackInput;
+    type Input = FormCallbackInput;
     type Output = ();
 }
 
@@ -85,10 +85,43 @@ pqauth_core::described! {
         /// The error code of the provider. The server never shows it.
         #[serde(default)]
         error: Option<SecretText>,
+    }
+}
+
+pqauth_core::described! {
+    /// The form of the provider (RFC 6749, RFC 9207, OAC-15). The server ignores each other
+    /// field.
+    #[derive(Debug, Deserialize)]
+    pub struct FormCallbackInput {
+        /// The state of the start.
+        #[serde(default)]
+        state: Option<SecretText>,
+        /// The authorization code.
+        #[serde(default)]
+        code: Option<SecretText>,
+        /// The issuer of the answer.
+        #[serde(default)]
+        iss: Option<String>,
+        /// The error code of the provider. The server never shows it.
+        #[serde(default)]
+        error: Option<SecretText>,
         /// The name of the person, only from Apple and only at the first sign-in (OAC-15). It is
-        /// JSON with no signature. Only the form callback reads it.
+        /// JSON with no signature.
         #[serde(default)]
         user: Option<SecretText>,
+    }
+}
+
+impl From<CallbackInput> for FormCallbackInput {
+    /// The answer in the query has no field `user` (OAC-15).
+    fn from(input: CallbackInput) -> Self {
+        Self {
+            state: input.state,
+            code: input.code,
+            iss: input.iss,
+            error: input.error,
+            user: None,
+        }
     }
 }
 
@@ -116,7 +149,7 @@ pub(crate) async fn callback(
     store: &dyn OAuthClientStore,
     provider: &str,
     mode: ResponseMode,
-    input: Option<CallbackInput>,
+    input: Option<FormCallbackInput>,
 ) -> Result<Reply<()>, AuthError> {
     let policy = config.redirect_policy(cx.auth().base_url());
     let flow = Flow {
@@ -202,7 +235,7 @@ impl Flow<'_> {
         &self,
         provider: &str,
         mode: ResponseMode,
-        input: Option<CallbackInput>,
+        input: Option<FormCallbackInput>,
         progress: &mut Progress,
     ) -> Result<Reply<()>, AuthError> {
         let provider = self
@@ -1095,7 +1128,7 @@ mod tests {
 
     #[test]
     fn oac_15_pol_8_the_debug_form_of_the_callback_input_shows_no_field_user() {
-        let input: CallbackInput =
+        let input: FormCallbackInput =
             serde_json::from_str(r#"{"user":"{\"name\":{\"firstName\":\"secret\"}}"}"#).unwrap();
         let text = format!("{input:?}");
         assert!(text.contains("user"), "{text}");

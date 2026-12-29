@@ -938,3 +938,31 @@ fn oac_15_user_cancelled_authorize_gives_unavailable_for_a_different_provider() 
     );
     assert_eq!(location(&response), oops("unavailable"));
 }
+
+#[test]
+fn oac_15_api_10_only_the_form_callback_documents_the_field_user() {
+    let world = apple_world(|_| {});
+    let response = Browser::default().call(&world, http::Method::GET, "/v1/openapi.json", "");
+    assert_eq!(response.status().as_u16(), 200);
+    let document = world::json(&response);
+    let path = &document["paths"]["/v1/oauth/callback/{provider}"];
+    let get = path["get"].to_string();
+    assert!(
+        path["get"].is_object() && !get.contains("\"user\""),
+        "{get}"
+    );
+    assert!(document.to_string().contains("\"user\""));
+}
+
+#[test]
+fn oac_15_a_query_callback_with_the_field_user_two_times_completes() {
+    let world = apple_world(|_| {});
+    world.github_with(7, "octo@example.com", true);
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "github");
+    let path = format!(
+        "/v1/oauth/callback/github?code=c&state={}&user=a&user=b",
+        sent.get("state")
+    );
+    assert_eq!(location(&browser.navigate(&world, &path)), WELCOME);
+}
