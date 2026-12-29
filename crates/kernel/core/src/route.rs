@@ -112,6 +112,10 @@ pub struct OperationDoc {
     /// the field `session_token`. The binding refuses to do this for an
     /// operation that does not declare it.
     pub issues_session: bool,
+    /// `true` when the operation reads the transport of the client, but gives no session
+    /// (API-10). For example, an options route sets a cookie only for the cookie transport. The
+    /// document then shows the input field `token_transport`, but not `session_token`.
+    pub selects_transport: bool,
     /// `true` when each answer of the operation is a redirect of a browser flow (ARC-2).
     pub redirects: bool,
     /// `true` when each error of the operation has the OAuth form (OAP-12).
@@ -133,6 +137,7 @@ impl OperationDoc {
             output: O::Output::describe(),
             errors,
             issues_session: false,
+            selects_transport: false,
             redirects: false,
             oauth_errors: false,
             access_token: false,
@@ -152,6 +157,14 @@ impl OperationDoc {
     #[must_use]
     pub fn issues_session(mut self) -> Self {
         self.issues_session = true;
+        self
+    }
+
+    /// Declares that the operation reads the transport of the client, but gives no session
+    /// (API-10).
+    #[must_use]
+    pub fn selects_transport(mut self) -> Self {
+        self.selects_transport = true;
         self
     }
 

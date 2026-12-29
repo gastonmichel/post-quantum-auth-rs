@@ -164,7 +164,7 @@
   <div class="scroll"><table>
   <thead><tr><th>Upstream plugin</th><th>Plan</th></tr></thead>
   <tbody>
-  <tr><td>one-tap</td><td>Milestone 2. A small route on top of <a href="#OAC-3">OAC-3</a>. It must have the interop crate.</td></tr>
+  <tr><td>one-tap</td><td>Milestone 2, with the routes of <a href="#OAC-14">OAC-14</a>. It must have the interop crate.</td></tr>
   <tr><td>oauth-proxy (preview deployments that share one redirect URI)</td><td>Milestone 3, if someone asks for it. Two instances must share a key and send sealed profiles to each other.</td></tr>
   <tr><td>oauth-popup</td><td>Out of scope as a server feature. It is a client-side topic, and it is experimental in upstream.</td></tr>
   <tr><td>Sign-In with Ethereum</td><td>Out of scope. In upstream, an application callback does the secp256k1 verification. In pqauth, this feature must have its own interop crate.</td></tr>
@@ -362,6 +362,41 @@
   <p class="alt"><b>Rejected</b> The claim <code>oid</code> as the subject, because the claim <code>sub</code> is the standard. The claims <code>email</code> and <code>preferred_username</code> of Microsoft as a verified address. The issuer <code>accounts.google.com</code> with no scheme, because Google keeps it only for old clients.</p>
 </article>
 
+<article class="decision" id="OAC-14">
+  <header><span class="id">OAC-14</span><span class="chip agreed">Agreed</span><h3>The sign-in with an ID token from the client, and Google One Tap</h3></header>
+  <p>OAC-3 gives the rule. These details are from 2026-12-28.</p>
+  <p><strong>The configuration:</strong></p>
+  <ul>
+    <li>The setting <code>id_token_sign_in</code> of a provider is off by default. The builder refuses it for an OAuth 2 provider. For a provider without it, the two routes give <code>not_found</code>.</li>
+    <li>The capabilities document lists the providers that have the setting.</li>
+    <li>The setting <code>native_client_ids</code> has the other client identifiers of the application, for example the iOS client. The ID token must have the client identifier or one of these in <code>aud</code>. Each other value of <code>aud</code>, and <code>azp</code>, must also be one of them.</li>
+    <li>These identifiers do not apply to the redirect flow.</li>
+  </ul>
+  <p><strong>The nonce:</strong></p>
+  <ul>
+    <li>The client first asks for a nonce at the options route. The answer has the nonce, the client identifier and the time of the end. The nonce has 256 random bits and is valid for 10 minutes.</li>
+    <li>The store holds only the digest of the nonce, in a challenge with its own purpose. The challenge has no user and no provider. Thus a page can use one nonce for each provider that it shows.</li>
+    <li>A browser also gets the nonce in the cookie <code>__Host-pqauth.id-token</code> (<code>Strict</code>, <code>HttpOnly</code>). Thus a different site cannot sign the browser in to an account of an attacker.</li>
+    <li>This cookie is not the cookie of the redirect flow. A page can ask for a nonce when it loads, and this must not end a flow in a different tab.</li>
+    <li>A client with the body transport gets no cookie, and the server compares no cookie.</li>
+  </ul>
+  <p><strong>The sign-in:</strong></p>
+  <ul>
+    <li>The client sends the ID token and the nonce. The server finds the challenge, compares the cookie, and verifies the token with the rules of OAC-10, OAC-11 and OAC-13. The maximum age is 10 minutes. Then the server claims the challenge.</li>
+    <li>A nonce that is unknown, used or expired gives <code>invalid_token</code>. A missing or different cookie gives <code>wrong_browser</code>, and the challenge stays open.</li>
+    <li>The profile comes only from the ID token. The server sends no request to the userinfo endpoint. It ignores an access token or a refresh token from the client, and it stores no provider token.</li>
+    <li>The provider tokens that the server stored in an earlier redirect flow do not change.</li>
+    <li>The rules for a new user, for an implicit link and for the address are those of the redirect flow (OAC-5, OAC-8). The strength is that of OAC-12.</li>
+    <li>The answer is a sign-in result (<a href="../06-http-api.html#API-7">API-7</a>). A second factor and the confirmation of a social sign-in give a challenge, as in the redirect flow.</li>
+    <li>If the application enables the confirmation of a social sign-in, a client with no cookies gets <code>handoff_required</code> (<a href="sessions.html#SES-12">SES-12</a>). A sign-in that makes a new account is an exception. After <code>handoff_required</code>, the application uses the redirect flow in the system browser.</li>
+    <li>The sign-in route has the usual limits of a sign-in for each client address. The options route has the default limit, because a page can ask for a nonce each time it loads. Such requests must not use the limit of the sign-ins.</li>
+    <li>This route is only for a sign-in. To link a provider and to do a step-up, the application uses the redirect flow.</li>
+  </ul>
+  <p><strong>Google One Tap:</strong> it has no route of its own. The page gives the nonce and the client identifier to the script of Google. Then the page sends the token from the callback of the script to the sign-in route. pqauth does not support the mode with <code>login_uri</code>, because Google then sends a form from a different site.</p>
+  <p><strong>Microsoft:</strong> the <code>sub</code> is different for each client identifier. Thus a person who signs in through a native client identifier is a different identity (OAC-13).</p>
+  <p class="alt"><b>Rejected</b> A nonce that the client makes, because the server then cannot prevent a second use of a token. The nonce from the ID token before the check of the signature. A route for the form of One Tap.</p>
+</article>
+
 <h2>Routes</h2>
 <div class="scroll"><table>
 <thead><tr><th>Method and path</th><th>Necessary access</th><th>Result</th></tr></thead>
@@ -369,7 +404,8 @@
 <tr><td><code>POST /v1/sign-in/oauth/{provider}</code></td><td>none</td><td><code>{"authorization_url": "…"}</code>. The route sets the flow-binding cookie. Body: <code>redirect_to</code>, <code>error_redirect_to</code>, optional <code>scopes</code>, <code>login_hint</code>.</td></tr>
 <tr><td><code>GET /v1/oauth/callback/{provider}</code></td><td>flow cookie</td><td>A browser redirect to <code>redirect_to</code>, or to the error target with <code>?error=code</code>. Only for browsers.</td></tr>
 <tr><td><code>POST /v1/oauth/callback/{provider}</code></td><td>flow cookie</td><td>Same, for providers that use <code>form_post</code> (for example Apple, through the generic OIDC engine, in milestone 2). pqauth permits the origin of the provider only for this route.</td></tr>
-<tr><td><code>POST /v1/sign-in/oauth/{provider}/id-token</code></td><td>none (interop feature, milestone 2)</td><td>Sign-in result</td></tr>
+<tr><td><code>POST /v1/sign-in/oauth/{provider}/id-token/options</code> (<a href="#OAC-14">OAC-14</a>)</td><td>none</td><td><code>{"nonce": "…", "client_id": "…", "expires_at": "…"}</code>. A browser also gets the cookie <code>__Host-pqauth.id-token</code>. Only for a provider with the setting <code>id_token_sign_in</code>.</td></tr>
+<tr><td><code>POST /v1/sign-in/oauth/{provider}/id-token</code> (<a href="#OAC-14">OAC-14</a>)</td><td>none. A browser also sends the cookie of the nonce.</td><td>Sign-in result (<a href="../06-http-api.html#API-7">API-7</a>). Body: <code>id_token</code>, <code>nonce</code>. Only for a provider with the setting <code>id_token_sign_in</code>.</td></tr>
 <tr><td><code>POST /v1/user/identities/{provider}/link</code></td><td>fresh session</td><td><code>{"authorization_url": "…"}</code></td></tr>
 <tr><td><code>POST /v1/reauthenticate/oauth/{provider}</code> (<a href="sessions.html#SES-5">SES-5</a>)</td><td>session</td><td><code>{"authorization_url": "…"}</code>. Body: <code>redirect_to</code>, <code>error_redirect_to</code>.</td></tr>
 <tr><td><code>GET /v1/user/identities</code></td><td>session</td><td>Linked providers: id, provider, email at provider, linked at</td></tr>

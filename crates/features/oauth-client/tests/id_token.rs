@@ -949,6 +949,53 @@ fn oac_10_aud_contains_the_client_identifier() {
 }
 
 #[test]
+fn oac_14_aud_can_have_a_native_client_identifier_only_with_the_setting() {
+    let permitted = ["ios-client"];
+    let native = expected()
+        .with_permitted_clients(&permitted)
+        .with_any_client_in_aud();
+    assert_eq!(
+        with_claims_and(&native, |c| c["aud"] = json!("ios-client")),
+        Ok(())
+    );
+    assert_eq!(
+        with_claims_and(&native, |c| c["aud"] = json!(CLIENT)),
+        Ok(())
+    );
+    assert_eq!(
+        with_claims_and(&native, |c| {
+            c["aud"] = json!(["ios-client", CLIENT]);
+            c["azp"] = json!("ios-client");
+        }),
+        Ok(())
+    );
+    // An identifier that is not on the list is refused in aud and in azp.
+    for aud in [json!("web-2"), json!(["ios-client", "web-2"]), json!([])] {
+        assert_eq!(
+            with_claims_and(&native, |c| {
+                c["aud"] = aud.clone();
+                c["azp"] = json!("ios-client");
+            }),
+            invalid(Check::Audience),
+            "{aud}"
+        );
+    }
+    assert_eq!(
+        with_claims_and(&native, |c| {
+            c["aud"] = json!("ios-client");
+            c["azp"] = json!("web-2");
+        }),
+        invalid(Check::AuthorizedParty)
+    );
+    // The redirect flow: aud must contain the client identifier.
+    let redirect = expected().with_permitted_clients(&permitted);
+    assert_eq!(
+        with_claims_and(&redirect, |c| c["aud"] = json!("ios-client")),
+        invalid(Check::Audience)
+    );
+}
+
+#[test]
 fn oac_10_aud_with_more_than_one_value_and_no_azp_is_refused() {
     let permitted = ["android-client"];
     let expected = expected().with_permitted_clients(&permitted);

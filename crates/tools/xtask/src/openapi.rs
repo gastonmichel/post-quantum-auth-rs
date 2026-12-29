@@ -110,7 +110,7 @@ mod tests {
     ///
     /// `oauth_client.callback` and `oauth_client.form_callback` also run hooks, but each
     /// answer of a callback is a redirect (OAC-1). Thus they are not in this list.
-    const HOOK_OPERATIONS: [&str; 11] = [
+    const HOOK_OPERATIONS: [&str; 12] = [
         "kernel.verify_challenge",
         "credentials.sign_in",
         "credentials.verify_email",
@@ -122,6 +122,7 @@ mod tests {
         "admin.purge_user",
         "passkeys.sign_in_verify",
         "passkeys.sign_up_verify",
+        "oauth_client.id_token_sign_in",
     ];
 
     /// Gives the codes of the response with the status `status` of the operation `id` in
@@ -220,6 +221,31 @@ mod tests {
         for path in ["/v1/sign-up/passkey/options", "/v1/sign-up/passkey/verify"] {
             let operation = &document["paths"][path]["post"];
             assert!(operation.is_object(), "{path}");
+        }
+    }
+
+    #[test]
+    fn api_10_oac_14_the_document_has_the_routes_of_the_sign_in_with_an_id_token() {
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        let paths = &document["paths"];
+        let options = &paths["/v1/sign-in/oauth/{provider}/id-token/options"]["post"];
+        assert!(options.is_object(), "{options}");
+        let sign_in = &paths["/v1/sign-in/oauth/{provider}/id-token"]["post"];
+        assert!(sign_in.is_object(), "{sign_in}");
+    }
+
+    #[test]
+    fn api_10_an_options_operation_shows_the_token_transport_and_no_session_token() {
+        let document: serde_json::Value = serde_json::from_str(&generate().unwrap()).unwrap();
+        for path in [
+            "/v1/sign-in/passkey/options",
+            "/v1/sign-in/oauth/{provider}/id-token/options",
+        ] {
+            let operation = &document["paths"][path]["post"];
+            let input = operation["requestBody"]["content"]["application/json"].to_string();
+            assert!(input.contains("token_transport"), "{path}: {input}");
+            let responses = operation["responses"].to_string();
+            assert!(!responses.contains("session_token"), "{path}: {responses}");
         }
     }
 

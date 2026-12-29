@@ -307,6 +307,22 @@ test("api_4_the_bearer_transport_asks_for_the_token_in_the_body_and_saves_it", a
   deepEqual(saved, [SECRET]);
 });
 
+test("api_10_api_4_an_options_operation_sends_the_transport_and_saves_no_token", async () => {
+  for (const bearer of [undefined, { token: () => null, saveToken: () => {} }]) {
+    const answer = { nonce: "n", session_token: SECRET };
+    const { fetch, sent } = fakeFetch(json(answer), json(answer));
+    const saved: string[] = [];
+    const transport = bearer && { ...bearer, saveToken: (token: string) => void saved.push(token) };
+    const client = createClient({ baseUrl, fetch, ...(transport ? { bearer: transport } : {}) });
+    await client.oauthClient.idTokenOptions({ provider: "google" });
+    await client.passkeys.signInOptions();
+    const expected = bearer ? "body" : "cookie";
+    deepEqual(sent[0]?.body, { token_transport: expected });
+    deepEqual(sent[1]?.body, { token_transport: expected });
+    deepEqual(saved, []);
+  }
+});
+
 test("api_11_a_failure_to_save_the_token_keeps_the_result", async () => {
   const answer = { status: "complete", session_token: SECRET };
   const { fetch } = fakeFetch(json(answer));

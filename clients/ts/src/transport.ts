@@ -46,6 +46,9 @@ export interface Operation<Code extends string> {
   readonly body: readonly string[] | null;
   readonly answer: "json" | "none" | "json_or_none";
   readonly codes: readonly Code[];
+  /** The client sends `token_transport` (API-10). */
+  readonly selectsTransport: boolean;
+  /** The answer can have the token of a new session (API-4). */
   readonly issuesSession: boolean;
   readonly changesSession: boolean;
 }
@@ -221,7 +224,7 @@ function body(
       delete fields[name];
     }
   }
-  if (operation.issuesSession) {
+  if (operation.selectsTransport) {
     fields["token_transport"] = transport;
   }
   return JSON.stringify(fields);

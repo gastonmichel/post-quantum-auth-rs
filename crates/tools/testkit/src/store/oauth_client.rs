@@ -1,6 +1,6 @@
 //! `OAuthClientStore` in memory (OAC-1, OAC-5, OAC-6).
 
-use pqauth_core::challenge::Challenge;
+use pqauth_core::challenge::{Challenge, ChallengePurpose};
 use pqauth_core::ports::BoxFuture;
 use pqauth_core::store::{StoreError, TokenDigest};
 use pqauth_core::user::User;
@@ -112,6 +112,19 @@ impl OAuthClientStore for MemoryStore {
             .find(|c| c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes()))
             .and_then(|c| Some((c.clone(), state.oauth_flow(c.id)?.clone())));
         ready(Ok(found))
+    }
+
+    fn find_id_token_challenge<'a>(
+        &'a self,
+        digest: &'a TokenDigest,
+    ) -> BoxFuture<'a, Result<Option<Challenge>, StoreError>> {
+        let state = self.lock();
+        let found = state.challenges.values().find(|c| {
+            c.purpose == ChallengePurpose::IdTokenSignIn
+                && c.secret_digest.map(|d| *d.as_bytes()) == Some(*digest.as_bytes())
+                && c.user_id.is_none()
+        });
+        ready(Ok(found.cloned()))
     }
 
     fn find_identity<'a>(

@@ -424,4 +424,5 @@ pub const OAUTH_CLIENT_CASES: &[&str] = &[
     "sto_14_deleting_the_principal_deletes_the_identities",
     "sto_19_count_purge_counts_the_rows_of_the_provider_sign_in",
     "sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge",
+    "oac_14_find_id_token_challenge_gives_the_challenge_of_its_digest",
 ];

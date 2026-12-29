@@ -110,6 +110,17 @@ fn api_10_each_route_has_its_operation_its_limit_and_its_errors() {
                 Requirement::FreshSession,
                 RateClass::Default
             ),
+            // OAC-14: the sign-in with an ID token from the client.
+            (
+                "id_token_options",
+                Requirement::Anonymous,
+                RateClass::Default
+            ),
+            (
+                "id_token_sign_in",
+                Requirement::Anonymous,
+                RateClass::Credential
+            ),
         ]
     );
     for route in world.auth.routes() {

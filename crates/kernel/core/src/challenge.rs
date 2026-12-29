@@ -54,6 +54,9 @@ pub enum ChallengePurpose {
     /// A sign-up with a passkey that waits for the response of the browser (PKY-13). It has no
     /// user, because the user does not exist.
     PasskeySignUp,
+    /// A sign-in with an ID token from the client that waits for the token (OAC-14). The secret
+    /// digest is the digest of the nonce. It has no user and no provider.
+    IdTokenSignIn,
 }
 
 impl ChallengePurpose {
@@ -79,6 +82,7 @@ impl ChallengePurpose {
             Self::PasskeySecondFactor => "passkey_second_factor",
             Self::PasskeyStepUp => "passkey_step_up",
             Self::PasskeySignUp => "passkey_sign_up",
+            Self::IdTokenSignIn => "id_token_sign_in",
         }
     }
 }

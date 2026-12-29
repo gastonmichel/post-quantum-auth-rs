@@ -48,6 +48,7 @@ cases! { qa_3_d1_runs_each_case_of_the_oauth_client_suite, OAUTH_CLIENT_CASES;
     sto_14_deleting_the_principal_deletes_the_identities,
     sto_19_count_purge_counts_the_rows_of_the_provider_sign_in,
     sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge,
+    oac_14_find_id_token_challenge_gives_the_challenge_of_its_digest,
 }
 
 /// The start of the name of each operation of this module.

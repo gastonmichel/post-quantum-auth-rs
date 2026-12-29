@@ -94,6 +94,9 @@ const WELL_KNOWN: &str = "/.well-known/";
 /// The field that selects the transport of the session token (API-4). The client sets it.
 const TOKEN_TRANSPORT: &str = "token_transport";
 
+/// The field of a successful answer with the token of a new session (API-4).
+const SESSION_TOKEN: &str = "session_token";
+
 const HEADER: &str = "// `cargo xtask client` wrote this file from the route table (API-11). Do not change it by hand.
 
 import type { CallOptions, Operation, Result, Send } from \"./transport.ts\";
@@ -214,6 +217,8 @@ struct Call {
     answer: &'static str,
     output: String,
     codes: BTreeSet<String>,
+    /// `true` when the client sends `token_transport` (API-10).
+    selects_transport: bool,
     issues_session: bool,
     changes_session: bool,
 }
@@ -247,7 +252,7 @@ impl Call {
             text,
             "\nconst {}: Operation<{name}Code> = {{\n  id: {},\n  method: {},\n  path: {},\n  \
              query: {},\n  body: {body},\n  answer: {},\n  codes: [{}],\n  \
-             issuesSession: {},\n  changesSession: {},\n}};\n",
+             selectsTransport: {},\n  issuesSession: {},\n  changesSession: {},\n}};\n",
             self.constant,
             quoted(&self.id),
             quoted(&self.method),
@@ -255,6 +260,7 @@ impl Call {
             list(&self.query),
             quoted(self.answer),
             codes.join(", "),
+            self.selects_transport,
             self.issues_session,
             self.changes_session,
         );
@@ -364,7 +370,7 @@ impl<'a> Generator<'a> {
             }
         }
         let (mut input, query) = self.parameters(path, operation)?;
-        let mut issues_session = false;
+        let mut selects_transport = false;
         let mut body_names = None;
         if let Some((media_type, schema)) = body {
             if media_type != "application/json" {
@@ -374,7 +380,7 @@ impl<'a> Generator<'a> {
             let count = fields.len();
             // API-4: the transport of the client sets this field.
             fields.retain(|field| field.name != TOKEN_TRANSPORT);
-            issues_session = fields.len() != count;
+            selects_transport = fields.len() != count;
             // API-2: only a PATCH uses `null`. The transport omits it for the other methods.
             if method != "patch" {
                 for field in fields.iter_mut().filter(|field| !field.required) {
@@ -391,6 +397,8 @@ impl<'a> Generator<'a> {
             return Err(format!("two fields have the name {}", field.name));
         }
         let (answer, output) = self.output(responses)?;
+        // API-10: only an operation with the session token in its answer issues a session.
+        let issues_session = selects_transport && has_session_token(responses);
         let type_name = format!("{feature_type}{member_type}");
         Ok(Some(Call {
             id: id.to_owned(),
@@ -410,6 +418,7 @@ impl<'a> Generator<'a> {
             answer,
             output,
             codes: self.codes(responses)?,
+            selects_transport,
             issues_session,
             changes_session: issues_session,
         }))
@@ -684,6 +693,22 @@ fn keys(schema: &Value, known: &[&str]) -> Result<(), String> {
         Some(key) => Err(format!("the key {key} is not known: {schema}")),
         None => Ok(()),
     }
+}
+
+/// Gives `true` if a successful answer of `responses` has the field `session_token` (API-4). The
+/// document puts the field in the schema of the answer, or in a part of its `allOf`.
+fn has_session_token(responses: &Map<String, Value>) -> bool {
+    let has_field = |schema: &Value| schema["properties"].get(SESSION_TOKEN).is_some();
+    responses
+        .iter()
+        .filter(|(status, _)| !is_error(status))
+        .filter_map(|(_, response)| content(response).ok())
+        .any(|(_, schema)| {
+            has_field(schema)
+                || schema["allOf"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(has_field))
+        })
 }
 
 /// Gives the media type and the schema of a body with exactly one media type.

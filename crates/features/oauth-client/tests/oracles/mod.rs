@@ -75,15 +75,18 @@ impl ForeignVerifier for AcceptAll {
     }
 }
 
-fn verify(data: &[u8], classical: Option<&dyn ForeignVerifier>) -> bool {
+fn verify(data: &[u8], classical: Option<&dyn ForeignVerifier>, from_client: bool) -> bool {
     let Ok(token) = core::str::from_utf8(data) else {
         return false;
     };
     let keys = ProviderKeys::from_json(KEYS.as_bytes()).unwrap();
     let now = Timestamp::from_unix_micros(i64::try_from(NOW).unwrap() * 1_000_000).unwrap();
     let permitted = [PERMITTED];
-    let expected = Expected::new(&ALL, ISSUER, CLIENT, NONCE, Duration::from_secs(600), now)
+    let mut expected = Expected::new(&ALL, ISSUER, CLIENT, NONCE, Duration::from_secs(600), now)
         .with_permitted_clients(&permitted);
+    if from_client {
+        expected = expected.with_any_client_in_aud();
+    }
     let Ok(verified) = id_token::verify(token, &keys, classical, &expected) else {
         return false;
     };
@@ -113,7 +116,8 @@ fn verify(data: &[u8], classical: Option<&dyn ForeignVerifier>) -> bool {
         Value::Array(items) => items.iter().collect(),
         item => vec![item],
     };
-    assert!(audiences.iter().any(|aud| *aud == CLIENT));
+    assert!(from_client || audiences.iter().any(|aud| *aud == CLIENT));
+    assert_ne!(audiences.len(), 0);
     assert!(audiences.iter().all(|aud| is_client(aud)));
     match claims.get("azp") {
         None => assert!(audiences.len() <= 1),
@@ -139,15 +143,19 @@ fn verify(data: &[u8], classical: Option<&dyn ForeignVerifier>) -> bool {
 
 /// An accepted token is a compact JWS whose header and claims obey OAC-10.
 pub fn id_token(data: &[u8]) {
-    verify(data, Some(&AcceptAll));
+    let accepted = verify(data, Some(&AcceptAll), false);
+    // OAC-14: with the setting of a sign-in with an ID token from the client, aud can have only
+    // the permitted client. Each token of the redirect flow also passes.
+    let accepted_from_client = verify(data, Some(&AcceptAll), true);
+    assert!(!accepted || accepted_from_client);
     // With no classical verifier, only an ML-DSA token can pass. The keys of the oracle have
     // no ML-DSA key. Thus no token passes.
-    assert!(!verify(data, None));
+    assert!(!verify(data, None, false));
 }
 
 /// Gives `true` if the oracle accepts the token. The corpus test uses it.
 pub fn id_token_is_accepted(data: &[u8]) -> bool {
-    verify(data, Some(&AcceptAll))
+    verify(data, Some(&AcceptAll), false)
 }
 
 /// An accepted key set is a JSON object of 256 KiB or less with 100 keys or fewer. The set

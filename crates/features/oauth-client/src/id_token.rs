@@ -202,6 +202,10 @@ pub struct Expected<'a> {
     pub max_age: Duration,
     /// The time of the check, from the clock port.
     pub now: Timestamp,
+    /// `true` if `aud` can contain a permitted client identifier in place of the client
+    /// identifier (OAC-14). The default is `false`. Only the sign-in with an ID token from the
+    /// client sets it. In the redirect flow, `aud` always contains the client identifier.
+    pub any_client_in_aud: bool,
     /// The rules of Microsoft (OAC-13). Only a Microsoft definition sets them.
     pub(crate) microsoft: Option<MicrosoftRule>,
 }
@@ -232,8 +236,18 @@ impl<'a> Expected<'a> {
             nonce,
             max_age,
             now,
+            any_client_in_aud: false,
             microsoft: None,
         }
+    }
+
+    /// Permits an `aud` that contains a permitted client identifier and not the client
+    /// identifier (OAC-14). Each value of `aud` and `azp` must still be a permitted client
+    /// identifier or the client identifier.
+    #[must_use]
+    pub fn with_any_client_in_aud(mut self) -> Self {
+        self.any_client_in_aud = true;
+        self
     }
 
     /// Sets the other client identifiers that the application permits in `aud` and in `azp`.
@@ -254,6 +268,7 @@ impl fmt::Debug for Expected<'_> {
             .field("nonce", &"[REDACTED]")
             .field("max_age", &self.max_age)
             .field("now", &self.now)
+            .field("any_client_in_aud", &self.any_client_in_aud)
             .field("microsoft", &self.microsoft)
             .finish()
     }
@@ -697,9 +712,13 @@ fn check_claims(claims: &Map<String, Value>, expected: &Expected<'_>) -> Result<
     };
     let permitted =
         |aud: &str| aud == expected.client_id || expected.permitted_clients.contains(&aud);
-    if !audiences.contains(&Some(expected.client_id))
-        || !audiences.iter().all(|aud| aud.is_some_and(permitted))
-    {
+    // OAC-14: with the setting, a permitted client identifier is sufficient.
+    let has_client = if expected.any_client_in_aud {
+        !audiences.is_empty()
+    } else {
+        audiences.contains(&Some(expected.client_id))
+    };
+    if !has_client || !audiences.iter().all(|aud| aud.is_some_and(permitted)) {
         return Err(invalid(Check::Audience));
     }
     let azp_correct = match claims.get("azp") {

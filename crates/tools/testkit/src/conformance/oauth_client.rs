@@ -912,3 +912,43 @@ pub async fn sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge<S: Confo
     assert!(store.find_flow(&digest(1)).await.unwrap().is_none());
     assert_eq!(store.count_sealed_with_key_version(7).await, Ok(0));
 }
+
+/// The open nonce challenge `n` of a sign-in with an ID token (OAC-14). It has no user.
+fn id_token_challenge(n: u8) -> Challenge {
+    Challenge {
+        purpose: ChallengePurpose::IdTokenSignIn,
+        max_attempts: 1,
+        ..challenge(n, None)
+    }
+}
+
+/// OAC-14: the find gives the nonce challenge of the digest, also after a claim. A challenge
+/// with a different purpose or a different digest is not found, and the nonce challenge is
+/// not a flow of the redirect flow.
+pub async fn oac_14_find_id_token_challenge_gives_the_challenge_of_its_digest<S: ConformanceStore>(
+    case: S,
+) where
+    S::Store: OAuthClientStore,
+{
+    let store = case.store();
+    let written = id_token_challenge(1);
+    store.create_challenge(&written).await.unwrap();
+    store.create_flow(&state(2), &flow(2, None)).await.unwrap();
+    store.create_challenge(&state(3)).await.unwrap();
+
+    let found = store.find_id_token_challenge(&digest(1)).await.unwrap();
+    assert_same_challenge(&found.unwrap(), &written);
+    for other in [2, 3, 4] {
+        let found = store.find_id_token_challenge(&digest(other)).await.unwrap();
+        assert!(found.is_none(), "{other}");
+    }
+    assert!(store.find_flow(&digest(1)).await.unwrap().is_none());
+
+    assert_eq!(store.claim_challenge(written.id, at(5)).await, Ok(true));
+    let found = store.find_id_token_challenge(&digest(1)).await.unwrap();
+    let claimed = Challenge {
+        consumed_at: Some(at(5)),
+        ..written
+    };
+    assert_same_challenge(&found.unwrap(), &claimed);
+}

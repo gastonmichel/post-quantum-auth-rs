@@ -301,6 +301,7 @@ pqauth_testkit::oauth_client_conformance! { harness;
     #[test] fn sto_14_deleting_the_principal_deletes_the_identities;
     #[test] fn sto_19_count_purge_counts_the_rows_of_the_provider_sign_in;
     #[test] fn sto_9_the_cleanup_deletes_the_flow_of_an_expired_challenge;
+    #[test] fn oac_14_find_id_token_challenge_gives_the_challenge_of_its_digest;
 }
 
 pqauth_testkit::tokens_conformance! { harness;

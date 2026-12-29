@@ -152,7 +152,7 @@ fn operation(route: &Route, schemas: &mut Map<String, Value>) -> Result<Value, O
     let has_body = body.is_some();
     if let Some((media_type, mut schema)) = body {
         // API-4: the binding reads the transport of the session token from a JSON body.
-        if doc.issues_session && route.input == InputSource::Json {
+        if (doc.issues_session || doc.selects_transport) && route.input == InputSource::Json {
             let transport =
                 json!({ "type": "string", "enum": ["cookie", "body"], "default": "cookie" });
             schema = with_property(schema, "token_transport", transport);
@@ -777,6 +777,29 @@ mod tests {
         assert_eq!(
             post["requestBody"]["content"]["application/json"]["schema"],
             json!({ "$ref": "#/components/schemas/SignInInput" })
+        );
+    }
+
+    #[test]
+    fn api_10_an_operation_that_selects_the_transport_shows_only_the_token_transport() {
+        let options = Route {
+            describe: || sign_in_doc().selects_transport(),
+            ..SIGN_IN
+        };
+        let doc = parse(&document(&[options]).unwrap());
+        let post = &doc["paths"]["/v1/sign-in"]["post"];
+        assert_eq!(
+            post["requestBody"]["content"]["application/json"]["schema"],
+            json!({ "allOf": [
+                { "$ref": "#/components/schemas/SignInInput" },
+                { "properties": { "token_transport": {
+                    "type": "string", "enum": ["cookie", "body"], "default": "cookie",
+                } } },
+            ] })
+        );
+        assert_eq!(
+            post["responses"]["2XX"]["content"]["application/json"]["schema"],
+            json!({ "$ref": "#/components/schemas/SignInOutput" })
         );
     }
 

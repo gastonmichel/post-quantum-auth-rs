@@ -169,6 +169,8 @@ pub struct Caller {
     pub oauth_authorize: Option<Secret<String>>,
     /// The challenge of a passkey sign-in: the cookie `__Host-pqauth.passkey` (PKY-10).
     pub passkey_challenge: Option<Secret<String>>,
+    /// The nonce of a sign-in with an ID token from the client: the cookie `__Host-pqauth.id-token` (OAC-14).
+    pub id_token_nonce: Option<Secret<String>>,
     /// The credentials of an OAuth client: the value of the header `Authorization: Basic` after the
     /// scheme (OAP-12). Only an operation that declares the OAuth error form gets it.
     pub client_credentials: Option<Secret<String>>,
