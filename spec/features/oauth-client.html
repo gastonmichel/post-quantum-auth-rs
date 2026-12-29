@@ -83,8 +83,8 @@
   <thead><tr><th>Milestone</th><th>Providers</th></tr></thead>
   <tbody>
   <tr><td><span class="chip ms">M1</span></td><td>Generic OAuth 2, GitHub, Discord</td></tr>
-  <tr><td><span class="chip later">M2</span></td><td>Generic OIDC, Google, Microsoft and GitLab, with <code>interop-classical-jose</code> (<a href="#OAC-2">OAC-2</a>). Apple (refer to the note below). The other providers in the upstream list, as data-only additions. These are Atlassian, Cloudflare, Cognito, Dropbox, Facebook, Figma, Hugging Face, Kakao, Kick, Linear, LINE, LinkedIn, Naver and Notion. They also include PayPal, Polar, Railway, Reddit, Roblox, Salesforce, Slack, Spotify, TikTok, Twitch, Twitter/X, Vercel, VK and Zoom. We also add helpers for Auth0, Keycloak, Okta and Entra ID.</td></tr>
-  <tr><td><span class="chip out">Out</span></td><td>WeChat (secret in query string, non-standard flow), unless someone asks for it</td></tr>
+  <tr><td><span class="chip later">M2</span></td><td>Generic OIDC, Google, Microsoft and GitLab, with <code>interop-classical-jose</code> (<a href="#OAC-2">OAC-2</a>). Apple (refer to the note below). The other providers in the upstream list (<a href="#OAC-16">OAC-16</a>). These are Atlassian, Cloudflare, Cognito, Dropbox, Facebook, Figma, Hugging Face, Kakao, Kick, Linear, LINE, LinkedIn, Naver and Notion. They also include PayPal, Polar, Railway, Reddit, Roblox, Salesforce, Slack, Spotify, TikTok, Twitch, Twitter/X, Vercel and Zoom. We also add helpers for Auth0, Keycloak, Okta and Entra ID.</td></tr>
+  <tr><td><span class="chip out">Out</span></td><td>WeChat (secret in query string, non-standard flow) and VK (you decided this on 2026-12-28, refer to <a href="#OAC-16">OAC-16</a>), unless someone asks for it</td></tr>
   </tbody></table></div>
   <p><strong>Apple is not a built-in provider in milestone 1</strong> (decided on 2026-12-07). Apple accepts only a client secret that is an ES256 JWT, and pqauth never signs with a classical algorithm (<a href="../01-principles.html#POL-5">POL-5</a>). Apple comes back in milestone 2 with the classical interop work. The generic OIDC engine is also in milestone 2. Thus an application cannot configure Apple in milestone 1.</p>
   <p><strong>Milestone 1 has two built-in providers</strong> (decided on 2026-12-07). They are GitHub and Discord, because they return no ID token (<a href="#OAC-2">OAC-2</a>).</p>
@@ -200,7 +200,7 @@
     <li>If <code>aud</code> has more than one value, <code>azp</code> is necessary. If <code>azp</code> is present, it is a client identifier that the application permits. The application always permits the client identifier itself.</li>
     <li><code>exp</code> and <code>iat</code> are necessary. The clock skew is 60 seconds. The caller gives the maximum age of <code>iat</code>. It is 10 minutes in the redirect flow, and the clock skew adds to it.</li>
     <li>If <code>nbf</code> is present, the time must be correct. Each time is an integer that is not negative.</li>
-    <li><code>nonce</code> is necessary, and it is the nonce of the flow. pqauth compares it in constant time.</li>
+    <li><code>nonce</code> is necessary, and it is the nonce of the flow. pqauth compares it in constant time. LinkedIn is the only exception (<a href="#OAC-16">OAC-16</a>).</li>
     <li><code>sub</code> has 1 to 255 ASCII characters (OpenID Connect Core, section 2). pqauth refuses a control character, because the subject goes into the database.</li>
   </ul>
   <p><strong>The result:</strong></p>
@@ -440,6 +440,81 @@
     <li>We did not test the flow with the real service of Apple. A person with a developer account must do this test.</li>
   </ul>
   <p class="alt"><b>Rejected</b> The origin of the discovery document for the form, because the check of the origin must send no request. The address from the field <code>user</code>, because a person can change it in the browser. To sign the client secret in pqauth, because pqauth does not sign with a classical algorithm.</p>
+</article>
+
+<article class="decision" id="OAC-16">
+  <header><span class="id">OAC-16</span><span class="chip agreed">Agreed</span><h3>The other social providers</h3></header>
+  <p>OAC-4 names these providers. You decided the list on 2026-12-28: 27 providers, without VK. The details come from the discovery documents and the documentation of each provider.</p>
+  <p><strong>We did not test these definitions with the real services.</strong> The documentation of each definition says this. It also gives the registration, the limits and the source of the facts.</p>
+  <p><strong>Providers on the OpenID Connect engine</strong> (<a href="#OAC-12">OAC-12</a>):</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Provider</th><th>Issuer</th><th>Algorithms</th><th>Difference</th></tr></thead>
+  <tbody>
+  <tr><td>Cognito</td><td>A helper: <code>https://cognito-idp.{region}.amazonaws.com/{pool}</code></td><td>RS256</td><td>The domain of the user pool is an additional origin.</td></tr>
+  <tr><td>Hugging Face</td><td><code>https://huggingface.co</code></td><td>RS256</td><td>The address counts only with its verified state.</td></tr>
+  <tr><td>Kakao</td><td><code>https://kauth.kakao.com</code></td><td>RS256</td><td>A comma between two scopes. The address counts only with its verified state.</td></tr>
+  <tr><td>LinkedIn</td><td><code>https://www.linkedin.com/oauth</code></td><td>RS256</td><td>The exception for the nonce, refer to the rules below.</td></tr>
+  <tr><td>PayPal</td><td><code>https://www.paypal.com</code></td><td>RS256</td><td>HTTP Basic. The sandbox is not a built-in definition.</td></tr>
+  <tr><td>Polar</td><td><code>https://api.polar.sh</code></td><td>RS256, ES256</td><td>None</td></tr>
+  <tr><td>Railway</td><td><code>https://backboard.railway.com</code></td><td>ES256</td><td>None</td></tr>
+  <tr><td>Roblox</td><td><code>https://apis.roblox.com/oauth/</code>, with the slash</td><td>ES256</td><td>No address.</td></tr>
+  <tr><td>Salesforce</td><td><code>https://login.salesforce.com</code>, or a helper with the host of the organization</td><td>RS256</td><td>None</td></tr>
+  <tr><td>Slack</td><td><code>https://slack.com</code></td><td>RS256</td><td>None</td></tr>
+  <tr><td>Twitch</td><td><code>https://id.twitch.tv/oauth2</code></td><td>RS256</td><td>The parameter <code>claims</code> asks for the address, the name and the picture.</td></tr>
+  <tr><td>Vercel</td><td><code>https://vercel.com</code></td><td>RS256</td><td>The address counts only with its verified state.</td></tr>
+  </tbody></table></div>
+  <p><strong>Providers on the OAuth 2 engine</strong> (<a href="#OAC-4">OAC-4</a>):</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Provider</th><th>Statement of a verified address</th><th>Difference</th></tr></thead>
+  <tbody>
+  <tr><td>Atlassian</td><td>No</td><td>JSON body for the token. Fixed parameters <code>audience</code> and <code>prompt</code>.</td></tr>
+  <tr><td>Cloudflare</td><td>No</td><td>The profile is in <code>result</code>.</td></tr>
+  <tr><td>Dropbox</td><td><code>email_verified</code></td><td>The profile request is a <code>POST</code> with no body.</td></tr>
+  <tr><td>Facebook</td><td>No</td><td>The secret goes in a form, and not in the URL as in the documentation.</td></tr>
+  <tr><td>Figma</td><td>No</td><td>None</td></tr>
+  <tr><td>Kick</td><td>No</td><td>The profile is the first item of <code>data</code>.</td></tr>
+  <tr><td>LINE</td><td>No address</td><td>None</td></tr>
+  <tr><td>Linear</td><td>No</td><td>A comma between two scopes. The profile request is a GraphQL <code>POST</code>.</td></tr>
+  <tr><td>Naver</td><td>No</td><td>The profile is in <code>response</code>.</td></tr>
+  <tr><td>Notion</td><td><code>person.email_verified</code></td><td>JSON body for the token. Fixed parameter <code>owner</code>. Header <code>Notion-Version</code>.</td></tr>
+  <tr><td>Reddit</td><td>No address</td><td>The application can set its own <code>User-Agent</code>.</td></tr>
+  <tr><td>Spotify</td><td>No</td><td>The subject is <code>account_id</code>. There is no other subject if it is absent.</td></tr>
+  <tr><td>TikTok</td><td>No address</td><td>The parameter <code>client_key</code> in place of <code>client_id</code>. A comma between two scopes.</td></tr>
+  <tr><td>Twitter/X</td><td>No</td><td>The address is <code>confirmed_email</code>.</td></tr>
+  <tr><td>Zoom</td><td><code>verified</code> is the integer 1</td><td>None</td></tr>
+  </tbody></table></div>
+  <p>Dropbox, LINE, Naver, Spotify and Zoom also have a discovery document. We use their OAuth 2 flow for one of these reasons. The nonce is not in the documentation, the ID token uses HS256, or the standard endpoints do not give the address.</p>
+  <p><strong>The address:</strong></p>
+  <ul>
+    <li>An address is verified only if the documentation of the provider says what its field means, and the field has the correct value.</li>
+    <li>For each other provider, the address is not verified. With <code>require_email</code>, a new person gets <code>email_not_verified</code> (<a href="#OAC-5">OAC-5</a>).</li>
+    <li>LINE, Reddit, Roblox and TikTok give no address. The application must turn off <code>require_email</code> to use them (<a href="#OAC-8">OAC-8</a>).</li>
+    <li>If the application accepts the risk, it can give its own mapping of the profile.</li>
+    <li>Kakao, Vercel and Hugging Face can put an address with no <code>email_verified</code> in the ID token. Their mapping ignores such an address. Thus the engine gets the address and its state from the userinfo endpoint.</li>
+    <li>Dropbox and Kakao say that an address can go to a different account later. The documentation of the definitions warns about <code>trusted</code>.</li>
+    <li>The badge of a known person, for example <code>verified</code> of Twitter/X, is never a statement about the address.</li>
+  </ul>
+  <p><strong>The exception for LinkedIn</strong> (you decided this on 2026-12-28):</p>
+  <ul>
+    <li>LinkedIn does not copy the nonce into the ID token. Only the built-in definition of LinkedIn accepts an ID token with no <code>nonce</code>. If the claim is present, it must be the nonce of the flow.</li>
+    <li>pqauth still sends the nonce. It makes all the other checks of <a href="#OAC-10">OAC-10</a>.</li>
+    <li>The application cannot set this exception for a different provider. If the application changes the issuer of the definition, the builder refuses it.</li>
+    <li>The builder refuses <code>id_token_sign_in</code> for LinkedIn, because only the nonce prevents a second use of a token there (<a href="#OAC-14">OAC-14</a>).</li>
+    <li><strong>Risk:</strong> LinkedIn also does not document PKCE for a web application. An attacker who gets the code of a different person can possibly use it in a different browser. Then the attacker signs in as that person.</li>
+  </ul>
+  <p>The same risk applies to each OAuth 2 provider that does not document PKCE. pqauth always sends the PKCE parameters (OAC-1), but such a provider can ignore them. The documentation of the definition says if the provider documents PKCE.</p>
+  <p><strong>New data of a definition:</strong></p>
+  <ul>
+    <li>the separator of the scopes: a space or a comma</li>
+    <li>the fixed parameters of the authorization request. The application cannot set the same name in <code>authorization_parameters</code>.</li>
+    <li>the format of the token request: a form or JSON. The two formats have the same fields.</li>
+    <li>the name of the parameter with the client identifier</li>
+    <li>the profile request: <code>GET</code>, <code>POST</code> with no body, or <code>POST</code> with a fixed JSON body</li>
+    <li>more headers for the requests of the server. A header <code>user-agent</code> replaces the value <code>pqauth</code>.</li>
+  </ul>
+  <p>The default of each item is the behavior of today. The builder refuses a parameter that pqauth sets itself. It permits <code>claims</code> only as a fixed parameter of a definition. It also refuses the headers <code>authorization</code>, <code>accept</code>, <code>content-type</code>, <code>content-length</code> and <code>host</code>, a name two times and a value that is not correct in a header.</p>
+  <p>The member <code>scope</code> of a token answer can also be a list of texts, because Twitch gives a list.</p>
+  <p class="alt"><b>Rejected</b> VK. Its callback has a device identifier, and its token request has a service token in place of the client secret. It also permits only some IP addresses. To use the client secret in a URL. To accept each address as verified, as upstream does for some providers. To leave LinkedIn out until it copies the nonce (this was the recommendation).</p>
 </article>
 
 <h2>Routes</h2>
