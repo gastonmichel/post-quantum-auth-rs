@@ -501,3 +501,44 @@ test("pky_12_api_7_the_assertion_of_a_passkey_goes_in_the_body", async () => {
   deepEqual(sent[0]?.body, { ...answer, token_transport: "cookie" });
   deepEqual(sent[1]?.body, { ...answer, token_transport: "cookie" });
 });
+
+test("pwl_2_api_7_a_bearer_client_completes_an_email_sign_in_with_the_binding", async () => {
+  const sent202 = { status: "sent", challenge_id: "0193a5e4", expires_at: "t", binding: "pqc_b" };
+  const complete = { status: "complete", session_token: SECRET };
+  const { fetch, sent } = fakeFetch(json(sent202, 202), json(complete));
+  const saved: string[] = [];
+  const bearer = { token: () => null, saveToken: (token: string) => void saved.push(token) };
+  const client = createClient({ baseUrl, bearer, fetch });
+  const request = await client.passwordless.requestEmailSignIn({ email: "ada@example.com" });
+  deepEqual(sent[0]?.body, { email: "ada@example.com", token_transport: "body" });
+  const binding = request.code === "ok" ? request.data.binding : null;
+  equal(binding, "pqc_b");
+  const input = { challenge_id: "0193a5e4", code: "123456" };
+  const result = await client.passwordless.completeEmailSignIn(input, {
+    challengeBinding: binding,
+  });
+  equal(sent[1]?.headers.get("x-pqauth-challenge"), "pqc_b");
+  deepEqual(sent[1]?.body, { ...input, token_transport: "body" });
+  deepEqual(result, { code: "ok", data: complete });
+  deepEqual(saved, [SECRET]);
+});
+
+test("api_10_each_anonymous_operation_that_reads_the_transport_sends_it", async () => {
+  for (const bearer of [undefined, { token: () => null, saveToken: () => {} }]) {
+    const answers = Array.from({ length: 6 }, () => json({ status: "verification_required" }));
+    const { fetch, sent } = fakeFetch(...answers);
+    const client = createClient({ baseUrl, fetch, ...(bearer ? { bearer } : {}) });
+    const token = "pqc_t";
+    await client.passwordless.requestEmailSignIn({ email: "ada@example.com" });
+    await client.credentials.signUp({ email: "ada@example.com" });
+    await client.credentials.verifyEmail({ token });
+    await client.credentials.resetPassword({ token, password: "correct horse" });
+    await client.passkeys.signUpVerify({ token, credential: {} as never });
+    await client.oauthClient.startSignIn({ provider: "github", redirect_to: "/", error_redirect_to: "/" });
+    const expected = bearer ? "body" : "cookie";
+    for (const request of sent) {
+      equal((request.body as { token_transport?: string }).token_transport, expected, request.url);
+    }
+    equal(sent.length, 6);
+  }
+});
