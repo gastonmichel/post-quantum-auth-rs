@@ -32,8 +32,10 @@ use crate::client::{
 use crate::config::{OAuthClientConfig, ProviderConfig};
 use crate::discovery::Discovery;
 use crate::id_token::{CLOCK_SKEW, Expected, VerifiedIdToken};
-use crate::profile::Profile;
-use crate::provider::{MicrosoftRule, OidcDefinition, ResponseMode, microsoft_tenant};
+use crate::profile::{Profile, apple_name};
+use crate::provider::{
+    APPLE_ISSUER, MicrosoftRule, OidcDefinition, ResponseMode, microsoft_tenant,
+};
 use crate::start::{flow_cookie, nonce};
 use crate::store::{Identity, LinkGuard, LinkStart, OAuthClientStore, OAuthFlow};
 use crate::support::{
@@ -63,7 +65,7 @@ pub(crate) struct FormCallback;
 
 impl Operation for FormCallback {
     const ID: OperationId = OperationId::new("oauth_client.form_callback");
-    type Input = CallbackInput;
+    type Input = FormCallbackInput;
     type Output = ();
 }
 
@@ -83,6 +85,43 @@ pqauth_core::described! {
         /// The error code of the provider. The server never shows it.
         #[serde(default)]
         error: Option<SecretText>,
+    }
+}
+
+pqauth_core::described! {
+    /// The form of the provider (RFC 6749, RFC 9207, OAC-15). The server ignores each other
+    /// field.
+    #[derive(Debug, Deserialize)]
+    pub struct FormCallbackInput {
+        /// The state of the start.
+        #[serde(default)]
+        state: Option<SecretText>,
+        /// The authorization code.
+        #[serde(default)]
+        code: Option<SecretText>,
+        /// The issuer of the answer.
+        #[serde(default)]
+        iss: Option<String>,
+        /// The error code of the provider. The server never shows it.
+        #[serde(default)]
+        error: Option<SecretText>,
+        /// The name of the person, only from Apple and only at the first sign-in (OAC-15). It is
+        /// JSON with no signature.
+        #[serde(default)]
+        user: Option<SecretText>,
+    }
+}
+
+impl From<CallbackInput> for FormCallbackInput {
+    /// The answer in the query has no field `user` (OAC-15).
+    fn from(input: CallbackInput) -> Self {
+        Self {
+            state: input.state,
+            code: input.code,
+            iss: input.iss,
+            error: input.error,
+            user: None,
+        }
     }
 }
 
@@ -110,7 +149,7 @@ pub(crate) async fn callback(
     store: &dyn OAuthClientStore,
     provider: &str,
     mode: ResponseMode,
-    input: Option<CallbackInput>,
+    input: Option<FormCallbackInput>,
 ) -> Result<Reply<()>, AuthError> {
     let policy = config.redirect_policy(cx.auth().base_url());
     let flow = Flow {
@@ -196,7 +235,7 @@ impl Flow<'_> {
         &self,
         provider: &str,
         mode: ResponseMode,
-        input: Option<CallbackInput>,
+        input: Option<FormCallbackInput>,
         progress: &mut Progress,
     ) -> Result<Reply<()>, AuthError> {
         let provider = self
@@ -238,8 +277,11 @@ impl Flow<'_> {
             }
         }
         if let Some(error) = &input.error {
-            // The user can cancel at the provider. The text itself is never shown.
-            return Err(if error.0.expose_secret() == "access_denied" {
+            // The user can cancel at the provider. The text itself is never shown. OAC-15: Apple
+            // gives `user_cancelled_authorize`.
+            let text = error.0.expose_secret().as_str();
+            let apple_cancel = text == "user_cancelled_authorize" && is_apple(provider);
+            return Err(if text == "access_denied" || apple_cancel {
                 AuthError::new(ErrorCode::PermissionDenied)
             } else {
                 unavailable()
@@ -249,12 +291,17 @@ impl Flow<'_> {
             .code
             .filter(|code| (1..=MAX_CODE).contains(&code.0.expose_secret().len()))
             .ok_or_else(invalid_token)?;
+        // OAC-15: only the form of Apple has the name. The query callback ignores the field.
+        let form_name = input
+            .user
+            .filter(|_| mode == ResponseMode::FormPost && is_apple(provider))
+            .and_then(|user| apple_name(user.0.expose_secret()));
         // API-5: the rules can be different from the rules at the start.
         let target = self
             .policy
             .validate(&flow.redirect_to)
             .map_err(|_| AuthError::new(ErrorCode::ValidationFailed))?;
-        let person = self
+        let mut person = self
             .person(
                 provider,
                 &challenge,
@@ -264,6 +311,8 @@ impl Flow<'_> {
                 input.iss.as_deref(),
             )
             .await?;
+        // OAC-15: only a new user gets the name, because only the sign-up reads it.
+        person.name = person.name.or(form_name);
         if let Some(link) = flow.link {
             self.link(provider, link, &person).await?;
             return Ok(redirect(target));
@@ -985,6 +1034,15 @@ fn is_microsoft(provider: &ProviderConfig) -> bool {
         .is_some_and(|oidc| oidc.microsoft.is_some())
 }
 
+/// Gives `true` for a definition with the issuer of Apple (OAC-15).
+fn is_apple(provider: &ProviderConfig) -> bool {
+    provider
+        .definition
+        .oidc
+        .as_ref()
+        .is_some_and(|oidc| oidc.issuer == APPLE_ISSUER)
+}
+
 /// Gives `true` for a definition with the issuer of Google (OAC-13).
 fn is_google(provider: &ProviderConfig) -> bool {
     provider
@@ -1065,6 +1123,15 @@ mod tests {
         .unwrap();
         let text = format!("{input:?}");
         assert!(text.contains("https://idp.example"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+    }
+
+    #[test]
+    fn oac_15_pol_8_the_debug_form_of_the_callback_input_shows_no_field_user() {
+        let input: FormCallbackInput =
+            serde_json::from_str(r#"{"user":"{\"name\":{\"firstName\":\"secret\"}}"}"#).unwrap();
+        let text = format!("{input:?}");
+        assert!(text.contains("user"), "{text}");
         assert!(!text.contains("secret"), "{text}");
     }
 }

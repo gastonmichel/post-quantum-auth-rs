@@ -75,13 +75,6 @@ export type BanOutput = {
   reason: string;
 };
 
-export type CallbackInput = {
-  code?: string | null;
-  error?: string | null;
-  iss?: string | null;
-  state?: string | null;
-};
-
 export type Capabilities = {
   api_version: string;
   classical_passkeys?: boolean | null;
@@ -313,6 +306,14 @@ export type ExtensionResults = {
 
 export type Extensions = {
   credProps: boolean;
+};
+
+export type FormCallbackInput = {
+  code?: string | null;
+  error?: string | null;
+  iss?: string | null;
+  state?: string | null;
+  user?: string | null;
 };
 
 export type Health = {

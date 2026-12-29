@@ -17,7 +17,7 @@ use pqauth_types::{IdentityId, UserId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::callback::{Callback, FormCallback, callback};
+use crate::callback::{Callback, CallbackInput, FormCallback, FormCallbackInput, callback};
 use crate::config::OAuthClientConfig;
 use crate::id_token_sign_in::{self, IdTokenOptions, IdTokenSignIn};
 use crate::identities::{
@@ -325,12 +325,12 @@ impl Feature for OAuthClient {
                 }
                 Callback::ID | FormCallback::ID => {
                     let path: ProviderPath = decode(input)?;
-                    let mode = if op == Callback::ID {
-                        ResponseMode::Query
+                    let (mode, input) = if op == Callback::ID {
+                        let query: Option<CallbackInput> = decode(input).ok();
+                        (ResponseMode::Query, query.map(FormCallbackInput::from))
                     } else {
-                        ResponseMode::FormPost
+                        (ResponseMode::FormPost, decode(input).ok())
                     };
-                    let input = decode(input).ok();
                     encode(callback(cx, config, store, &path.provider, mode, input).await?)
                 }
                 ListIdentities::ID => encode(list_identities(cx, store).await?),

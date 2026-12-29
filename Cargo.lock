@@ -1694,9 +1694,11 @@ name = "pqauth-cli"
 version = "0.0.0"
 dependencies = [
  "pqauth-admin",
+ "pqauth-codec",
  "pqauth-core",
  "pqauth-credentials",
  "pqauth-crypto",
+ "pqauth-oauth-client",
  "pqauth-store-sql",
  "pqauth-store-sqlite",
  "pqauth-testkit",

@@ -12,7 +12,7 @@
 //! `interop-classical-jose` in [`OAuthClientConfig::classical_verifier`].
 //!
 //! The built-in `OpenID` Connect providers are data on top of this engine (OAC-13). They are
-//! the constants [`GOOGLE`] and [`GITLAB`], and these constructors:
+//! the constants [`GOOGLE`], [`GITLAB`] and [`APPLE`], and these constructors:
 //!
 //! - [`ProviderDefinition::microsoft`] and [`ProviderDefinition::entra_id`],
 //! - [`ProviderDefinition::gitlab_server`],
@@ -30,6 +30,7 @@
     )
 )]
 
+pub mod apple;
 mod callback;
 mod client;
 mod config;
@@ -49,8 +50,8 @@ pub use config::{OAuthClientConfig, ProviderConfig};
 pub use feature::OAuthClient;
 pub use profile::{Profile, standard_profile, subject};
 pub use provider::{
-    ClientAuthentication, DISCORD, GITHUB, GITLAB, GOOGLE, MicrosoftAccounts, OidcDefinition,
-    ProfileMapping, ProviderDefinition, ResponseMode,
+    APPLE, ClientAuthentication, DISCORD, GITHUB, GITLAB, GOOGLE, MicrosoftAccounts,
+    OidcDefinition, ProfileMapping, ProviderDefinition, ResponseMode,
 };
 pub use tokens::{ProviderToken, ProviderTokens};
 

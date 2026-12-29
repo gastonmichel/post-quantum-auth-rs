@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::discovery::is_issuer;
 use crate::id_token::IdTokenAlg;
 use crate::profile::{
-    Profile, discord_profile, github_profile, microsoft_profile, standard_profile,
+    Profile, apple_profile, discord_profile, github_profile, microsoft_profile, standard_profile,
 };
 
 /// How the server sends the client secret to the token endpoint (OAC-7).
@@ -336,6 +336,70 @@ pub const GITLAB: ProviderDefinition = ProviderDefinition {
     ..OIDC
 };
 
+/// Sign in with Apple (OAC-15). The issuer is `https://appleid.apple.com`, with no additional
+/// origin. Apple answers with a form (`form_post`) from its origin, and gets the client secret in
+/// the form. Apple does not document a login hint, thus the definition sends none.
+///
+/// The registration at Apple:
+///
+/// - Make a Services ID. Its identifier is the client identifier of [`crate::ProviderConfig`].
+/// - Add the domain of the application and the return URL of the provider `apple` (the base
+///   URL, the mount point and `/v1/oauth/callback/apple`). Apple accepts only HTTPS and no
+///   `localhost`. Thus a test on a local computer must have a public HTTPS address.
+/// - Make a key for Sign in with Apple. With this key, the application makes the client secret:
+///   an ES256 JWT with the team identifier in `iss`, the Services ID in `sub` and the issuer in
+///   `aud`. The JWT is valid for six months or less.
+///
+/// pqauth does not sign the client secret, because pqauth does not sign with a classical
+/// algorithm (POL-5). The builder reads the JWT and refuses a different `alg`, `sub` or `aud`.
+/// It does not verify the signature, and it accepts an expired JWT. Then each sign-in with Apple
+/// gives `unavailable`, and the other sign-in methods continue to operate. Rotate the secret
+/// before its end. The command `auth oauth apple-secret` of `pqauth-cli` reads the JWT from the
+/// standard input, shows its end time, and fails if fewer than 30 days remain.
+///
+/// Apple gives the name of the person only at the first sign-in, in the field `user` of the form.
+/// That field has no signature, thus pqauth reads only the first name and the last name from it,
+/// and only for a new user. The address always comes from the ID token. An address of the
+/// private relay of Apple is a usual address.
+///
+/// Set `trusted` only if you accept this risk: Apple verified the address when the person made
+/// the Apple account. The address can be of a different domain, and the mailbox can have a
+/// different owner now. Then this person can get the account with this address (OAC-5).
+///
+/// For a native application, add the bundle identifier to
+/// [`crate::ProviderConfig::native_client_ids`] (OAC-14). The application gives the nonce of
+/// pqauth to Apple with no change. That route does not get the name.
+///
+/// Limits:
+///
+/// - Apple does not document PKCE. pqauth sends the PKCE parameters. The nonce, the state and
+///   the cookie protect the flow.
+/// - Apple gives no `auth_time`. Thus a step-up shows only that the session at Apple is active
+///   (SES-5).
+/// - pqauth does not revoke the tokens at Apple when a user deletes the account or unlinks
+///   Apple. Apple asks for this revocation in an application of the App Store. The application
+///   must do it.
+/// - The flow was not tested with the real service of Apple.
+pub const APPLE: ProviderDefinition = ProviderDefinition {
+    id: Cow::Borrowed("apple"),
+    name: Cow::Borrowed("Apple"),
+    default_scopes: &["openid", "email", "name"],
+    client_authentication: ClientAuthentication::SecretPost,
+    response_mode: ResponseMode::FormPost,
+    login_hint_parameter: None,
+    profile: apple_profile,
+    oidc: Some(OidcDefinition {
+        issuer: Cow::Borrowed(APPLE_ISSUER),
+        additional_origins: Cow::Borrowed(&[]),
+        algorithms: Cow::Borrowed(&[IdTokenAlg::Rs256]),
+        microsoft: None,
+    }),
+    ..OIDC
+};
+
+/// The issuer of Apple (OAC-15).
+pub(crate) const APPLE_ISSUER: &str = "https://appleid.apple.com";
+
 /// The fields of each `OpenID` Connect definition that are not data of the provider (OAC-12).
 /// The endpoints come from the discovery document.
 const OIDC: ProviderDefinition = ProviderDefinition {
@@ -619,10 +683,16 @@ impl ProviderDefinition {
         .all(|url| is_endpoint(url))
     }
 
-    /// Gives the origin that sends the form of a `form_post` provider (OAC-1, API-5).
+    /// Gives the origin that sends the form of a `form_post` provider (OAC-1, API-5). For an
+    /// `OpenID` Connect provider, it is the origin of the issuer, with no request to the
+    /// provider (OAC-15).
     pub(crate) fn form_origin(&self) -> Option<Origin> {
+        let url = match &self.oidc {
+            Some(oidc) => &oidc.issuer,
+            None => &self.authorization_url,
+        };
         (self.response_mode == ResponseMode::FormPost)
-            .then(|| origin_of(&self.authorization_url))
+            .then(|| origin_of(url))
             .flatten()
     }
 }
