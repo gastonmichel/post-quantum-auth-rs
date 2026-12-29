@@ -312,15 +312,26 @@ fn oac_15_apple_gets_the_client_secret_in_the_form_and_no_login_hint() {
 
 #[test]
 fn oac_15_apple_refuses_an_expired_client_secret_and_the_sign_in_gives_unavailable() {
-    let world = apple_world(|_| {});
+    const EXP: u64 = 1_000_000_000;
+    let header = json!({ "alg": "ES256", "kid": "TESTKEY123" });
+    let expired = test_jwt(&header, &secret_claims(EXP));
+    let world = apple_world(|config| {
+        provider(config, "apple").client_secret = Some(Secret::new(expired.clone()));
+    });
+    assert!(seconds(&world) > EXP);
     let mut browser = Browser::default();
     let sent = start_at(&world, &mut browser, "/v1/sign-in/oauth/apple", |_| {});
     let refusal = json!({ "error": "invalid_client" });
     world
         .idp
         .always_raw(TOKEN, Ok(world::answer(400, &refusal)));
+    world.idp.take_requests();
     let response = post(&world, &mut browser, &sent, "");
     assert_eq!(location(&response), oops("unavailable"));
+    let requests = world.idp.take_requests();
+    let token = requests.iter().find(|r| r.url == TOKEN).unwrap();
+    let form = Form::parse(&token.body).unwrap();
+    assert_eq!(form.get("client_secret"), Some(expired.as_str()));
     assert_eq!(world.signed_in(&browser), None);
     assert!(world.identity("apple", SUBJECT).is_none());
 }
