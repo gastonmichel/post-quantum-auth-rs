@@ -226,7 +226,7 @@ test("api_2_only_a_patch_sends_null", async () => {
   const { fetch, sent } = fakeFetch(json({ status: "accepted" }));
   // A JavaScript caller can give a value that the type does not permit.
   const input = { email: "a@b.c", name: null } as { email: string };
-  await createClient({ baseUrl, fetch }).credentials.signUp(input);
+  await createClient({ baseUrl, fetch }).admin.createUser(input);
   equal(sent[0]?.init.body, '{"email":"a@b.c"}');
 });
 
