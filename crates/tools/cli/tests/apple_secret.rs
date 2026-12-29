@@ -161,3 +161,23 @@ fn end(exp: u64) -> String {
         .unwrap()
         .to_string()
 }
+
+#[test]
+fn oac_15_an_input_longer_than_4096_bytes_fails_before_the_trim() {
+    let good = secret(NOW + 100 * DAY);
+    let padded = format!("{good}{}", " ".repeat(4096 - good.len()));
+    assert_eq!(padded.len(), 4096);
+    check(&padded).0.unwrap();
+    for more in [
+        format!("{padded} "),
+        format!("{padded}x"),
+        format!("{padded}{good}"),
+    ] {
+        let (result, out) = check(&more);
+        assert!(
+            matches!(result, Err(CliError::NotAClientSecret)),
+            "{result:?}"
+        );
+        assert_eq!(out, "");
+    }
+}

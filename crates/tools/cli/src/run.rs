@@ -198,6 +198,10 @@ pub fn check_apple_secret(
         .take(MAX_APPLE_SECRET + 1)
         .read_to_end(&mut bytes)
         .map_err(CliError::Input)?;
+    // The limit applies before the trim. Thus no text can follow a correct JWT.
+    if bytes.len() > usize::try_from(MAX_APPLE_SECRET).unwrap_or(usize::MAX) {
+        return Err(CliError::NotAClientSecret);
+    }
     let text = core::str::from_utf8(&bytes).map_err(|_| CliError::NotAClientSecret)?;
     let secret = AppleClientSecret::parse(text.trim()).map_err(|_| CliError::NotAClientSecret)?;
     let exp = secret.expires_at();
