@@ -246,8 +246,9 @@ impl Flow<'_> {
         if let Some(error) = &input.error {
             // The user can cancel at the provider. The text itself is never shown. OAC-15: Apple
             // gives `user_cancelled_authorize`.
-            let cancelled = ["access_denied", "user_cancelled_authorize"];
-            return Err(if cancelled.contains(&error.0.expose_secret().as_str()) {
+            let text = error.0.expose_secret().as_str();
+            let apple_cancel = text == "user_cancelled_authorize" && is_apple(provider);
+            return Err(if text == "access_denied" || apple_cancel {
                 AuthError::new(ErrorCode::PermissionDenied)
             } else {
                 unavailable()

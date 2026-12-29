@@ -913,3 +913,28 @@ fn oac_15_pol_8_no_event_and_no_redirect_has_a_secret_of_the_flow() {
         assert!(!text.contains(secret), "{secret}: {text}");
     }
 }
+
+#[test]
+fn oac_15_user_cancelled_authorize_gives_unavailable_for_a_different_provider() {
+    let world = apple_world(|_| {});
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "github");
+    let path = format!(
+        "/v1/oauth/callback/github?state={}&error=user_cancelled_authorize",
+        sent.get("state")
+    );
+    assert_eq!(
+        location(&browser.navigate(&world, &path)),
+        oops("unavailable")
+    );
+    let mut browser = Browser::default();
+    let sent = browser.start(&world, "forms");
+    let form = format!("state={}&error=user_cancelled_authorize", sent.get("state"));
+    let response = browser.post_form(
+        &world,
+        "/v1/oauth/callback/forms",
+        "https://forms.example",
+        &form,
+    );
+    assert_eq!(location(&response), oops("unavailable"));
+}
