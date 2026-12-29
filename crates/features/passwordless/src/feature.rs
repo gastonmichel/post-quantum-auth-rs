@@ -65,6 +65,8 @@ static ROUTES: [Route; 8] = [
                 "Asks for a sign-in link. The response does not show if the address has an account.",
                 &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
             )
+            // API-10, PWL-2: a browser gets the binding in a cookie, and a bearer client in the body.
+            .selects_transport()
         },
     },
     Route {

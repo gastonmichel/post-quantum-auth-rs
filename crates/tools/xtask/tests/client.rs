@@ -939,3 +939,72 @@ fn pky_6_a_schema_cannot_have_the_name_of_a_type_of_the_passkey_helpers() {
         assert!(error.contains(name), "{error}");
     }
 }
+
+/// The anonymous operations with a JSON input that read the transport of the client (API-10).
+/// Their documents show `token_transport`. Thus a client with the bearer transport sends
+/// `"token_transport": "body"`, also when it has no token.
+///
+/// A client with a token sends `Authorization`, and then the server always uses the body
+/// transport. Thus only an anonymous operation is in a list.
+const SELECTS_TRANSPORT: [&str; 15] = [
+    "credentials.reset_password",
+    "credentials.sign_in",
+    "credentials.sign_up",
+    "credentials.verify_email",
+    "kernel.verify_challenge",
+    "oauth_client.id_token_options",
+    "oauth_client.id_token_sign_in",
+    "oauth_client.start_sign_in",
+    "passkeys.sign_in_options",
+    "passkeys.sign_in_verify",
+    "passkeys.sign_up_verify",
+    "passwordless.complete_email_sign_in",
+    "passwordless.exchange_handoff",
+    "passwordless.request_email_sign_in",
+    "two_factor.confirm_enrollment",
+];
+
+/// The anonymous operations with a JSON input that do not read the transport of the client.
+///
+/// Before you add an operation here, examine the code of the server. The operation must not
+/// read `caller().transport`, also through a function of the kernel. If it reads it, declare
+/// `selects_transport` or `issues_session`, and add the operation to `SELECTS_TRANSPORT`.
+const IGNORES_TRANSPORT: [&str; 12] = [
+    "credentials.check_reset",
+    "credentials.confirm_email_change",
+    "credentials.request_reset",
+    "credentials.request_verification",
+    "kernel.deny_sign_in",
+    "oauth_provider.confirm_logout_request",
+    "oauth_provider.continue_request",
+    "oauth_provider.decide_request",
+    "passkeys.factor_options",
+    "passkeys.sign_up_options",
+    "passwordless.request_sign_in_code",
+    "two_factor.start_enrollment",
+];
+
+#[test]
+fn api_10_each_anonymous_json_operation_is_in_the_list_that_selects_the_transport_or_in_the_list_that_does_not()
+ {
+    let document: Value = serde_json::from_str(&xtask::openapi::generate().unwrap()).unwrap();
+    let (mut selects, mut ignores) = (Vec::new(), Vec::new());
+    for item in document["paths"].as_object().unwrap().values() {
+        for operation in item.as_object().unwrap().values() {
+            let input = &operation["requestBody"]["content"]["application/json"];
+            if input.is_null() || operation["security"] != json!([]) {
+                continue;
+            }
+            let id = operation["operationId"].as_str().unwrap();
+            if input.to_string().contains("\"token_transport\"") {
+                selects.push(id);
+            } else {
+                ignores.push(id);
+            }
+        }
+    }
+    selects.sort_unstable();
+    ignores.sort_unstable();
+    assert_eq!(selects, SELECTS_TRANSPORT);
+    assert_eq!(ignores, IGNORES_TRANSPORT);
+}

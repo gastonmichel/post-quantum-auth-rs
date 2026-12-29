@@ -1761,7 +1761,7 @@ const credentialsResetPassword: Operation<CredentialsResetPasswordCode> = {
   body: ["password", "token"],
   answer: "none",
   codes: ["challenge_consumed", "challenge_expired", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
-  selectsTransport: false,
+  selectsTransport: true,
   issuesSession: false,
   changesSession: true,
 };
@@ -1830,7 +1830,7 @@ const credentialsSignUp: Operation<CredentialsSignUpCode> = {
   body: ["email", "invitation", "name"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
-  selectsTransport: false,
+  selectsTransport: true,
   issuesSession: false,
   changesSession: false,
 };
@@ -1852,7 +1852,7 @@ const credentialsVerifyEmail: Operation<CredentialsVerifyEmailCode> = {
   body: ["password", "token"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
-  selectsTransport: false,
+  selectsTransport: true,
   issuesSession: false,
   changesSession: true,
 };
@@ -2279,7 +2279,7 @@ const oauthClientStartSignIn: Operation<OauthClientStartSignInCode> = {
   body: ["error_redirect_to", "login_hint", "redirect_to", "scopes"],
   answer: "json",
   codes: ["handoff_required", "internal", "malformed_request", "not_found", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
-  selectsTransport: false,
+  selectsTransport: true,
   issuesSession: false,
   changesSession: false,
 };
@@ -3420,7 +3420,7 @@ const passkeysSignUpVerify: Operation<PasskeysSignUpVerifyCode> = {
   body: ["credential", "name", "token"],
   answer: "json",
   codes: ["account_disabled", "already_exists", "challenge_consumed", "challenge_expired", "hook_unavailable", "internal", "invalid_token", "malformed_request", "origin_not_allowed", "permission_denied", "rate_limited", "sign_up_not_permitted", "unavailable", "validation_failed"],
-  selectsTransport: false,
+  selectsTransport: true,
   issuesSession: false,
   changesSession: true,
 };
@@ -3532,7 +3532,7 @@ const passwordlessRequestEmailSignIn: Operation<PasswordlessRequestEmailSignInCo
   body: ["email", "name", "remember_me"],
   answer: "json",
   codes: ["internal", "malformed_request", "origin_not_allowed", "rate_limited", "unavailable", "validation_failed"],
-  selectsTransport: false,
+  selectsTransport: true,
   issuesSession: false,
   changesSession: false,
 };

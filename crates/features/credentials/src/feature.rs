@@ -63,6 +63,8 @@ static ROUTES: [Route; 12] = [
                 "Signs up an email address. The response does not show if the address has an account.",
                 &[ErrorCode::ValidationFailed, ErrorCode::RateLimited],
             )
+            // API-10, CRD-4: the route sets the challenge cookie only for the cookie transport.
+            .selects_transport()
         },
     },
     Route {
@@ -88,6 +90,8 @@ static ROUTES: [Route; 12] = [
                 ],
             )
             .runs_hooks()
+            // API-10, CRD-4: only the cookie transport gets a session or the known-device cookie.
+            .selects_transport()
         },
     },
     Route {
@@ -185,6 +189,8 @@ static ROUTES: [Route; 12] = [
                     ErrorCode::Unavailable,
                 ],
             )
+            // API-10, CRD-5: the route sets the known-device cookie only for the cookie transport.
+            .selects_transport()
         },
     },
     Route {
